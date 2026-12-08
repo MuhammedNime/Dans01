@@ -1,0 +1,371 @@
+import { useState } from "react";
+import { BookOpen, Copy, Mic, Palette, Save, Trash2, Upload, X } from "lucide-react";
+import { EXTRA_PRESETS } from "../presets";
+import type { MathProject, NotationMode, TemplateCategory, VoiceName } from "../types";
+
+type SidebarSection = "presets" | "saved" | "brand";
+type CategoryFilter = "all" | TemplateCategory;
+
+interface StudioSidebarProps {
+  isOpen: boolean;
+  onClose: () => void;
+  project: MathProject;
+  savedProjects: MathProject[];
+  onLoadPreset: (preset: MathProject) => void;
+  onLoadSaved: (saved: MathProject) => void;
+  onDeleteSaved: (id: string) => void;
+  onSaveCurrent: () => void;
+  onUpdateBrand: (patch: Partial<MathProject["brand"]>) => void;
+  onUpdateProjectMeta: (patch: Partial<Pick<MathProject, "title" | "hashtags" | "description">>) => void;
+  onAvatarUpload: (file: File | undefined) => void;
+  onCopyYoutubeMeta: () => void;
+  onSetNotationMode: (mode: NotationMode) => void;
+}
+
+const CATEGORY_TABS: { value: CategoryFilter; label: string }[] = [
+  { value: "all", label: "الكل" },
+  { value: "algebra", label: "جبر" },
+  { value: "geometry", label: "هندسة" },
+  { value: "tricks", label: "حيل" },
+  { value: "mistakes_compare", label: "مقارنات" },
+];
+
+const VOICE_OPTIONS: { value: VoiceName; label: string; desc: string }[] = [
+  { value: "Kore", label: "Kore — متوازن", desc: "واضح للشروحات التعليمية" },
+  { value: "Puck", label: "Puck — حماسي", desc: "سريع وجذاب لـ Shorts" },
+  { value: "Charon", label: "Charon — رخيم", desc: "عميق للقصص الرياضية" },
+  { value: "Fenrir", label: "Fenrir — حازم", desc: "مباشر للتحديات" },
+  { value: "Zephyr", label: "Zephyr — هادئ", desc: "مناسب للمراحل التمهيدية" },
+];
+
+export function StudioSidebar({
+  isOpen,
+  onClose,
+  project,
+  savedProjects,
+  onLoadPreset,
+  onLoadSaved,
+  onDeleteSaved,
+  onSaveCurrent,
+  onUpdateBrand,
+  onUpdateProjectMeta,
+  onAvatarUpload,
+  onCopyYoutubeMeta,
+  onSetNotationMode,
+}: StudioSidebarProps) {
+  const [section, setSection] = useState<SidebarSection>("presets");
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
+
+  const filteredPresets =
+    categoryFilter === "all"
+      ? EXTRA_PRESETS
+      : EXTRA_PRESETS.filter((p) => p.category === categoryFilter);
+
+  const sidebarBody = (
+    <div className="flex flex-col h-full bg-white">
+      {/* Sidebar Header */}
+      <div className="flex items-center justify-between px-4 h-12 border-b border-slate-200 shrink-0">
+        <span className="text-sm font-display font-bold text-slate-900 whitespace-nowrap">
+          مكتبة الاستوديو والهوية
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="إغلاق القائمة الجانبية"
+          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Quick Save + Notation Mode */}
+      <div className="px-4 py-3 border-b border-slate-100 flex flex-col gap-2.5 shrink-0">
+        <button
+          type="button"
+          onClick={onSaveCurrent}
+          className="w-full min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors whitespace-nowrap"
+        >
+          <Save className="w-3.5 h-3.5" />
+          <span>حفظ المشروع الحالي</span>
+        </button>
+
+        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
+          <button
+            type="button"
+            onClick={() => onSetNotationMode("latin")}
+            className={`min-h-[36px] px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              project.brand.notationMode === "latin"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            رموز (x, 1)
+          </button>
+          <button
+            type="button"
+            onClick={() => onSetNotationMode("arabic")}
+            className={`min-h-[36px] px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              project.brand.notationMode === "arabic"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            رموز (س، ١)
+          </button>
+        </div>
+      </div>
+
+      {/* Sidebar Section Tabs */}
+      <div className="grid grid-cols-3 border-b border-slate-200 px-2 pt-2 gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={() => setSection("presets")}
+          className={`min-h-[40px] flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+            section === "presets"
+              ? "border-[#DC2626] text-slate-900"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          <span>القوالب ({EXTRA_PRESETS.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection("saved")}
+          className={`min-h-[40px] flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+            section === "saved"
+              ? "border-[#DC2626] text-slate-900"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          <Save className="w-3.5 h-3.5" />
+          <span>المحفوظات ({savedProjects.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection("brand")}
+          className={`min-h-[40px] flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+            section === "brand"
+              ? "border-[#DC2626] text-slate-900"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          <Palette className="w-3.5 h-3.5" />
+          <span>القناة والصوت</span>
+        </button>
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+        {section === "presets" && (
+          <>
+            <div className="flex items-center gap-1 overflow-x-auto pb-1">
+              {CATEGORY_TABS.map((cat) => (
+                <button
+                  key={cat.value}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat.value)}
+                  className={`min-h-[34px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                    categoryFilter === cat.value
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-col divide-y divide-slate-100">
+              {filteredPresets.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    onLoadPreset(preset);
+                    onClose();
+                  }}
+                  className="py-3 px-2 text-right hover:bg-slate-50 rounded-lg transition-colors flex flex-col gap-1"
+                >
+                  <div className="text-xs font-bold text-slate-900 leading-snug">{preset.title}</div>
+                  <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                    <span className="font-mono-num">{preset.slides.length} مشاهد</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="line-clamp-1">{preset.description}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {section === "saved" && (
+          <>
+            {savedProjects.length === 0 ? (
+              <div className="py-10 text-center flex flex-col items-center gap-2 text-slate-500">
+                <p className="text-xs font-medium">لا توجد مشاريع محفوظة بعد.</p>
+                <p className="text-[11px] text-slate-400">
+                  اضغط «حفظ المشروع الحالي» بالأعلى لحفظ دروسك والعودة إليها لاحقاً.
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col divide-y divide-slate-100">
+                {savedProjects.map((sp) => (
+                  <div key={sp.id} className="py-3 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onLoadSaved(sp);
+                        onClose();
+                      }}
+                      className="flex-1 text-right min-h-[44px] flex flex-col justify-center gap-0.5 hover:opacity-80"
+                    >
+                      <span className="text-xs font-bold text-slate-900 line-clamp-1">{sp.title}</span>
+                      <span className="text-[11px] text-slate-500">
+                        {sp.slides.length} مشاهد · {new Date(sp.createdAt).toLocaleDateString("ar")}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteSaved(sp.id)}
+                      aria-label="حذف المشروع"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-red-600 hover:bg-red-50 shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {section === "brand" && (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-slate-700">اسم القناة أعلى الفيديو</label>
+              <input
+                type="text"
+                dir="ltr"
+                value={project.brand.channelName}
+                onChange={(e) => onUpdateBrand({ channelName: e.target.value })}
+                className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 items-end">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-slate-700">أحرف الشعار</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  maxLength={2}
+                  value={project.brand.avatarText}
+                  onChange={(e) => onUpdateBrand({ avatarText: e.target.value })}
+                  className="w-full min-h-[40px] px-3 py-2 text-sm font-mono-num rounded-lg border border-slate-200"
+                />
+              </div>
+
+              <label className="min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap">
+                <Upload className="w-3.5 h-3.5" />
+                <span>صورة الشعار</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => onAvatarUpload(e.target.files?.[0])}
+                />
+              </label>
+            </div>
+
+            {project.brand.avatarDataUrl && (
+              <button
+                type="button"
+                onClick={() => onUpdateBrand({ avatarDataUrl: undefined })}
+                className="text-xs text-red-600 font-semibold text-right hover:underline"
+              >
+                إزالة صورة الشعار المرفوعة
+              </button>
+            )}
+
+            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+              <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                <Mic className="w-3.5 h-3.5" />
+                <span>صوت المعلّق الذكي</span>
+              </label>
+              <div className="flex flex-col gap-1.5">
+                {VOICE_OPTIONS.map((v) => {
+                  const selected = project.brand.voiceName === v.value;
+                  return (
+                    <button
+                      key={v.value}
+                      type="button"
+                      onClick={() => onUpdateBrand({ voiceName: v.value })}
+                      className={`min-h-[44px] px-3 py-2 rounded-lg border text-right transition-colors ${
+                        selected
+                          ? "border-slate-900 bg-slate-50"
+                          : "border-slate-200 hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-slate-900">{v.label}</div>
+                      <div className="text-[11px] text-slate-500">{v.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">بيانات نشر يوتيوب</span>
+                <button
+                  type="button"
+                  onClick={onCopyYoutubeMeta}
+                  className="flex items-center gap-1 text-xs font-semibold text-[#0284C7] hover:underline"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>نسخ</span>
+                </button>
+              </div>
+              <input
+                type="text"
+                value={project.title}
+                onChange={(e) => onUpdateProjectMeta({ title: e.target.value })}
+                placeholder="عنوان الفيديو"
+                className="w-full min-h-[40px] px-3 py-2 text-xs rounded-lg border border-slate-200"
+              />
+              <input
+                type="text"
+                value={project.hashtags}
+                onChange={(e) => onUpdateProjectMeta({ hashtags: e.target.value })}
+                placeholder="الوسوم"
+                className="w-full min-h-[40px] px-3 py-2 text-xs rounded-lg border border-slate-200"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Mobile / Overlay Drawer */}
+      {isOpen && (
+        <div className="fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-black/40 backdrop-blur-[2px]"
+            onClick={onClose}
+            aria-hidden="true"
+          />
+          <aside
+            aria-label="القائمة الجانبية للاستوديو"
+            className="relative z-10 w-[86vw] max-w-[330px] h-full shadow-2xl border-l border-slate-200 bg-white overflow-hidden"
+          >
+            {sidebarBody}
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}

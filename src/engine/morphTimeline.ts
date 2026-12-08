@@ -1,0 +1,332 @@
+import type { MathSlide, MorphMotionType, MorphStage } from "../types";
+
+export interface MorphRowState {
+  stage: MorphStage;
+  index: number;
+  centerY: number;
+  topY: number;
+  height: number;
+  opacity: number;
+  revealP: number;
+  isSource: boolean;
+  isActiveTarget: boolean;
+  isCompleted: boolean;
+  isFinalAnswer: boolean;
+  highlightToken?: string;
+  crossToken?: string;
+  crossActive: boolean;
+}
+
+export interface MorphConnectorState {
+  index: number;
+  fromY: number;
+  toY: number;
+  midY: number;
+  opacity: number;
+  isActive: boolean;
+  note: string;
+}
+
+export interface MorphFrameState {
+  stages: MorphStage[];
+  rows: MorphRowState[];
+  connectors: MorphConnectorState[];
+  rowFontSize: number;
+  bottomNoteY: number;
+  transIdx: number;
+  localP: number;
+  phase: "highlight" | "flight" | "settle";
+  fromStage: MorphStage;
+  toStage: MorphStage;
+  activeNote: string;
+  showFlight: boolean;
+  flightT: number;
+  arcDrawP: number;
+  movingToken: string;
+  toToken: string;
+  displayFlyingToken: string;
+  motionType: MorphMotionType;
+  startX: number;
+  startY: number;
+  ctrlX: number;
+  ctrlY: number;
+  endX: number;
+  endY: number;
+  flyX: number;
+  flyY: number;
+  flyScale: number;
+  landRingP: number;
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function easeOutCubic(x: number): number {
+  const c = clamp01(x);
+  return 1 - Math.pow(1 - c, 3);
+}
+
+function easeInOutCubic(x: number): number {
+  const c = clamp01(x);
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+}
+
+function easeOutBack(x: number): number {
+  const c = clamp01(x);
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(c - 1, 3) + c1 * Math.pow(c - 1, 2);
+}
+
+export function resolveMorphStages(slide: MathSlide): MorphStage[] {
+  const raw = (slide.visualData?.morphStages || []).filter((st) => st && st.expr.trim().length > 0);
+  if (raw.length >= 2) return raw.slice(0, 5);
+  if (raw.length === 1) {
+    return [
+      raw[0],
+      {
+        expr: slide.secondaryExpression && slide.secondaryExpression !== raw[0].expr
+          ? slide.secondaryExpression
+          : raw[0].expr,
+        note: slide.badgeText || raw[0].note || "",
+      },
+    ];
+  }
+
+  const firstExpr = slide.mainExpression || "c^2 = 25";
+  const secondExpr = slide.secondaryExpression || firstExpr;
+  return [
+    {
+      expr: firstExpr,
+      movingToken: slide.accentPart || slide.crossOutPart || undefined,
+      toToken: slide.accentPart || undefined,
+      motionType: slide.crossOutPart ? "cancel_merge" : "arc_up",
+      note: slide.title || slide.kicker || "",
+    },
+    {
+      expr: secondExpr,
+      note: slide.badgeText || "",
+    },
+  ];
+}
+
+function estimateTokenX(expr: string, token: string | undefined, centerX: number, maxWidth: number): number {
+  if (!expr || !token) return centerX;
+  const cleanExpr = expr.replace(/\s+/g, "");
+  const cleanTok = token.replace(/\s+/g, "").replace(/^\^/, "");
+  let idx = expr.indexOf(token);
+  let tokLen = token.length;
+
+  if (idx === -1 && cleanTok) {
+    idx = cleanExpr.indexOf(cleanTok);
+    tokLen = cleanTok.length;
+    const ratio = (idx >= 0 ? idx + tokLen / 2 : cleanExpr.length * 0.35) / Math.max(1, cleanExpr.length);
+    const estW = Math.min(maxWidth, Math.max(200, cleanExpr.length * 36));
+    return centerX + (clamp01(ratio) - 0.5) * estW;
+  }
+
+  if (idx === -1) return centerX - 80;
+  const ratio = (idx + tokLen / 2) / Math.max(1, expr.length);
+  const estW = Math.min(maxWidth, Math.max(200, expr.length * 32));
+  return centerX + (Math.max(0.12, Math.min(0.88, ratio)) - 0.5) * estW;
+}
+
+export function computeMorphFrame(
+  slide: MathSlide,
+  slideElapsedSec: number,
+  duration: number,
+  centerX = 540,
+  _focalY = 850
+): MorphFrameState {
+  const stages = resolveMorphStages(slide);
+  const N = stages.length;
+  const M = Math.max(1, N - 1);
+  const progress = Math.max(0, Math.min(0.9999, slideElapsedSec / Math.max(1.5, duration)));
+  const span = 1 / M;
+  const transIdx = Math.min(M - 1, Math.floor(progress / span));
+  const localP = clamp01((progress - transIdx * span) / span);
+
+  const fromStage = stages[transIdx];
+  const toStage = stages[transIdx + 1] || stages[transIdx];
+
+  const movingToken = (fromStage.movingToken || "").trim();
+  const toToken = (fromStage.toToken || movingToken).trim();
+  const motionType: MorphMotionType = fromStage.motionType || "arc_up";
+  const hasFlightToken = movingToken.length > 0 || toToken.length > 0;
+
+  let phase: "highlight" | "flight" | "settle" = "highlight";
+  if (localP >= 0.72) phase = "settle";
+  else if (localP >= 0.22) phase = "flight";
+
+  const flightT = hasFlightToken ? easeInOutCubic((localP - 0.22) / 0.48) : 0;
+  const arcDrawP = hasFlightToken ? easeOutCubic((localP - 0.14) / 0.34) : 0;
+
+  // Vertical stack layout tuned for 2..5 progressive whiteboard lines
+  const layoutSpec =
+    N <= 2
+      ? { rowH: 170, gapY: 108, fontSize: 74, startTop: 620 }
+      : N === 3
+        ? { rowH: 138, gapY: 84, fontSize: 64, startTop: 560 }
+        : N === 4
+          ? { rowH: 112, gapY: 66, fontSize: 56, startTop: 528 }
+          : { rowH: 94, gapY: 50, fontSize: 48, startTop: 512 };
+
+  const totalStackH = N * layoutSpec.rowH + (N - 1) * layoutSpec.gapY;
+  const bottomNoteY = Math.min(1345, layoutSpec.startTop + totalStackH + 46);
+
+  const rows: MorphRowState[] = stages.map((stage, i) => {
+    const topY = layoutSpec.startTop + i * (layoutSpec.rowH + layoutSpec.gapY);
+    const centerY = topY + layoutSpec.rowH / 2;
+
+    let opacity = 0;
+    let revealP = 0;
+    if (i === 0) {
+      opacity = 1;
+      revealP = 1;
+    } else if (i <= transIdx) {
+      opacity = 1;
+      revealP = 1;
+    } else if (i === transIdx + 1) {
+      opacity = easeOutCubic((localP - 0.40) / 0.26);
+      revealP = easeOutBack((localP - 0.40) / 0.34);
+    }
+
+    const isSource = i === transIdx;
+    const isActiveTarget = i === transIdx + 1 && localP >= 0.40;
+    const isCompleted = i < transIdx || (i === transIdx && localP >= 0.72);
+    const isFinalAnswer = i === N - 1 && isActiveTarget && localP >= 0.70;
+
+    let highlightToken: string | undefined;
+    let crossToken: string | undefined;
+    let crossActive = false;
+
+    if (isSource) {
+      highlightToken = movingToken || undefined;
+      if (motionType === "cancel_merge" && localP >= 0.22 && movingToken) {
+        crossToken = movingToken;
+        crossActive = true;
+      }
+    } else if (isActiveTarget) {
+      highlightToken = toToken || undefined;
+    } else if (i < transIdx) {
+      // Previous stage keeps subtle cross-out if it was canceled
+      const stMotion = stage.motionType;
+      if (stMotion === "cancel_merge" && stage.movingToken) {
+        crossToken = stage.movingToken;
+        crossActive = true;
+      }
+    }
+
+    return {
+      stage,
+      index: i,
+      centerY,
+      topY,
+      height: layoutSpec.rowH,
+      opacity,
+      revealP,
+      isSource,
+      isActiveTarget,
+      isCompleted,
+      isFinalAnswer,
+      highlightToken,
+      crossToken,
+      crossActive,
+    };
+  });
+
+  const connectors: MorphConnectorState[] = [];
+  for (let i = 0; i < N - 1; i++) {
+    const fromRow = rows[i];
+    const toRow = rows[i + 1];
+    const fromY = fromRow.topY + fromRow.height + 6;
+    const toY = toRow.topY - 6;
+    const midY = (fromY + toY) / 2;
+
+    let opacity = 0;
+    if (i < transIdx) {
+      opacity = 0.78;
+    } else if (i === transIdx) {
+      opacity = easeOutCubic((localP - 0.14) / 0.24);
+    }
+
+    connectors.push({
+      index: i,
+      fromY,
+      toY,
+      midY,
+      opacity,
+      isActive: i === transIdx,
+      note: stages[i].note || "",
+    });
+  }
+
+  const startRow = rows[transIdx];
+  const endRow = rows[Math.min(N - 1, transIdx + 1)];
+
+  const startX = estimateTokenX(fromStage.expr, movingToken, centerX, 660);
+  const endX = estimateTokenX(toStage.expr, toToken, centerX, 660);
+  const movingIsExponent = movingToken.startsWith("^");
+  const targetIsExponent = motionType === "to_exponent" || toToken.startsWith("^");
+
+  const startY = startRow.centerY + (movingIsExponent ? -20 : 0);
+  const endY = endRow.centerY + (targetIsExponent ? -20 : 0);
+
+  // Outward bow so downward flight reads clearly beside connector arrows
+  const dx = endX - startX;
+  const sideBow = Math.abs(dx) < 110 ? (startX >= centerX ? 115 : -115) : dx * 0.18;
+  const ctrlX = (startX + endX) / 2 + sideBow;
+  const ctrlY = (startY + endY) / 2 - 18;
+
+  const inv = 1 - flightT;
+  const flyX = inv * inv * startX + 2 * inv * flightT * ctrlX + flightT * flightT * endX;
+  const flyY = inv * inv * startY + 2 * inv * flightT * ctrlY + flightT * flightT * endY;
+
+  const startFlyScale = movingIsExponent ? 0.85 : 1.05;
+  const endFlyScale = targetIsExponent ? 0.76 : 1.0;
+  const midLiftBoost = Math.sin(flightT * Math.PI) * 0.16;
+  const flyScale = startFlyScale + (endFlyScale - startFlyScale) * flightT + midLiftBoost;
+
+  const rawShowToken = flightT < 0.5 ? movingToken || toToken : toToken || movingToken;
+  const displayFlyingToken = rawShowToken.startsWith("^") ? rawShowToken.slice(1) : rawShowToken;
+
+  const showFlight = hasFlightToken && localP >= 0.22 && localP <= 0.74;
+  const landRingP = localP >= 0.68 && localP <= 0.94 ? clamp01((localP - 0.68) / 0.26) : 0;
+
+  const activeNote =
+    localP < 0.65
+      ? fromStage.note || toStage.note || slide.badgeText || ""
+      : (transIdx === N - 2 ? toStage.note : fromStage.note) || toStage.note || slide.badgeText || "";
+
+  return {
+    stages,
+    rows,
+    connectors,
+    rowFontSize: layoutSpec.fontSize,
+    bottomNoteY,
+    transIdx,
+    localP,
+    phase,
+    fromStage,
+    toStage,
+    activeNote,
+    showFlight,
+    flightT,
+    arcDrawP,
+    movingToken,
+    toToken,
+    displayFlyingToken,
+    motionType,
+    startX,
+    startY,
+    ctrlX,
+    ctrlY,
+    endX,
+    endY,
+    flyX,
+    flyY,
+    flyScale,
+    landRingP,
+  };
+}

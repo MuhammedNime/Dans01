@@ -1,0 +1,479 @@
+import type { NotationMode } from "../types";
+
+const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+const VAR_MAP: Record<string, string> = {
+  x: "س",
+  X: "س",
+  y: "ص",
+  Y: "ص",
+  z: "ع",
+  Z: "ع",
+  a: "أ",
+  b: "ب",
+  c: "ج",
+  n: "ن",
+};
+
+const SUPERSCRIPT_MAP: Record<string, string> = {
+  "⁰": "0",
+  "¹": "1",
+  "²": "2",
+  "³": "3",
+  "⁴": "4",
+  "⁵": "5",
+  "⁶": "6",
+  "⁷": "7",
+  "⁸": "8",
+  "⁹": "9",
+};
+
+function normalizeUnicodeSuperscripts(expr: string): string {
+  return expr.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (m) => {
+    const digits = m
+      .split("")
+      .map((ch) => SUPERSCRIPT_MAP[ch] ?? ch)
+      .join("");
+    return digits.length > 1 ? `^(${digits})` : `^${digits}`;
+  });
+}
+
+function localizeProtected(expr: string, mode: NotationMode): string {
+  const normalized = normalizeUnicodeSuperscripts(expr);
+  if (mode === "latin") return normalized;
+
+  // Protect existing LaTeX commands (\frac, \sqrt, \times, etc.) before replacing letters
+  const placeholders: string[] = [];
+  const shielded = normalized.replace(/\\[a-zA-Z]+/g, (cmd) => {
+    const idx = placeholders.length;
+    placeholders.push(cmd);
+    return `@@CMD${idx}@@`;
+  });
+
+  let localized = shielded.replace(/[0-9]/g, (d) => ARABIC_DIGITS[Number(d)] ?? d);
+  localized = localized.replace(
+    /\b([xXyYzZabcn])\b|(?<=[0-9٠-٩)])([xXyYzZabcn])|([xXyYzZabcn])(?=[\^²³0-9٠-٩+\-*/=()])/g,
+    (m) => VAR_MAP[m] ?? m
+  );
+
+  return localized.replace(/@@CMD(\d+)@@/g, (_, idxStr) => placeholders[Number(idxStr)] || "");
+}
+
+type AstNode =
+  | { type: "text"; value: string }
+  | { type: "frac"; num: AstNode[]; den: AstNode[] }
+  | { type: "sqrt"; inner: AstNode[]; root?: AstNode[] }
+  | { type: "sup"; base: AstNode[]; exp: AstNode[]; wrapParens: boolean };
+
+function readBalanced(str: string, start: number): { content: string; end: number } {
+  const open = str[start];
+  if (open !== "(" && open !== "{") return { content: "", end: start };
+  const close = open === "(" ? ")" : "}";
+  let depth = 0;
+  for (let i = start; i < str.length; i++) {
+    if (str[i] === open) depth++;
+    else if (str[i] === close) {
+      depth--;
+      if (depth === 0) {
+        return { content: str.slice(start + 1, i), end: i + 1 };
+      }
+    }
+  }
+  return { content: str.slice(start + 1), end: str.length };
+}
+
+function readForwardAtom(
+  str: string,
+  start: number
+): { content: string; end: number; wasGrouped: boolean } {
+  if (start >= str.length) return { content: "", end: start, wasGrouped: false };
+  if (str[start] === "(" || str[start] === "{") {
+    const grp = readBalanced(str, start);
+    return { content: grp.content, end: grp.end, wasGrouped: true };
+  }
+  const m = str.slice(start).match(/^([A-Za-z0-9\u0600-\u06FF.]+|\?+)/);
+  if (m) {
+    return { content: m[1], end: start + m[1].length, wasGrouped: false };
+  }
+  return { content: str[start], end: start + 1, wasGrouped: false };
+}
+
+function popBackwardAtom(
+  nodes: AstNode[],
+  keepGroupParens: boolean
+): { atom: AstNode[]; rest: AstNode[]; hadParens: boolean } {
+  if (nodes.length === 0) return { atom: [], rest: [], hadParens: false };
+  const last = nodes[nodes.length - 1];
+  if (last.type !== "text") {
+    return { atom: [last], rest: nodes.slice(0, -1), hadParens: false };
+  }
+
+  const val = last.value;
+  // Check trailing balanced (...) or \left(...\right) group
+  if (val.endsWith(")")) {
+    let depth = 0;
+    let openIdx = -1;
+    for (let k = val.length - 1; k >= 0; k--) {
+      if (val[k] === ")") depth++;
+      else if (val[k] === "(") {
+        depth--;
+        if (depth === 0) {
+          openIdx = k;
+          break;
+        }
+      }
+    }
+    if (openIdx >= 0) {
+      const hasLeftCmd = openIdx >= 5 && val.slice(openIdx - 5, openIdx) === "\\left";
+      const hasRightCmd = val.endsWith("\\right)");
+      const prefix = val.slice(0, hasLeftCmd ? openIdx - 5 : openIdx);
+      const inner = val.slice(openIdx + 1, hasRightCmd ? -7 : -1);
+      const rest = prefix ? [...nodes.slice(0, -1), { type: "text" as const, value: prefix }] : nodes.slice(0, -1);
+      const parsedInner = parseAst(inner);
+      return {
+        atom: parsedInner,
+        rest,
+        hadParens: keepGroupParens,
+      };
+    }
+  }
+
+  const m = val.match(/^(.*?)([A-Za-z0-9\u0600-\u06FF.]+)$/);
+  if (m && m[2]) {
+    const prefix = m[1];
+    const token = m[2];
+    const rest = prefix ? [...nodes.slice(0, -1), { type: "text" as const, value: prefix }] : nodes.slice(0, -1);
+    return {
+      atom: [{ type: "text", value: token }],
+      rest,
+      hadParens: false,
+    };
+  }
+
+  return { atom: [last], rest: nodes.slice(0, -1), hadParens: false };
+}
+
+function parseAst(raw: string): AstNode[] {
+  const nodes: AstNode[] = [];
+  let i = 0;
+
+  while (i < raw.length) {
+    if (raw.startsWith("\\frac", i)) {
+      let c = i + 5;
+      while (raw[c] === " ") c++;
+      const numGrp = readBalanced(raw, c);
+      c = numGrp.end;
+      while (raw[c] === " ") c++;
+      const denGrp = readBalanced(raw, c);
+      if (numGrp.end > i + 5 && denGrp.end > numGrp.end) {
+        nodes.push({
+          type: "frac",
+          num: parseAst(numGrp.content),
+          den: parseAst(denGrp.content),
+        });
+        i = denGrp.end;
+        continue;
+      }
+    }
+
+    if (raw.startsWith("\\sqrt", i)) {
+      let c = i + 5;
+      while (raw[c] === " ") c++;
+      let rootNodes: AstNode[] | undefined;
+      if (raw[c] === "[") {
+        const closeBr = raw.indexOf("]", c + 1);
+        if (closeBr > c) {
+          rootNodes = parseAst(raw.slice(c + 1, closeBr));
+          c = closeBr + 1;
+          while (raw[c] === " ") c++;
+        }
+      }
+      const innerGrp = readBalanced(raw, c);
+      if (innerGrp.end > c) {
+        nodes.push({ type: "sqrt", inner: parseAst(innerGrp.content), root: rootNodes });
+        i = innerGrp.end;
+        continue;
+      }
+    }
+
+    if (raw[i] === "√") {
+      const next = readForwardAtom(raw, i + 1);
+      nodes.push({
+        type: "sqrt",
+        inner: parseAst(next.content || "?"),
+      });
+      i = next.end;
+      continue;
+    }
+
+    if (raw[i] === "^" && nodes.length > 0) {
+      const { atom, rest, hadParens } = popBackwardAtom(nodes, true);
+      const next = readForwardAtom(raw, i + 1);
+      nodes.length = 0;
+      nodes.push(...rest);
+      const isCompoundFrac = atom.length === 1 && atom[0].type === "frac";
+      nodes.push({
+        type: "sup",
+        base: atom.length > 0 ? atom : [{ type: "text", value: "" }],
+        exp: parseAst(next.content),
+        wrapParens: hadParens || isCompoundFrac,
+      });
+      i = next.end;
+      continue;
+    }
+
+    if (raw[i] === "/" && nodes.length > 0) {
+      const prevChar = raw[i - 1];
+      const nextChar = raw[i + 1];
+      const isSpacedLabel = prevChar === " " && nextChar === " " && /\d{2}\s\/\s\d{2}/.test(raw);
+      if (!isSpacedLabel) {
+        const { atom, rest } = popBackwardAtom(nodes, false);
+        let c = i + 1;
+        while (raw[c] === " ") c++;
+        const next = readForwardAtom(raw, c);
+        if (atom.length > 0 && next.content) {
+          nodes.length = 0;
+          nodes.push(...rest);
+          nodes.push({
+            type: "frac",
+            num: atom,
+            den: parseAst(next.content),
+          });
+          i = next.end;
+          continue;
+        }
+      }
+    }
+
+    let j = i + 1;
+    while (
+      j < raw.length &&
+      raw[j] !== "^" &&
+      raw[j] !== "/" &&
+      raw[j] !== "√" &&
+      !raw.startsWith("\\frac", j) &&
+      !raw.startsWith("\\sqrt", j)
+    ) {
+      j++;
+    }
+    nodes.push({ type: "text", value: raw.slice(i, j) });
+    i = j;
+  }
+
+  return nodes;
+}
+
+function escapePlainTextChunk(text: string): string {
+  // Clean MathLive placeholders before escaping
+  const cleaned = text.replace(/\\placeholder(?:\[[^\]]*\])?\{([^}]*)\}/g, (_, inner) =>
+    inner && inner.trim() ? inner : "\\square"
+  );
+
+  // Preserve explicit LaTeX commands while formatting operators and Arabic runs
+  const cmdPlaceholders: string[] = [];
+  let s = cleaned.replace(/\\(?:left|right)[(\[{|.\])}]|\\[a-zA-Z]+(?:\{[^}]*\})?/g, (cmd) => {
+    const idx = cmdPlaceholders.length;
+    cmdPlaceholders.push(cmd);
+    return `@@LCMD${idx}@@`;
+  });
+
+  s = s
+    .replace(/·/g, " \\cdot ")
+    .replace(/×/g, " \\times ")
+    .replace(/÷/g, " \\div ")
+    .replace(/≈/g, " \\approx ")
+    .replace(/≠/g, " \\neq ")
+    .replace(/≤/g, " \\le ")
+    .replace(/≥/g, " \\ge ")
+    .replace(/±/g, " \\pm ")
+    .replace(/→/g, " \\rightarrow ")
+    .replace(/←/g, " \\leftarrow ")
+    .replace(/π/g, " \\pi ")
+    .replace(/°/g, "^{\\circ}")
+    .replace(/✓/g, " \\checkmark ")
+    .replace(/(?<!\\)\b(log|ln|sin|cos|tan)\b/g, "\\$1 ")
+    .replace(/(?<!\\)%/g, "\\%")
+    .replace(/\|/g, " \\;\\big|\\; ")
+    .replace(/(?<=^|\s)_(?=\s|$)/g, "\\underline{\\phantom{0}}");
+
+  // Wrap Arabic glyphs/digits/words inside \text{...} so KaTeX renders them cleanly
+  s = s.replace(/[\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+)*/g, (ar) => `\\text{${ar}}`);
+
+  return s.replace(/@@LCMD(\d+)@@/g, (_, idxStr) => cmdPlaceholders[Number(idxStr)] || "");
+}
+
+function astToLatex(nodes: AstNode[]): string {
+  return nodes
+    .map((node) => {
+      if (node.type === "text") {
+        return escapePlainTextChunk(node.value);
+      }
+      if (node.type === "frac") {
+        return `\\frac{${astToLatex(node.num)}}{${astToLatex(node.den)}}`;
+      }
+      if (node.type === "sqrt") {
+        const rootPart = node.root ? `[${astToLatex(node.root)}]` : "";
+        return `\\sqrt${rootPart}{${astToLatex(node.inner)}}`;
+      }
+      const baseLatex = astToLatex(node.base);
+      const expLatex = astToLatex(node.exp);
+      if (node.wrapParens) {
+        return `\\left(${baseLatex}\\right)^{${expLatex}}`;
+      }
+      return `${baseLatex}^{${expLatex}}`;
+    })
+    .join("");
+}
+
+function isInsideLatexCommandOrColor(str: string, idx: number): boolean {
+  // Scan backward to check if idx sits inside \command or #HEX
+  let k = idx - 1;
+  while (k >= 0 && /[a-zA-Z]/.test(str[k])) {
+    k--;
+  }
+  if (k >= 0 && str[k] === "\\") return true;
+
+  let h = idx - 1;
+  while (h >= 0 && /[0-9a-fA-F]/.test(str[h])) {
+    h--;
+  }
+  if (h >= 0 && str[h] === "#") return true;
+
+  return false;
+}
+
+function replaceSafeSubstring(haystack: string, needle: string, wrapFn: (s: string) => string): string {
+  if (!needle) return haystack;
+  let searchFrom = 0;
+
+  while (searchFrom < haystack.length) {
+    const idx = haystack.indexOf(needle, searchFrom);
+    if (idx === -1) return haystack;
+
+    if (isInsideLatexCommandOrColor(haystack, idx)) {
+      searchFrom = idx + needle.length;
+      continue;
+    }
+
+    let depth = 0;
+    for (let i = 0; i < idx; i++) {
+      if (haystack[i] === "{") depth++;
+      else if (haystack[i] === "}") depth--;
+    }
+    if (depth < 0) {
+      searchFrom = idx + 1;
+      continue;
+    }
+
+    return haystack.slice(0, idx) + wrapFn(needle) + haystack.slice(idx + needle.length);
+  }
+
+  return haystack;
+}
+
+export interface ExprToLatexOptions {
+  notationMode?: NotationMode;
+  accentPart?: string;
+  crossOutPart?: string;
+  accentColor?: string;
+  crossActive?: boolean;
+}
+
+export function isPureArabicText(raw: string): boolean {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return false;
+  return /[\u0600-\u06FF]/.test(trimmed) && !/[0-9٠-٩=+\-×÷√^/\\<>≈≠≤≥±()%]/.test(trimmed);
+}
+
+export interface MixedSegment {
+  type: "arabic" | "math";
+  value: string;
+}
+
+/**
+ * Splits mixed Arabic prose + math formulas (e.g. "بينما 2^2 + 9 = 13 ≠ 25" or "الأس (x - 4) متطابق")
+ * into RTL Arabic spans and KaTeX math spans. Pure formulas return a single "math" segment.
+ */
+export function splitMixedArabicAndMath(raw: string, mode: NotationMode = "latin"): MixedSegment[] {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return [];
+
+  if (isPureArabicText(trimmed)) {
+    return [{ type: "arabic", value: trimmed }];
+  }
+
+  // If there are no multi-character Arabic words (only Arabic math vars/digits in arabic notation mode), treat as unified math
+  const arabicWords = trimmed.match(/[\u0600-\u06FF]{2,}/g) || [];
+  if (arabicWords.length === 0) {
+    return [{ type: "math", value: trimmed }];
+  }
+
+  // Split by Arabic words vs math expressions
+  const segments: MixedSegment[] = [];
+  const tokenRegex = /([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,})*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRegex.exec(trimmed)) !== null) {
+    if (match.index > lastIndex) {
+      const mathPart = trimmed.slice(lastIndex, match.index).trim();
+      if (mathPart) segments.push({ type: "math", value: mathPart });
+    }
+    const arPart = match[1].trim();
+    if (arPart) segments.push({ type: "arabic", value: arPart });
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < trimmed.length) {
+    const mathPart = trimmed.slice(lastIndex).trim();
+    if (mathPart) segments.push({ type: "math", value: mathPart });
+  }
+
+  if (mode === "arabic" && segments.length === 1 && segments[0].type === "math") {
+    return segments;
+  }
+  return segments;
+}
+
+export function exprToLatex(rawExpr: string, opts: ExprToLatexOptions = {}): string {
+  const mode = opts.notationMode || "latin";
+  const accentColor = opts.accentColor || "#E63928";
+  const localized = localizeProtected(rawExpr.trim(), mode);
+  if (!localized) return "";
+
+  let latex = astToLatex(parseAst(localized));
+
+  const crossRaw = opts.crossOutPart?.trim();
+  if (crossRaw && opts.crossActive !== false) {
+    const crossLoc = localizeProtected(crossRaw, mode);
+    if (crossLoc === localized) {
+      return `\\textcolor{${accentColor}}{\\cancel{${latex}}}`;
+    }
+    const crossLatex = astToLatex(parseAst(crossLoc));
+    latex = replaceSafeSubstring(latex, crossLatex, (s) => `\\textcolor{${accentColor}}{\\cancel{${s}}}`);
+  }
+
+  const accentRaw = opts.accentPart?.trim();
+  if (accentRaw) {
+    const accentLoc = localizeProtected(accentRaw, mode);
+    if (accentLoc === localized) {
+      return `\\textcolor{${accentColor}}{${latex}}`;
+    }
+    if (accentLoc.startsWith("^") && accentLoc.length > 1) {
+      const expInner = astToLatex(parseAst(accentLoc.slice(1)));
+      if (expInner) {
+        latex = replaceSafeSubstring(
+          latex,
+          `^{${expInner}}`,
+          () => `^{\\textcolor{${accentColor}}{${expInner}}}`
+        );
+      }
+    } else {
+      const accentLatex = astToLatex(parseAst(accentLoc));
+      if (accentLatex && !latex.includes(`\\cancel{${accentLatex}}`)) {
+        latex = replaceSafeSubstring(latex, accentLatex, (s) => `\\textcolor{${accentColor}}{${s}}`);
+      }
+    }
+  }
+
+  return latex;
+}

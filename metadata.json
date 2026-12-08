@@ -1,0 +1,6 @@
+{
+  "name": "استوديو رياضيات شورتس",
+  "description": "منصة لصناعة فيديوهات الرياضيات القصيرة (9:16) بالذكاء الاصطناعي مع رسوم حركية وتعليق صوتي عربي متزامن وتصدير فيديو مباشر.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
