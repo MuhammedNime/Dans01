@@ -15,7 +15,7 @@ import {
   normalizeSlidePayload,
   parseApiKeyList,
   slideItemSchema,
-} from "./src/engine/lessonSchema";
+} from "./src/engine/lessonSchema.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
