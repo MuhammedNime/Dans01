@@ -111,12 +111,34 @@ export function resolveMorphStages(slide: MathSlide): MorphStage[] {
   ];
 }
 
+function normalizeForPositionEstimate(raw: string): string {
+  return (raw || "")
+    .replace(/\\left|\\right/g, "")
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "$1/$2")
+    .replace(/\\sqrt(?:\[[^\]]*\])?\{([^{}]+)\}/g, "√($1)")
+    .replace(/\\cdot/g, "·")
+    .replace(/\\times/g, "×")
+    .replace(/\\div/g, "÷")
+    .replace(/\\pm/g, "±")
+    .replace(/\\neq/g, "≠")
+    .replace(/\\approx/g, "≈")
+    .replace(/\\le/g, "≤")
+    .replace(/\\ge/g, "≥")
+    .replace(/\\pi/g, "π")
+    .replace(/\\text\{([^}]*)\}/g, "$1")
+    .replace(/[{}]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function estimateTokenX(expr: string, token: string | undefined, centerX: number, maxWidth: number): number {
   if (!expr || !token) return centerX;
-  const cleanExpr = expr.replace(/\s+/g, "");
-  const cleanTok = token.replace(/\s+/g, "").replace(/^\^/, "");
-  let idx = expr.indexOf(token);
-  let tokLen = token.length;
+  const visExpr = normalizeForPositionEstimate(expr);
+  const visTok = normalizeForPositionEstimate(token);
+  const cleanExpr = visExpr.replace(/\s+/g, "");
+  const cleanTok = visTok.replace(/\s+/g, "").replace(/^\^/, "");
+  let idx = visExpr.indexOf(visTok);
+  let tokLen = visTok.length;
 
   if (idx === -1 && cleanTok) {
     idx = cleanExpr.indexOf(cleanTok);
@@ -127,8 +149,8 @@ function estimateTokenX(expr: string, token: string | undefined, centerX: number
   }
 
   if (idx === -1) return centerX - 80;
-  const ratio = (idx + tokLen / 2) / Math.max(1, expr.length);
-  const estW = Math.min(maxWidth, Math.max(200, expr.length * 32));
+  const ratio = (idx + tokLen / 2) / Math.max(1, visExpr.length);
+  const estW = Math.min(maxWidth, Math.max(200, visExpr.length * 32));
   return centerX + (Math.max(0.12, Math.min(0.88, ratio)) - 0.5) * estW;
 }
 

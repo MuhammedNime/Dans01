@@ -1,23 +1,43 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
   CopyPlus,
+  Crosshair,
   Eye,
   Mic,
   Plus,
   Redo2,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   Undo2,
+  Upload,
   Volume2,
+  X,
 } from "lucide-react";
-import type { MathSlide, MorphMotionType, MorphStage, SlideLayout, SlideTheme, SlideVisualData } from "../types";
+import { ANIMATED_DIAGRAM_PRESETS, createDefaultAnimatedElement } from "../engine/animatedDiagram";
+import { blobToAudioPayload, pickSupportedAudioRecorderMime } from "../engine/audioFileUtils";
+import type {
+  AnimatedDiagramData,
+  AnimatedFunctionCurve,
+  AnimatedShapeElement,
+  AnimatedShapeKind,
+  CalloutStyle,
+  DiagramColorRole,
+  MathSlide,
+  MorphMotionType,
+  MorphStage,
+  SlideCallout,
+  SlideLayout,
+  SlideTheme,
+  SlideVisualData,
+} from "../types";
 import { MathLiveInput } from "./MathLiveInput";
 
-export type SlideImproveMode = "expand_steps" | "simplify" | "rewrite_narration";
+export type SlideImproveMode = "expand_steps" | "animate_diagram" | "simplify" | "rewrite_narration";
 
 interface SlideEditorProps {
   slides: MathSlide[];
@@ -36,8 +56,13 @@ interface SlideEditorProps {
   onImproveSlide: (idx: number, mode: SlideImproveMode) => void;
   isImprovingSlide: boolean;
   onGenerateSlideTts: (idx: number) => void;
+  onGenerateMissingTts: () => void;
   onGenerateAllTts: () => void;
-  ttsLoadingIdx: number | "all" | null;
+  ttsLoadingIdx: number | "all" | "missing" | null;
+  ttsBatchProgress?: { done: number; total: number } | null;
+  onCancelTtsBatch?: () => void;
+  showCaptionsGlobal: boolean;
+  onToggleCaptionsGlobal: (show: boolean) => void;
 }
 
 const LAYOUT_OPTIONS: { value: SlideLayout; label: string }[] = [
@@ -55,6 +80,7 @@ const LAYOUT_OPTIONS: { value: SlideLayout; label: string }[] = [
   { value: "find_mistake", label: "أين الخطأ؟ (تفاعلي)" },
   { value: "split_compare", label: "مقارنة: التقليدي vs الذكي" },
   { value: "challenge_outro", label: "تحدّي النهاية + عداد 3-2-1" },
+  { value: "animated_diagram", label: "رسم متحرك (منحنى / هندسة)" },
 ];
 
 const MORPH_MOTION_OPTIONS: { value: MorphMotionType; label: string }[] = [
@@ -69,6 +95,14 @@ const THEME_OPTIONS: { value: SlideTheme; label: string }[] = [
   { value: "light", label: "فاتح" },
   { value: "dark", label: "داكن" },
   { value: "navy", label: "كحلي" },
+  { value: "chalkboard", label: "سبورة" },
+];
+
+const CALLOUT_STYLE_OPTIONS: { value: CalloutStyle; label: string }[] = [
+  { value: "badge", label: "بطاقة بارزة" },
+  { value: "arrow_down", label: "سهم للأسفل" },
+  { value: "arrow_up", label: "سهم للأعلى" },
+  { value: "ring", label: "حلقة تركيز" },
 ];
 
 export function SlideEditor({
@@ -88,13 +122,63 @@ export function SlideEditor({
   onImproveSlide,
   isImprovingSlide,
   onGenerateSlideTts,
+  onGenerateMissingTts,
   onGenerateAllTts,
   ttsLoadingIdx,
+  ttsBatchProgress,
+  onCancelTtsBatch,
+  showCaptionsGlobal,
+  onToggleCaptionsGlobal,
 }: SlideEditorProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showCalloutEditor, setShowCalloutEditor] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [isProcessingAudio, setIsProcessingAudio] = useState(false);
+  const [audioInputError, setAudioInputError] = useState<string | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const cancelRecordingRef = useRef(false);
+  const recordingSlideIdxRef = useRef<number>(activeSlideIndex);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const stopStreamAndTimer = () => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      for (const track of mediaStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      mediaStreamRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    setAudioInputError(null);
+  }, [activeSlideIndex]);
+
+  useEffect(() => {
+    return () => {
+      cancelRecordingRef.current = true;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore cleanup stop error
+        }
+      }
+      stopStreamAndTimer();
+    };
+  }, []);
 
   const slide = slides[activeSlideIndex];
   if (!slide) return null;
+  const missingTtsCount = slides.filter((s) => s.narration.trim() && !s.audioBase64).length;
 
   const updateVisual = (patch: Partial<SlideVisualData>) => {
     onUpdateSlide(activeSlideIndex, {
@@ -104,8 +188,118 @@ export function SlideEditor({
 
   const playSingleAudio = () => {
     if (!slide.audioBase64) return;
-    const audio = new Audio(`data:audio/wav;base64,${slide.audioBase64}`);
+    const mime = slide.audioMimeType || "audio/wav";
+    const audio = new Audio(`data:${mime};base64,${slide.audioBase64}`);
     audio.play().catch(() => {});
+  };
+
+  const handleStartRecording = async () => {
+    setAudioInputError(null);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setAudioInputError("المتصفح لا يدعم التسجيل من الميكروفون في هذه النافذة.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const mimeType = pickSupportedAudioRecorderMime();
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      chunksRef.current = [];
+      cancelRecordingRef.current = false;
+      recordingSlideIdxRef.current = activeSlideIndex;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          chunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        stopStreamAndTimer();
+        setIsRecording(false);
+        const targetIdx = recordingSlideIdxRef.current;
+        if (cancelRecordingRef.current || chunksRef.current.length === 0) {
+          chunksRef.current = [];
+          return;
+        }
+        const blob = new Blob(chunksRef.current, {
+          type: recorder.mimeType || mimeType || "audio/webm",
+        });
+        chunksRef.current = [];
+        setIsProcessingAudio(true);
+        try {
+          const payload = await blobToAudioPayload(blob);
+          onUpdateSlide(targetIdx, {
+            audioBase64: payload.base64,
+            audioMimeType: payload.mimeType,
+            audioSource: "custom",
+            audioDurationSec: Math.max(2.0, payload.durationSec + 0.35),
+          });
+        } catch {
+          setAudioInputError("تعذّر حفظ التسجيل الصوتي. جرّب التسجيل مرة أخرى.");
+        } finally {
+          setIsProcessingAudio(false);
+        }
+      };
+
+      recorder.start(250);
+      setRecordingSec(0);
+      setIsRecording(true);
+      timerRef.current = window.setInterval(() => {
+        setRecordingSec((s) => s + 1);
+      }, 1000);
+    } catch {
+      stopStreamAndTimer();
+      setIsRecording(false);
+      setAudioInputError("تعذّر الوصول إلى الميكروفون. تأكد من منح الإذن.");
+    }
+  };
+
+  const handleStopRecording = () => {
+    cancelRecordingRef.current = false;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    }
+  };
+
+  const handleCancelRecording = () => {
+    cancelRecordingRef.current = true;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    } else {
+      stopStreamAndTimer();
+      setIsRecording(false);
+    }
+  };
+
+  const handleUploadSlideAudio = async (file: File | undefined) => {
+    if (!file) return;
+    setAudioInputError(null);
+    setIsProcessingAudio(true);
+    try {
+      const payload = await blobToAudioPayload(file);
+      onUpdateSlide(activeSlideIndex, {
+        audioBase64: payload.base64,
+        audioMimeType: file.type || payload.mimeType,
+        audioSource: "custom",
+        audioDurationSec: Math.max(2.0, payload.durationSec + 0.35),
+      });
+    } catch {
+      setAudioInputError("تعذّر قراءة الملف الصوتي. جرّب صيغة MP3 أو WAV أو M4A.");
+    } finally {
+      setIsProcessingAudio(false);
+    }
+  };
+
+  const handleClearSlideAudio = () => {
+    setAudioInputError(null);
+    onUpdateSlide(activeSlideIndex, {
+      audioBase64: undefined,
+      audioMimeType: undefined,
+      audioSource: undefined,
+      audioDurationSec: undefined,
+    });
   };
 
   return (
@@ -244,6 +438,14 @@ export function SlideEditor({
           <button
             type="button"
             disabled={isImprovingSlide}
+            onClick={() => onImproveSlide(activeSlideIndex, "animate_diagram")}
+            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            تحويل لرسم متحرك
+          </button>
+          <button
+            type="button"
+            disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "simplify")}
             className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
           >
@@ -297,6 +499,18 @@ export function SlideEditor({
                   durationSec: Math.max(slide.durationSec, 7.0),
                   visualData: { ...(slide.visualData || {}), morphStages: seeded },
                 });
+              } else if (
+                nextLayout === "animated_diagram" &&
+                !slide.visualData?.animatedDiagram
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 5.0),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    animatedDiagram: JSON.parse(JSON.stringify(ANIMATED_DIAGRAM_PRESETS[0].data)),
+                  },
+                });
               } else {
                 onUpdateSlide(activeSlideIndex, { layout: nextLayout });
               }
@@ -313,7 +527,7 @@ export function SlideEditor({
 
         <div className="flex flex-col gap-1.5">
           <label className="text-xs font-semibold text-slate-600">سمة الخلفية</label>
-          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl min-h-[42px]">
+          <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl min-h-[42px]">
             {THEME_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
@@ -933,41 +1147,648 @@ export function SlideEditor({
         </div>
       )}
 
-      {/* Duration + Narration & TTS */}
+      {slide.layout === "animated_diagram" && (() => {
+        const diag: AnimatedDiagramData =
+          slide.visualData?.animatedDiagram || ANIMATED_DIAGRAM_PRESETS[0].data;
+        const setDiag = (patch: Partial<AnimatedDiagramData>) => {
+          updateVisual({
+            animatedDiagram: { ...diag, ...patch },
+          });
+        };
+        const curves: AnimatedFunctionCurve[] = diag.functions || [];
+        const elements: AnimatedShapeElement[] = diag.elements || [];
+
+        const SHAPE_KIND_LABELS: { value: AnimatedShapeKind; label: string }[] = [
+          { value: "arrow", label: "سهم / متجه" },
+          { value: "line", label: "خط مستقيم" },
+          { value: "point", label: "نقطة متحركة" },
+          { value: "circle", label: "دائرة" },
+          { value: "arc", label: "قوس / زاوية" },
+          { value: "rect", label: "مستطيل دوّار" },
+          { value: "polygon", label: "مضلع / مثلث" },
+        ];
+
+        const COLOR_OPTIONS: { value: DiagramColorRole; label: string }[] = [
+          { value: "accent", label: "رئيسي (أحمر)" },
+          { value: "secondary", label: "ثانوي (أزرق/أخضر)" },
+          { value: "ink", label: "داكن/أبيض" },
+          { value: "muted", label: "رمادي" },
+        ];
+
+        return (
+          <div className="border-t border-slate-100 pt-3 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">قوالب الرسم المتحرك الجاهزة</span>
+              <div className="flex items-center gap-3 text-xs text-slate-700">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={diag.showGrid !== false}
+                    onChange={(e) => setDiag({ showGrid: e.target.checked })}
+                    className="accent-[#0F172A] w-3.5 h-3.5"
+                  />
+                  <span>شبكة</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={diag.showAxes !== false}
+                    onChange={(e) => setDiag({ showAxes: e.target.checked })}
+                    className="accent-[#0F172A] w-3.5 h-3.5"
+                  />
+                  <span>محاور X/Y</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {ANIMATED_DIAGRAM_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() =>
+                    updateVisual({
+                      animatedDiagram: JSON.parse(JSON.stringify(preset.data)),
+                    })
+                  }
+                  className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition-colors"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Coordinate Bounds */}
+            <div className="grid grid-cols-4 gap-2">
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-semibold text-slate-500">أدنى X</label>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={diag.xMin ?? -4}
+                  onChange={(e) => setDiag({ xMin: Number(e.target.value) })}
+                  className="min-h-[34px] px-2 text-xs font-mono-num rounded-lg border border-slate-200"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-semibold text-slate-500">أعلى X</label>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={diag.xMax ?? 4}
+                  onChange={(e) => setDiag({ xMax: Number(e.target.value) })}
+                  className="min-h-[34px] px-2 text-xs font-mono-num rounded-lg border border-slate-200"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-semibold text-slate-500">أدنى Y</label>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={diag.yMin ?? -2}
+                  onChange={(e) => setDiag({ yMin: Number(e.target.value) })}
+                  className="min-h-[34px] px-2 text-xs font-mono-num rounded-lg border border-slate-200"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-semibold text-slate-500">أعلى Y</label>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={diag.yMax ?? 8}
+                  onChange={(e) => setDiag({ yMax: Number(e.target.value) })}
+                  className="min-h-[34px] px-2 text-xs font-mono-num rounded-lg border border-slate-200"
+                />
+              </div>
+            </div>
+
+            {/* Function Curves */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">
+                  المنحنيات والدوال ({curves.length}/4)
+                </span>
+                <button
+                  type="button"
+                  disabled={curves.length >= 4}
+                  onClick={() =>
+                    setDiag({
+                      functions: [
+                        ...curves,
+                        {
+                          expr: "x^2",
+                          label: "y = x²",
+                          color: curves.length === 0 ? "accent" : "secondary",
+                          drawStart: 0.05,
+                          drawEnd: 0.5,
+                          trackDot: true,
+                          trackFromX: (diag.xMin ?? -4) + 1,
+                          trackToX: (diag.xMax ?? 4) - 1,
+                          trackStart: 0.4,
+                          trackEnd: 0.92,
+                        },
+                      ],
+                    })
+                  }
+                  className="text-xs font-semibold text-[#0284C7] hover:underline disabled:opacity-40"
+                >
+                  + إضافة منحنى دالة
+                </button>
+              </div>
+
+              {curves.map((fn, fIdx) => (
+                <div
+                  key={fIdx}
+                  className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col gap-2"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={fn.expr}
+                      onChange={(e) => {
+                        const next = [...curves];
+                        next[fIdx] = { ...next[fIdx], expr: e.target.value };
+                        setDiag({ functions: next });
+                      }}
+                      placeholder="مثل: x^2 أو sin(x) أو 2*x+1"
+                      className="sm:col-span-5 min-h-[34px] px-2.5 text-xs font-mono-num rounded-lg border border-slate-200 bg-white"
+                    />
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={fn.label || ""}
+                      onChange={(e) => {
+                        const next = [...curves];
+                        next[fIdx] = { ...next[fIdx], label: e.target.value };
+                        setDiag({ functions: next });
+                      }}
+                      placeholder="تسمية (y=x²)"
+                      className="sm:col-span-3 min-h-[34px] px-2.5 text-xs font-mono-num rounded-lg border border-slate-200 bg-white"
+                    />
+                    <select
+                      value={fn.color || "accent"}
+                      onChange={(e) => {
+                        const next = [...curves];
+                        next[fIdx] = { ...next[fIdx], color: e.target.value as DiagramColorRole };
+                        setDiag({ functions: next });
+                      }}
+                      className="sm:col-span-3 min-h-[34px] px-2 text-xs rounded-lg border border-slate-200 bg-white"
+                    >
+                      {COLOR_OPTIONS.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setDiag({ functions: curves.filter((_, i) => i !== fIdx) })}
+                      title="حذف المنحنى"
+                      className="sm:col-span-1 min-h-[32px] min-w-[32px] flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg justify-self-end"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(fn.trackDot)}
+                        onChange={(e) => {
+                          const next = [...curves];
+                          next[fIdx] = { ...next[fIdx], trackDot: e.target.checked };
+                          setDiag({ functions: next });
+                        }}
+                        className="accent-[#DC2626] w-3.5 h-3.5"
+                      />
+                      <span>نقطة متحركة تتبع المنحنى</span>
+                    </label>
+                    {fn.trackDot && (
+                      <div className="flex items-center gap-1.5 font-mono-num" dir="ltr">
+                        <span>X:</span>
+                        <input
+                          type="number"
+                          step={0.5}
+                          value={fn.trackFromX ?? -2}
+                          onChange={(e) => {
+                            const next = [...curves];
+                            next[fIdx] = { ...next[fIdx], trackFromX: Number(e.target.value) };
+                            setDiag({ functions: next });
+                          }}
+                          className="w-16 px-1.5 py-0.5 text-xs rounded border border-slate-200 bg-white"
+                        />
+                        <span>→</span>
+                        <input
+                          type="number"
+                          step={0.5}
+                          value={fn.trackToX ?? 2}
+                          onChange={(e) => {
+                            const next = [...curves];
+                            next[fIdx] = { ...next[fIdx], trackToX: Number(e.target.value) };
+                            setDiag({ functions: next });
+                          }}
+                          className="w-16 px-1.5 py-0.5 text-xs rounded border border-slate-200 bg-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Geometric Animated Elements */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">
+                  الأشكال والعناصر الهندسية المتحركة ({elements.length}/10)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {(["arrow", "circle", "arc", "polygon"] as AnimatedShapeKind[]).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      disabled={elements.length >= 10}
+                      onClick={() =>
+                        setDiag({ elements: [...elements, createDefaultAnimatedElement(k)] })
+                      }
+                      className="min-h-[28px] px-2 rounded-lg bg-sky-50 text-[#0284C7] hover:bg-sky-100 text-[11px] font-semibold disabled:opacity-40"
+                    >
+                      + {SHAPE_KIND_LABELS.find((x) => x.value === k)?.label.split(" ")[0]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {elements.map((el, eIdx) => (
+                <div
+                  key={eIdx}
+                  className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col gap-2"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <select
+                      value={el.kind}
+                      onChange={(e) => {
+                        const nextKind = e.target.value as AnimatedShapeKind;
+                        const fresh = createDefaultAnimatedElement(nextKind);
+                        const next = [...elements];
+                        next[eIdx] = { ...fresh, label: el.label, color: el.color };
+                        setDiag({ elements: next });
+                      }}
+                      className="sm:col-span-4 min-h-[34px] px-2 text-xs rounded-lg border border-slate-200 bg-white"
+                    >
+                      {SHAPE_KIND_LABELS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={el.color || "accent"}
+                      onChange={(e) => {
+                        const next = [...elements];
+                        next[eIdx] = { ...next[eIdx], color: e.target.value as DiagramColorRole };
+                        setDiag({ elements: next });
+                      }}
+                      className="sm:col-span-4 min-h-[34px] px-2 text-xs rounded-lg border border-slate-200 bg-white"
+                    >
+                      {COLOR_OPTIONS.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={el.label || ""}
+                      onChange={(e) => {
+                        const next = [...elements];
+                        next[eIdx] = { ...next[eIdx], label: e.target.value };
+                        setDiag({ elements: next });
+                      }}
+                      placeholder="تسمية (θ / r)"
+                      className="sm:col-span-3 min-h-[34px] px-2 text-xs font-mono-num rounded-lg border border-slate-200 bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setDiag({ elements: elements.filter((_, i) => i !== eIdx) })}
+                      title="حذف الشكل"
+                      className="sm:col-span-1 min-h-[32px] min-w-[32px] flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg justify-self-end"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5 text-[11px]" dir="ltr">
+                    <label className="flex flex-col gap-0.5 text-slate-500">
+                      <span>X₀</span>
+                      <input
+                        type="number"
+                        step={0.25}
+                        value={el.x}
+                        onChange={(e) => {
+                          const next = [...elements];
+                          next[eIdx] = { ...next[eIdx], x: Number(e.target.value) };
+                          setDiag({ elements: next });
+                        }}
+                        className="px-1.5 py-1 rounded border border-slate-200 bg-white font-mono-num text-slate-800"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5 text-slate-500">
+                      <span>Y₀</span>
+                      <input
+                        type="number"
+                        step={0.25}
+                        value={el.y}
+                        onChange={(e) => {
+                          const next = [...elements];
+                          next[eIdx] = { ...next[eIdx], y: Number(e.target.value) };
+                          setDiag({ elements: next });
+                        }}
+                        className="px-1.5 py-1 rounded border border-slate-200 bg-white font-mono-num text-slate-800"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5 text-slate-500">
+                      <span>{el.kind === "line" || el.kind === "arrow" ? "إلى X₂" : "حركة X→"}</span>
+                      <input
+                        type="number"
+                        step={0.25}
+                        value={
+                          el.kind === "line" || el.kind === "arrow"
+                            ? el.toX2 ?? el.x2 ?? el.x
+                            : el.toX ?? el.x
+                        }
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          const next = [...elements];
+                          if (el.kind === "line" || el.kind === "arrow") {
+                            next[eIdx] = { ...next[eIdx], toX2: v };
+                          } else {
+                            next[eIdx] = { ...next[eIdx], toX: v };
+                          }
+                          setDiag({ elements: next });
+                        }}
+                        className="px-1.5 py-1 rounded border border-slate-200 bg-white font-mono-num text-slate-800"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5 text-slate-500">
+                      <span>{el.kind === "line" || el.kind === "arrow" ? "إلى Y₂" : "حركة Y→"}</span>
+                      <input
+                        type="number"
+                        step={0.25}
+                        value={
+                          el.kind === "line" || el.kind === "arrow"
+                            ? el.toY2 ?? el.y2 ?? el.y
+                            : el.toY ?? el.y
+                        }
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          const next = [...elements];
+                          if (el.kind === "line" || el.kind === "arrow") {
+                            next[eIdx] = { ...next[eIdx], toY2: v };
+                          } else {
+                            next[eIdx] = { ...next[eIdx], toY: v };
+                          }
+                          setDiag({ elements: next });
+                        }}
+                        className="px-1.5 py-1 rounded border border-slate-200 bg-white font-mono-num text-slate-800"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                    {(el.kind === "arc" || el.kind === "rect" || el.kind === "polygon") && (
+                      <label className="flex items-center gap-1" dir="ltr">
+                        <span>{el.kind === "arc" ? "زاوية→°" : "دوران→°"}</span>
+                        <input
+                          type="number"
+                          step={15}
+                          value={
+                            el.kind === "arc"
+                              ? el.toEndAngleDeg ?? el.endAngleDeg ?? 90
+                              : el.toRotationDeg ?? el.rotationDeg ?? 0
+                          }
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            const next = [...elements];
+                            if (el.kind === "arc") {
+                              next[eIdx] = { ...next[eIdx], toEndAngleDeg: v };
+                            } else {
+                              next[eIdx] = { ...next[eIdx], toRotationDeg: v };
+                            }
+                            setDiag({ elements: next });
+                          }}
+                          className="w-16 px-1.5 py-0.5 rounded border border-slate-200 bg-white font-mono-num"
+                        />
+                      </label>
+                    )}
+                    <label className="flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(el.drawProgress)}
+                        onChange={(e) => {
+                          const next = [...elements];
+                          next[eIdx] = { ...next[eIdx], drawProgress: e.target.checked };
+                          setDiag({ elements: next });
+                        }}
+                        className="accent-[#0F172A] w-3.5 h-3.5"
+                      />
+                      <span>رسم تدريجي</span>
+                    </label>
+                    <label className="flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(el.fill)}
+                        onChange={(e) => {
+                          const next = [...elements];
+                          next[eIdx] = { ...next[eIdx], fill: e.target.checked };
+                          setDiag({ elements: next });
+                        }}
+                        className="accent-[#0F172A] w-3.5 h-3.5"
+                      />
+                      <span>تعبئة</span>
+                    </label>
+                    <label className="flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(el.loopOscillate)}
+                        onChange={(e) => {
+                          const next = [...elements];
+                          next[eIdx] = { ...next[eIdx], loopOscillate: e.target.checked };
+                          setDiag({ elements: next });
+                        }}
+                        className="accent-[#0F172A] w-3.5 h-3.5"
+                      />
+                      <span>ذهاب وعودة</span>
+                    </label>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Duration + Narration & TTS / Custom Audio */}
       <div className="border-t border-slate-100 pt-3 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="text-xs font-semibold text-slate-700">النص المنطوق والتعليق الصوتي</label>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-semibold text-slate-700">النص المنطوق والتعليق الصوتي</label>
             {slide.audioBase64 && (
-              <button
-                type="button"
-                onClick={playSingleAudio}
-                className="min-h-[38px] flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              <span
+                className={`text-[11px] font-semibold px-2 py-0.5 rounded-lg ${
+                  slide.audioSource === "custom"
+                    ? "bg-amber-50 text-amber-800 border border-amber-200"
+                    : "bg-sky-50 text-sky-700 border border-sky-200"
+                }`}
               >
-                <Volume2 className="w-3.5 h-3.5" />
-                <span>سماع</span>
-              </button>
+                {slide.audioSource === "custom" ? "صوتك المرفوع/المسجّل" : "صوت ذكي"}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              ref={audioFileInputRef}
+              type="file"
+              accept="audio/*"
+              className="hidden"
+              onChange={(e) => {
+                handleUploadSlideAudio(e.target.files?.[0]);
+                e.currentTarget.value = "";
+              }}
+            />
+            {slide.audioBase64 && (
+              <>
+                <button
+                  type="button"
+                  onClick={playSingleAudio}
+                  className="min-h-[38px] flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>سماع</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearSlideAudio}
+                  title="حذف صوت هذا المشهد"
+                  className="min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>حذف الصوت</span>
+                </button>
+              </>
+            )}
+            {!isRecording && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleStartRecording}
+                  disabled={isProcessingAudio || ttsLoadingIdx !== null}
+                  className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#DC2626] text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  <span>تسجيل صوتي</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => audioFileInputRef.current?.click()}
+                  disabled={isProcessingAudio || ttsLoadingIdx !== null}
+                  className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{isProcessingAudio ? "جارٍ التحميل..." : "رفع صوت"}</span>
+                </button>
+              </>
             )}
             <button
               type="button"
               onClick={() => onGenerateSlideTts(activeSlideIndex)}
-              disabled={ttsLoadingIdx !== null || !slide.narration.trim()}
+              disabled={ttsLoadingIdx !== null || isRecording || !slide.narration.trim()}
               className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
             >
-              <Mic className="w-3.5 h-3.5" />
-              <span>{ttsLoadingIdx === activeSlideIndex ? "جارٍ التوليد..." : "صوت المشهد"}</span>
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{ttsLoadingIdx === activeSlideIndex ? "جارٍ التوليد..." : "صوت ذكي للمشهد"}</span>
             </button>
+            {missingTtsCount > 0 && missingTtsCount < slides.length && (
+              <button
+                type="button"
+                onClick={onGenerateMissingTts}
+                disabled={ttsLoadingIdx !== null || isRecording}
+                className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>
+                  {ttsLoadingIdx === "missing"
+                    ? "جارٍ توليد الناقص..."
+                    : `الناقص فقط (${missingTtsCount})`}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onGenerateAllTts}
-              disabled={ttsLoadingIdx !== null}
+              disabled={ttsLoadingIdx !== null || isRecording}
               className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0284C7] text-white text-xs font-semibold hover:bg-sky-700 disabled:opacity-50 whitespace-nowrap"
             >
               <Mic className="w-3.5 h-3.5" />
-              <span>{ttsLoadingIdx === "all" ? "جارٍ توليد الكل..." : "صوت كل المشاهد"}</span>
+              <span>
+                {ttsLoadingIdx === "all"
+                  ? ttsBatchProgress
+                    ? `توليد الكل (${ttsBatchProgress.done}/${ttsBatchProgress.total})`
+                    : "جارٍ توليد الكل..."
+                  : "صوت كل المشاهد"}
+              </span>
             </button>
+            {(ttsLoadingIdx === "all" || ttsLoadingIdx === "missing") && onCancelTtsBatch && (
+              <button
+                type="button"
+                onClick={onCancelTtsBatch}
+                className="min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 bg-white text-red-600 text-xs font-semibold hover:bg-red-50 whitespace-nowrap"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>إلغاء</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {isRecording && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs">
+            <div className="flex items-center gap-2 text-red-700 font-semibold">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse" />
+              <span>جارٍ تسجيل صوتك للمشهد...</span>
+              <span className="font-mono-num">
+                {String(Math.floor(recordingSec / 60)).padStart(2, "0")}:
+                {String(recordingSec % 60).padStart(2, "0")}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleStopRecording}
+                className="min-h-[34px] flex items-center gap-1.5 px-3 py-1 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>إيقاف وحفظ</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelRecording}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 bg-white text-red-700 font-semibold hover:bg-red-100/60"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        )}
+
+        {audioInputError && (
+          <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800">
+            {audioInputError}
+          </div>
+        )}
 
         <textarea
           rows={2}
@@ -975,13 +1796,43 @@ export function SlideEditor({
           onChange={(e) =>
             onUpdateSlide(activeSlideIndex, {
               narration: e.target.value,
-              audioBase64: undefined,
-              audioDurationSec: undefined,
+              ...(slide.audioSource === "custom"
+                ? {}
+                : {
+                    audioBase64: undefined,
+                    audioMimeType: undefined,
+                    audioSource: undefined,
+                    audioDurationSec: undefined,
+                  }),
             })
           }
           className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-          placeholder="الجملة التي سيقرأها المعلق الصوتي وتظهر أسفل الشاشة..."
+          placeholder="الجملة التي سيقرأها المعلق الصوتي (ويمكن إخفاؤها من أسفل الشاشة)..."
         />
+
+        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+          <label className="min-h-[34px] flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showCaptionsGlobal}
+              onChange={(e) => onToggleCaptionsGlobal(e.target.checked)}
+              className="accent-[#0F172A] w-4 h-4"
+            />
+            <span className="font-semibold">إظهار الكلام أسفل الفيديو</span>
+          </label>
+
+          {showCaptionsGlobal && (
+            <label className="min-h-[34px] flex items-center gap-2 cursor-pointer text-slate-600">
+              <input
+                type="checkbox"
+                checked={Boolean(slide.hideCaption)}
+                onChange={(e) => onUpdateSlide(activeSlideIndex, { hideCaption: e.target.checked })}
+                className="accent-[#DC2626] w-4 h-4"
+              />
+              <span>إخفاء الكلام في هذا المشهد فقط</span>
+            </label>
+          )}
+        </div>
 
         <div className="flex items-center gap-3">
           <span className="text-xs font-semibold text-slate-600 font-mono-num whitespace-nowrap">
@@ -999,6 +1850,130 @@ export function SlideEditor({
             className="flex-1 accent-[#0F172A] disabled:opacity-50"
           />
         </div>
+      </div>
+
+      {/* Collapsible Floating Callout / Pointer Annotation */}
+      <div className="border-t border-slate-100 pt-2">
+        <button
+          type="button"
+          onClick={() => setShowCalloutEditor((v) => !v)}
+          className="w-full min-h-[40px] flex items-center justify-between text-xs font-semibold text-slate-600 hover:text-slate-900"
+        >
+          <span className="flex items-center gap-1.5">
+            <Crosshair className="w-3.5 h-3.5 text-[#DC2626]" />
+            <span>
+              مؤشر وتنبيه عائم على الشاشة
+              {slide.callout?.enabled ? " (مفعّل)" : ""}
+            </span>
+          </span>
+          <ChevronDown
+            className={`w-4 h-4 transition-transform ${showCalloutEditor ? "rotate-180" : ""}`}
+          />
+        </button>
+
+        {showCalloutEditor && (() => {
+          const callout: SlideCallout = slide.callout || {
+            enabled: false,
+            text: "ركّز هنا!",
+            xPct: 50,
+            yPct: 35,
+            style: "arrow_down",
+          };
+          const updateCallout = (patch: Partial<SlideCallout>) => {
+            onUpdateSlide(activeSlideIndex, {
+              callout: { ...callout, ...patch },
+            });
+          };
+          return (
+            <div className="pt-3 flex flex-col gap-3">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={callout.enabled}
+                  onChange={(e) => updateCallout({ enabled: e.target.checked })}
+                  className="accent-[#DC2626] w-4 h-4"
+                />
+                <span>إظهار مؤشر/سهم تنبيه متحرك فوق هذا المشهد</span>
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[11px] font-semibold text-slate-600">نص التنبيه</label>
+                  <input
+                    type="text"
+                    value={callout.text}
+                    onChange={(e) => updateCallout({ text: e.target.value, enabled: true })}
+                    placeholder="مثل: ركّز على الإشارة!"
+                    className="min-h-[38px] px-3 py-1.5 text-xs rounded-lg border border-slate-200"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-[11px] font-semibold text-slate-600">شكل المؤشر</label>
+                  <select
+                    value={callout.style}
+                    onChange={(e) =>
+                      updateCallout({ style: e.target.value as CalloutStyle, enabled: true })
+                    }
+                    className="min-h-[38px] px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-white"
+                  >
+                    {CALLOUT_STYLE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] font-semibold text-slate-600 font-mono-num">
+                    أفقي (X): {callout.xPct}%
+                  </span>
+                  <input
+                    type="range"
+                    min={12}
+                    max={88}
+                    value={callout.xPct}
+                    onChange={(e) => updateCallout({ xPct: Number(e.target.value), enabled: true })}
+                    className="accent-[#0F172A]"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] font-semibold text-slate-600 font-mono-num">
+                    عمودي (Y): {callout.yPct}%
+                  </span>
+                  <input
+                    type="range"
+                    min={18}
+                    max={82}
+                    value={callout.yPct}
+                    onChange={(e) => updateCallout({ yPct: Number(e.target.value), enabled: true })}
+                    className="accent-[#0F172A]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {[
+                  { label: "أعلى الوسط", xPct: 50, yPct: 26 },
+                  { label: "وسط الشاشة", xPct: 50, yPct: 48 },
+                  { label: "يمين المعادلة", xPct: 76, yPct: 44 },
+                  { label: "يسار المعادلة", xPct: 24, yPct: 44 },
+                ].map((pos) => (
+                  <button
+                    key={pos.label}
+                    type="button"
+                    onClick={() => updateCallout({ xPct: pos.xPct, yPct: pos.yPct, enabled: true })}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700"
+                  >
+                    {pos.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Collapsible Advanced Card Details */}

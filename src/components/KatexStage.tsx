@@ -1,68 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { computeAnimatedDiagramFrame } from "../engine/animatedDiagram";
+import { getAspectRatioSpec } from "../engine/aspectRatio";
+import { computeLogoPlacement } from "../engine/brandLogoLayout";
 import { localizeMathString } from "../engine/mathNotation";
 import { computeMorphFrame } from "../engine/morphTimeline";
-import type { ChannelBrand, MathSlide, SlideTheme } from "../types";
+import { getEffectiveSlideDuration } from "../engine/slideTiming";
+import { resolveSlidePalette } from "../engine/themePalette";
+import type { ChannelBrand, DiagramColorRole, MathSlide, VideoAspectRatio } from "../types";
 import { KatexMath } from "./KatexMath";
-
-interface ThemePalette {
-  bg: string;
-  bgSecondary: string;
-  ink: string;
-  muted: string;
-  subtle: string;
-  accent: string;
-  accentSoft: string;
-  cardBg: string;
-  cardBorder: string;
-  badgeBg: string;
-  badgeText: string;
-  gridLine: string;
-}
-
-const PALETTES: Record<SlideTheme, ThemePalette> = {
-  light: {
-    bg: "#F2F2F0",
-    bgSecondary: "#E6E6E2",
-    ink: "#111214",
-    muted: "#64676E",
-    subtle: "#9CA0A8",
-    accent: "#E63928",
-    accentSoft: "rgba(230, 57, 40, 0.12)",
-    cardBg: "#FFFFFF",
-    cardBorder: "rgba(17, 18, 20, 0.12)",
-    badgeBg: "#E63928",
-    badgeText: "#FFFFFF",
-    gridLine: "rgba(17, 18, 20, 0.045)",
-  },
-  dark: {
-    bg: "#111214",
-    bgSecondary: "#1A1C20",
-    ink: "#F8FAFC",
-    muted: "#94A3B8",
-    subtle: "#475569",
-    accent: "#FF453A",
-    accentSoft: "rgba(255, 69, 58, 0.16)",
-    cardBg: "#1C1E22",
-    cardBorder: "rgba(255, 255, 255, 0.14)",
-    badgeBg: "#FF453A",
-    badgeText: "#FFFFFF",
-    gridLine: "rgba(255, 255, 255, 0.04)",
-  },
-  navy: {
-    bg: "#0B192C",
-    bgSecondary: "#132944",
-    ink: "#FFFFFF",
-    muted: "#94B3D1",
-    subtle: "#476A8F",
-    accent: "#FF5A36",
-    accentSoft: "rgba(255, 90, 54, 0.18)",
-    cardBg: "rgba(255, 255, 255, 0.07)",
-    cardBorder: "rgba(255, 255, 255, 0.18)",
-    badgeBg: "#10B981",
-    badgeText: "#052E16",
-    gridLine: "rgba(255, 255, 255, 0.045)",
-  },
-};
 
 function easeOutCubic(x: number): number {
   const clamped = Math.max(0, Math.min(1, x));
@@ -167,7 +112,10 @@ interface KatexStageProps {
   slideIndex: number;
   totalSlides: number;
   brand: ChannelBrand;
+  aspectRatio?: VideoAspectRatio;
   slideElapsedSec: number;
+  globalElapsedSec?: number;
+  onDragLogo?: (customX: number, customY: number) => void;
 }
 
 export function KatexStage({
@@ -175,39 +123,51 @@ export function KatexStage({
   slideIndex,
   totalSlides,
   brand,
+  aspectRatio,
   slideElapsedSec,
+  globalElapsedSec,
+  onDragLogo,
 }: KatexStageProps) {
+  const spec = getAspectRatioSpec(aspectRatio);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [scale, setScale] = useState(320 / 1080);
+  const draggingLogoRef = useRef(false);
+  const [scale, setScale] = useState(320 / spec.width);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const update = () => {
       const w = el.clientWidth;
-      if (w > 0) setScale(w / 1080);
+      if (w > 0) setScale(w / spec.width);
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [spec.width]);
 
-  const palette = PALETTES[slide.theme] || PALETTES.light;
+  const palette = resolveSlidePalette(slide.theme, brand.customTheme);
   const notationMode = brand.notationMode || "latin";
   const overlay = brand.overlaySettings || {
     showHeader: true,
     showCounter: true,
     showCaptions: true,
     showProgressBar: true,
+    transition: "none",
   };
 
-  const duration = Math.max(1.5, slide.audioDurationSec || slide.durationSec || 4);
+  const duration = getEffectiveSlideDuration(slide, brand.audioSettings);
   const progress = Math.max(0, Math.min(1, slideElapsedSec / duration));
   const enter = easeOutCubic(Math.min(1, slideElapsedSec / 0.45));
   const pop = easeOutBack(Math.min(1, slideElapsedSec / 0.55));
   const crossActive = slideElapsedSec >= 0.55;
   const slideOffsetY = (1 - enter) * 44;
+
+  const transType = overlay.transition || "none";
+  const transP = easeOutCubic(Math.min(1, slideElapsedSec / 0.38));
+  const transOpacity = transType === "none" ? 1 : transP;
+  const transTranslateY = transType === "slide_up" ? (1 - transP) * 70 : 0;
+  const transScale = transType === "zoom" ? 0.92 + 0.08 * transP : 1;
 
   // Captions logic matching 6-word karaoke window
   const words = slide.narration.trim().split(/\s+/).filter(Boolean);
@@ -223,6 +183,76 @@ export function KatexStage({
   const overallProgress = (slideIndex + progress) / Math.max(1, totalSlides);
   const stageCenterY = 860;
 
+  const logoTime = globalElapsedSec ?? slideElapsedSec;
+  const logoPlacement = computeLogoPlacement(brand, logoTime, spec.width, spec.height);
+  const logoCfg = logoPlacement.settings;
+  const showAnyLogo = overlay.showHeader && (logoCfg.showImage || logoCfg.showName);
+  const logoBadgeColor = logoCfg.badgeColor || palette.accent;
+  const isVerticalLogo = logoCfg.layoutDirection === "vertical";
+
+  const handleLogoPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!onDragLogo) return;
+    e.stopPropagation();
+    draggingLogoRef.current = true;
+    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+  };
+
+  const handleLogoPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!draggingLogoRef.current || !onDragLogo || !containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const xPct = Math.round(Math.max(5, Math.min(95, ((e.clientX - rect.left) / rect.width) * 100)));
+    const yPct = Math.round(Math.max(5, Math.min(95, ((e.clientY - rect.top) / rect.height) * 100)));
+    onDragLogo(xPct, yPct);
+  };
+
+  const handleLogoPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!draggingLogoRef.current) return;
+    draggingLogoRef.current = false;
+    try {
+      (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const logoTranslateX =
+    logoPlacement.align === "left"
+      ? "0%"
+      : logoPlacement.align === "right"
+        ? "-100%"
+        : "-50%";
+
+  const logoBorderRadius =
+    logoCfg.shape === "circle"
+      ? "9999px"
+      : logoCfg.shape === "rounded"
+        ? "18px"
+        : logoCfg.shape === "square"
+          ? "4px"
+          : "0px";
+
+  const isLightTheme = slide.theme === "light";
+  const backdropStyle =
+    logoCfg.backdrop === "glass"
+      ? {
+          backgroundColor: isLightTheme ? "rgba(255,255,255,0.72)" : "rgba(15,23,42,0.62)",
+          border: `2px solid ${palette.cardBorder}`,
+          backdropFilter: "blur(8px)",
+          padding: "14px 24px",
+          borderRadius: isVerticalLogo ? "28px" : "9999px",
+        }
+      : logoCfg.backdrop === "pill"
+        ? {
+            backgroundColor: logoBadgeColor,
+            padding: "14px 26px",
+            borderRadius: isVerticalLogo ? "28px" : "9999px",
+          }
+        : undefined;
+
+  const logoTextColor = logoCfg.backdrop === "pill" ? "#FFFFFF" : palette.ink;
+  const logoSubColor = logoCfg.backdrop === "pill" ? "rgba(255,255,255,0.85)" : palette.muted;
+
   return (
     <div ref={containerRef} dir="ltr" className="absolute inset-0 overflow-hidden select-none">
       <div
@@ -231,8 +261,8 @@ export function KatexStage({
           position: "absolute",
           top: 0,
           left: 0,
-          width: "1080px",
-          height: "1920px",
+          width: `${spec.width}px`,
+          height: `${spec.height}px`,
           transform: `scale(${scale})`,
           transformOrigin: "top left",
           backgroundColor: palette.bg,
@@ -242,47 +272,28 @@ export function KatexStage({
         }}
         className="overflow-hidden"
       >
-        {/* Top Header Bar (Optional) */}
-        {overlay.showHeader && (
-          <div
-            style={{ position: "absolute", left: "82px", top: "145px", height: "60px" }}
-            className="flex items-center gap-[16px]"
-          >
-            <div
-              style={{
-                width: "60px",
-                height: "60px",
-                backgroundColor: palette.accent,
-              }}
-              className="rounded-full overflow-hidden flex items-center justify-center shrink-0"
-            >
-              {brand.avatarDataUrl ? (
-                <img
-                  src={brand.avatarDataUrl}
-                  alt={brand.channelName}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <span
-                  style={{ fontSize: "24px", fontFamily: "var(--font-mono)" }}
-                  className="font-bold text-white"
-                >
-                  {(brand.avatarText || "AT").slice(0, 2).toUpperCase()}
-                </span>
-              )}
-            </div>
-            <span
-              style={{ fontSize: "32px", color: palette.ink, fontFamily: "var(--font-display)" }}
-              className="font-bold tracking-tight"
-            >
-              {brand.channelName || "ai.toolkit"}
-            </span>
-          </div>
-        )}
-
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            opacity: transOpacity,
+            transform:
+              transTranslateY !== 0 || transScale !== 1
+                ? `translateY(${transTranslateY}px) scale(${transScale})`
+                : undefined,
+            transformOrigin: "center center",
+          }}
+        >
         {/* Top-Right Counter, Kicker & Title */}
         <div
-          style={{ position: "absolute", right: "86px", top: "125px", maxWidth: "680px" }}
+          style={{
+            position: "absolute",
+            right: `${spec.headerRight}px`,
+            top: `${spec.headerTop}px`,
+            maxWidth: `${spec.headerMaxWidth}px`,
+            transform: `scale(${spec.headerScale})`,
+            transformOrigin: "top right",
+          }}
           className="flex flex-col items-end text-right"
         >
           {overlay.showCounter && (
@@ -328,12 +339,16 @@ export function KatexStage({
           )}
         </div>
 
-        {/* Central Motion Stage */}
+        {/* Central Motion Stage (scaled uniformly from 1080x1920 virtual layout) */}
         <div
           style={{
             position: "absolute",
-            inset: 0,
-            transform: `translateY(${slideOffsetY}px)`,
+            left: `${spec.stageOffsetX}px`,
+            top: `${spec.stageOffsetY}px`,
+            width: "1080px",
+            height: "1920px",
+            transform: `scale(${spec.stageScale}) translateY(${slideOffsetY}px)`,
+            transformOrigin: "top left",
             opacity: enter,
           }}
           className="pointer-events-none"
@@ -2084,35 +2099,582 @@ export function KatexStage({
               </>
             );
           })()}
+
+          {slide.layout === "animated_diagram" && (() => {
+            const board = { x: 140, y: stageCenterY - 360, w: 800, h: 560 };
+            const frame = computeAnimatedDiagramFrame(slide.visualData?.animatedDiagram, progress, board);
+            const resolveDiagramColor = (role: DiagramColorRole) => {
+              if (role === "secondary") return palette.secondaryAccent;
+              if (role === "muted") return palette.muted;
+              if (role === "ink") return palette.ink;
+              return palette.accent;
+            };
+            const clipId = `diag-board-clip-${slide.id}`;
+
+            return (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${board.x}px`,
+                    top: `${board.y}px`,
+                    width: `${board.w}px`,
+                    height: `${board.h}px`,
+                    backgroundColor: palette.cardBg,
+                    border: `2.5px solid ${palette.cardBorder}`,
+                    borderRadius: "28px",
+                  }}
+                />
+
+                <svg width="1080" height="1920" className="absolute inset-0">
+                  <defs>
+                    <clipPath id={clipId}>
+                      <rect x={board.x} y={board.y} width={board.w} height={board.h} rx={28} ry={28} />
+                    </clipPath>
+                  </defs>
+
+                  <g clipPath={`url(#${clipId})`}>
+                    {/* Grid */}
+                    {frame.showGrid && (
+                      <g opacity={0.14}>
+                        {frame.gridX.map((gx, idx) => (
+                          <line
+                            key={`gx-${idx}`}
+                            x1={gx}
+                            y1={board.y}
+                            x2={gx}
+                            y2={board.y + board.h}
+                            stroke={palette.muted}
+                            strokeWidth={1.5}
+                          />
+                        ))}
+                        {frame.gridY.map((gy, idx) => (
+                          <line
+                            key={`gy-${idx}`}
+                            x1={board.x}
+                            y1={gy}
+                            x2={board.x + board.w}
+                            y2={gy}
+                            stroke={palette.muted}
+                            strokeWidth={1.5}
+                          />
+                        ))}
+                      </g>
+                    )}
+
+                    {/* Coordinate Axes + Ticks */}
+                    {frame.showAxes && (
+                      <g>
+                        <line
+                          x1={board.x}
+                          y1={frame.originPx.y}
+                          x2={board.x + board.w}
+                          y2={frame.originPx.y}
+                          stroke={palette.muted}
+                          strokeWidth={2.5}
+                        />
+                        <line
+                          x1={frame.originPx.x}
+                          y1={board.y}
+                          x2={frame.originPx.x}
+                          y2={board.y + board.h}
+                          stroke={palette.muted}
+                          strokeWidth={2.5}
+                        />
+                        {frame.xTicks.map((t, i) => (
+                          <g key={`xt-${i}`}>
+                            <line
+                              x1={t.px}
+                              y1={frame.originPx.y - 6}
+                              x2={t.px}
+                              y2={frame.originPx.y + 6}
+                              stroke={palette.muted}
+                              strokeWidth={2}
+                            />
+                            <text
+                              x={t.px}
+                              y={Math.min(board.y + board.h - 14, frame.originPx.y + 24)}
+                              textAnchor="middle"
+                              fill={palette.muted}
+                              fontSize="18"
+                              fontFamily="var(--font-mono)"
+                              fontWeight="600"
+                            >
+                              {t.label}
+                            </text>
+                          </g>
+                        ))}
+                        {frame.yTicks.map((t, i) => (
+                          <g key={`yt-${i}`}>
+                            <line
+                              x1={frame.originPx.x - 6}
+                              y1={t.py}
+                              x2={frame.originPx.x + 6}
+                              y2={t.py}
+                              stroke={palette.muted}
+                              strokeWidth={2}
+                            />
+                            <text
+                              x={Math.max(board.x + 28, frame.originPx.x - 14)}
+                              y={t.py + 6}
+                              textAnchor="end"
+                              fill={palette.muted}
+                              fontSize="18"
+                              fontFamily="var(--font-mono)"
+                              fontWeight="600"
+                            >
+                              {t.label}
+                            </text>
+                          </g>
+                        ))}
+                      </g>
+                    )}
+
+                    {/* Animated Function Curves & Tracer Dots */}
+                    {frame.curves.map((curve, cIdx) => {
+                      const col = resolveDiagramColor(curve.color);
+                      return (
+                        <g key={`curve-${cIdx}`}>
+                          {curve.segments.map((seg, sIdx) => {
+                            const d = seg
+                              .map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+                              .join(" ");
+                            return (
+                              <path
+                                key={sIdx}
+                                d={d}
+                                fill="none"
+                                stroke={col}
+                                strokeWidth={5.5}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            );
+                          })}
+
+                          {curve.label && curve.labelPos && (
+                            <g>
+                              <rect
+                                x={curve.labelPos.x - 56}
+                                y={curve.labelPos.y - 18}
+                                width={112}
+                                height={32}
+                                rx={10}
+                                fill={palette.cardBg}
+                                fillOpacity={0.9}
+                                stroke={col}
+                                strokeWidth={2}
+                              />
+                              <text
+                                x={curve.labelPos.x}
+                                y={curve.labelPos.y + 5}
+                                textAnchor="middle"
+                                fill={col}
+                                fontSize="22"
+                                fontFamily="var(--font-mono)"
+                                fontWeight="700"
+                              >
+                                {curve.label}
+                              </text>
+                            </g>
+                          )}
+
+                          {curve.dot && (() => {
+                            const d = curve.dot;
+                            const pillX = Math.max(board.x + 84, Math.min(board.x + board.w - 84, d.x));
+                            const pillY = d.y - 34 < board.y + 24 ? d.y + 34 : d.y - 34;
+                            return (
+                              <g>
+                                <line
+                                  x1={d.x}
+                                  y1={d.y}
+                                  x2={d.x}
+                                  y2={d.axisY}
+                                  stroke={col}
+                                  strokeWidth={2}
+                                  strokeDasharray="8 6"
+                                  opacity={0.6}
+                                />
+                                <line
+                                  x1={d.x}
+                                  y1={d.y}
+                                  x2={d.axisX}
+                                  y2={d.y}
+                                  stroke={col}
+                                  strokeWidth={2}
+                                  strokeDasharray="8 6"
+                                  opacity={0.6}
+                                />
+                                <circle cx={d.x} cy={d.y} r={16} fill={col} opacity={0.22} />
+                                <circle cx={d.x} cy={d.y} r={8.5} fill={col} />
+                                <circle cx={d.x} cy={d.y} r={3.5} fill="#FFFFFF" />
+                                <rect
+                                  x={pillX - 66}
+                                  y={pillY - 17}
+                                  width={132}
+                                  height={34}
+                                  rx={17}
+                                  fill={col}
+                                />
+                                <text
+                                  x={pillX}
+                                  y={pillY + 6}
+                                  textAnchor="middle"
+                                  fill="#FFFFFF"
+                                  fontSize="20"
+                                  fontFamily="var(--font-mono)"
+                                  fontWeight="700"
+                                >
+                                  ({d.mathX}, {d.mathY})
+                                </text>
+                              </g>
+                            );
+                          })()}
+                        </g>
+                      );
+                    })}
+
+                    {/* Animated Geometric Shapes */}
+                    {frame.shapes.map((sh, idx) => {
+                      if (sh.alpha <= 0.01) return null;
+                      const col = resolveDiagramColor(sh.color);
+                      const dashAttr = sh.dashed ? "10 8" : undefined;
+                      let labelPos: { x: number; y: number } | null = null;
+
+                      let shapeEl: React.ReactNode = null;
+                      if (sh.kind === "line" || sh.kind === "arrow") {
+                        const ex = sh.px + (sh.px2 - sh.px) * sh.drawFraction;
+                        const ey = sh.py + (sh.py2 - sh.py) * sh.drawFraction;
+                        const angle = Math.atan2(sh.py2 - sh.py, sh.px2 - sh.px);
+                        const headLen = 18;
+                        const ax1 = ex - headLen * Math.cos(angle - Math.PI / 6);
+                        const ay1 = ey - headLen * Math.sin(angle - Math.PI / 6);
+                        const ax2 = ex - headLen * Math.cos(angle + Math.PI / 6);
+                        const ay2 = ey - headLen * Math.sin(angle + Math.PI / 6);
+                        labelPos = { x: (sh.px + ex) / 2, y: (sh.py + ey) / 2 - 18 };
+                        shapeEl = (
+                          <g>
+                            <line
+                              x1={sh.px}
+                              y1={sh.py}
+                              x2={ex}
+                              y2={ey}
+                              stroke={col}
+                              strokeWidth={5}
+                              strokeLinecap="round"
+                              strokeDasharray={dashAttr}
+                            />
+                            {sh.kind === "arrow" && sh.drawFraction > 0.12 && (
+                              <path
+                                d={`M ${ax1.toFixed(1)} ${ay1.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)} L ${ax2.toFixed(1)} ${ay2.toFixed(1)}`}
+                                fill="none"
+                                stroke={col}
+                                strokeWidth={5}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            )}
+                          </g>
+                        );
+                      } else if (sh.kind === "circle") {
+                        labelPos = { x: sh.px, y: sh.py - sh.ry - 16 };
+                        shapeEl = (
+                          <g>
+                            {sh.fill && (
+                              <ellipse
+                                cx={sh.px}
+                                cy={sh.py}
+                                rx={sh.rx}
+                                ry={sh.ry}
+                                fill={col}
+                                fillOpacity={sh.fillOpacity * sh.drawFraction}
+                              />
+                            )}
+                            <ellipse
+                              cx={sh.px}
+                              cy={sh.py}
+                              rx={sh.rx}
+                              ry={sh.ry}
+                              fill="none"
+                              stroke={col}
+                              strokeWidth={4.5}
+                              strokeDasharray={sh.drawFraction < 0.999 ? "1" : dashAttr}
+                              pathLength={sh.drawFraction < 0.999 ? 1 : undefined}
+                              strokeDashoffset={sh.drawFraction < 0.999 ? 1 - sh.drawFraction : undefined}
+                            />
+                          </g>
+                        );
+                      } else if (sh.kind === "arc") {
+                        const sx = sh.px + sh.rx * Math.cos(sh.startAngleRad);
+                        const sy = sh.py + sh.ry * Math.sin(sh.startAngleRad);
+                        const ex = sh.px + sh.rx * Math.cos(sh.endAngleRad);
+                        const ey = sh.py + sh.ry * Math.sin(sh.endAngleRad);
+                        const deltaRad = sh.startAngleRad - sh.endAngleRad;
+                        const largeArc = Math.abs(deltaRad) > Math.PI ? 1 : 0;
+                        const sweep = deltaRad >= 0 ? 0 : 1;
+                        const midAngle = (sh.startAngleRad + sh.endAngleRad) / 2;
+                        labelPos = {
+                          x: sh.px + (sh.rx + 28) * Math.cos(midAngle),
+                          y: sh.py + (sh.ry + 28) * Math.sin(midAngle),
+                        };
+                        const arcPath = `M ${sx.toFixed(1)} ${sy.toFixed(1)} A ${sh.rx.toFixed(1)} ${sh.ry.toFixed(1)} 0 ${largeArc} ${sweep} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+                        const sectorPath = `M ${sh.px.toFixed(1)} ${sh.py.toFixed(1)} L ${sx.toFixed(1)} ${sy.toFixed(1)} A ${sh.rx.toFixed(1)} ${sh.ry.toFixed(1)} 0 ${largeArc} ${sweep} ${ex.toFixed(1)} ${ey.toFixed(1)} Z`;
+                        shapeEl = (
+                          <g>
+                            {sh.fill && (
+                              <path
+                                d={sectorPath}
+                                fill={col}
+                                fillOpacity={sh.fillOpacity}
+                              />
+                            )}
+                            <path
+                              d={arcPath}
+                              fill="none"
+                              stroke={col}
+                              strokeWidth={4.5}
+                              strokeLinecap="round"
+                              strokeDasharray={dashAttr}
+                            />
+                          </g>
+                        );
+                      } else if (sh.kind === "rect") {
+                        const rotDeg = (sh.rotationRad * 180) / Math.PI;
+                        labelPos = { x: sh.px, y: sh.py };
+                        shapeEl = (
+                          <rect
+                            x={sh.px - sh.widthPx / 2}
+                            y={sh.py - sh.heightPx / 2}
+                            width={sh.widthPx}
+                            height={sh.heightPx}
+                            rx={10}
+                            fill={sh.fill ? col : "none"}
+                            fillOpacity={sh.fill ? sh.fillOpacity : 0}
+                            stroke={col}
+                            strokeWidth={4.5}
+                            strokeDasharray={dashAttr}
+                            transform={`rotate(${rotDeg} ${sh.px} ${sh.py})`}
+                          />
+                        );
+                      } else if (sh.kind === "polygon" && sh.pointsPx.length >= 2) {
+                        const ptsAttr = sh.pointsPx.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+                        const cxPoly = sh.pointsPx.reduce((s, p) => s + p.x, 0) / sh.pointsPx.length;
+                        const cyPoly = sh.pointsPx.reduce((s, p) => s + p.y, 0) / sh.pointsPx.length;
+                        labelPos = { x: cxPoly, y: cyPoly };
+                        shapeEl = (
+                          <polygon
+                            points={ptsAttr}
+                            fill={sh.fill ? col : "none"}
+                            fillOpacity={sh.fill ? sh.fillOpacity * sh.drawFraction : 0}
+                            stroke={col}
+                            strokeWidth={4.5}
+                            strokeLinejoin="round"
+                            strokeDasharray={sh.drawFraction < 0.999 ? "1" : dashAttr}
+                            pathLength={sh.drawFraction < 0.999 ? 1 : undefined}
+                            strokeDashoffset={sh.drawFraction < 0.999 ? 1 - sh.drawFraction : undefined}
+                          />
+                        );
+                      } else if (sh.kind === "point") {
+                        labelPos = { x: sh.px + 22, y: sh.py - 18 };
+                        shapeEl = (
+                          <g>
+                            <circle cx={sh.px} cy={sh.py} r={16} fill={col} opacity={0.22} />
+                            <circle cx={sh.px} cy={sh.py} r={8} fill={col} />
+                            <circle cx={sh.px} cy={sh.py} r={3} fill="#FFFFFF" />
+                          </g>
+                        );
+                      }
+
+                      return (
+                        <g key={`sh-${idx}`} opacity={sh.alpha}>
+                          {shapeEl}
+                          {sh.label && labelPos && (
+                            <g>
+                              <rect
+                                x={labelPos.x - 24}
+                                y={labelPos.y - 16}
+                                width={48}
+                                height={30}
+                                rx={8}
+                                fill={palette.cardBg}
+                                fillOpacity={0.85}
+                              />
+                              <text
+                                x={labelPos.x}
+                                y={labelPos.y + 6}
+                                textAnchor="middle"
+                                fill={col}
+                                fontSize="24"
+                                fontFamily="var(--font-mono)"
+                                fontWeight="700"
+                              >
+                                {sh.label}
+                              </text>
+                            </g>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </g>
+                </svg>
+
+                {slide.mainExpression && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "80px",
+                      right: "80px",
+                      top: `${stageCenterY + 215}px`,
+                      height: "110px",
+                    }}
+                    className="flex items-center justify-center"
+                  >
+                    <KatexMath
+                      expr={slide.mainExpression}
+                      notationMode={notationMode}
+                      accentPart={slide.accentPart}
+                      accentColor={palette.accent}
+                      fontSizePx={54}
+                      maxWidthPx={860}
+                      color={palette.ink}
+                    />
+                  </div>
+                )}
+
+                {slide.badgeText && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${stageCenterY + 330}px`,
+                    }}
+                    className="flex justify-center"
+                  >
+                    <StagePill
+                      text={slide.badgeText}
+                      bgColor={palette.accentSoft}
+                      textColor={palette.accent}
+                      borderColor={palette.accent}
+                      fontSize={34}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </div>
         </div>
 
+        {/* Floating Callout / Pointer Annotation */}
+        {slide.callout?.enabled && (slide.callout.text.trim() || slide.callout.style === "ring") && (() => {
+          const c = slide.callout;
+          const cx = (Math.max(10, Math.min(90, c.xPct)) / 100) * spec.width;
+          const cy = (Math.max(15, Math.min(85, c.yPct)) / 100) * spec.height;
+          const callPop = easeOutBack(Math.min(1, Math.max(0, slideElapsedSec - 0.2) / 0.45));
+          const bob = Math.sin(slideElapsedSec * 3.5) * 6;
+          return (
+            <div
+              dir="rtl"
+              style={{
+                position: "absolute",
+                left: `${cx}px`,
+                top: `${cy + bob}px`,
+                transform: `translate(-50%, -50%) scale(${0.65 + 0.35 * callPop})`,
+                opacity: Math.min(1, callPop),
+                zIndex: 22,
+              }}
+              className="pointer-events-none flex flex-col items-center gap-2"
+            >
+              {c.style === "arrow_up" && (
+                <svg width="36" height="30" viewBox="0 0 36 30" className="shrink-0">
+                  <path
+                    d="M18 3 L31 18 L23 18 L23 28 L13 28 L13 18 L5 18 Z"
+                    fill={palette.accent}
+                  />
+                </svg>
+              )}
+
+              {c.style === "ring" && (
+                <div
+                  style={{
+                    width: "120px",
+                    height: "120px",
+                    borderRadius: "9999px",
+                    border: `5px dashed ${palette.accent}`,
+                    backgroundColor: palette.accentSoft,
+                  }}
+                />
+              )}
+
+              {c.text.trim() && (
+                <div
+                  style={{
+                    backgroundColor: palette.accent,
+                    color: palette.badgeText,
+                    fontFamily: "var(--font-display)",
+                    fontSize: "28px",
+                    padding: "10px 26px",
+                    borderRadius: "9999px",
+                    boxShadow: "0 10px 26px rgba(0,0,0,0.22)",
+                    whiteSpace: "nowrap",
+                  }}
+                  className="font-extrabold"
+                >
+                  {c.text}
+                </div>
+              )}
+
+              {c.style === "arrow_down" && (
+                <svg width="36" height="30" viewBox="0 0 36 30" className="shrink-0">
+                  <path
+                    d="M18 27 L31 12 L23 12 L23 2 L13 2 L13 12 L5 12 Z"
+                    fill={palette.accent}
+                  />
+                </svg>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Synchronized Word-by-Word Arabic Captions (Optional) */}
-        {overlay.showCaptions && visibleWords.length > 0 && (
+        {overlay.showCaptions && !slide.hideCaption && visibleWords.length > 0 && (
           <div
             dir="rtl"
             style={{
               position: "absolute",
-              left: "96px",
-              right: "96px",
-              top: "1470px",
-              minHeight: "140px",
-              fontSize: "44px",
+              left: `${spec.captionMarginX}px`,
+              right: `${spec.captionMarginX}px`,
+              top: `${spec.captionTopPx}px`,
+              minHeight: "100px",
+              fontSize: `${spec.captionFontSize}px`,
               fontFamily: "var(--font-sans)",
-              lineHeight: 1.5,
+              lineHeight: 1.45,
             }}
             className="flex flex-wrap items-center justify-center gap-x-[18px] gap-y-[8px] font-bold text-center"
           >
-            {visibleWords.map((w, i) => (
-              <span
-                key={`${windowStart}-${i}`}
-                style={{
-                  color: i === localActive ? palette.ink : palette.muted,
-                  opacity: i === localActive ? 1 : i < localActive ? 0.85 : 0.42,
-                }}
-              >
-                {w}
-              </span>
-            ))}
+            {visibleWords.map((w, i) => {
+              const isCurrent = i === localActive;
+              const isPast = i < localActive;
+              return (
+                <span
+                  key={`${windowStart}-${i}`}
+                  style={{
+                    color: isCurrent ? "#FFFFFF" : palette.muted,
+                    backgroundColor: isCurrent ? palette.accent : "transparent",
+                    padding: isCurrent ? "4px 18px" : "4px 2px",
+                    borderRadius: "14px",
+                    opacity: isCurrent ? 1 : isPast ? 0.85 : 0.45,
+                    transform: isCurrent ? "scale(1.06)" : "scale(1)",
+                    transition: "transform 120ms ease-out",
+                  }}
+                >
+                  {w}
+                </span>
+              );
+            })}
           </div>
         )}
 
@@ -2121,9 +2683,9 @@ export function KatexStage({
           <div
             style={{
               position: "absolute",
-              left: "96px",
-              right: "96px",
-              top: "1790px",
+              left: `${spec.progressMarginX}px`,
+              right: `${spec.progressMarginX}px`,
+              top: `${spec.progressY}px`,
               height: "6px",
               backgroundColor: palette.cardBorder,
             }}
@@ -2135,6 +2697,103 @@ export function KatexStage({
                 backgroundColor: palette.accent,
               }}
             />
+          </div>
+        )}
+
+        {/* Customizable Animated & Draggable Brand Logo Overlay */}
+        {showAnyLogo && (
+          <div
+            onPointerDown={handleLogoPointerDown}
+            onPointerMove={handleLogoPointerMove}
+            onPointerUp={handleLogoPointerUp}
+            onPointerCancel={handleLogoPointerUp}
+            title={onDragLogo ? "اسحب لتحريك الشعار في أي مكان على الفيديو" : undefined}
+            style={{
+              position: "absolute",
+              left: `${logoPlacement.anchorX}px`,
+              top: `${logoPlacement.anchorY}px`,
+              transform: `translate(${logoTranslateX}, -50%) scale(${logoPlacement.scale}) rotate(${logoPlacement.rotationRad}rad)`,
+              transformOrigin:
+                logoPlacement.align === "left"
+                  ? "left center"
+                  : logoPlacement.align === "right"
+                    ? "right center"
+                    : "center center",
+              opacity: logoPlacement.opacity,
+              zIndex: 25,
+              cursor: onDragLogo ? "grab" : "default",
+              touchAction: onDragLogo ? "none" : "auto",
+              ...backdropStyle,
+            }}
+            className={`flex items-center ${
+              isVerticalLogo ? "flex-col gap-[10px] text-center" : "flex-row gap-[16px]"
+            }`}
+          >
+            {logoCfg.showImage && (
+              <div
+                style={{
+                  width: logoCfg.shape === "free" && brand.avatarDataUrl ? "auto" : "64px",
+                  height: "64px",
+                  maxWidth: "150px",
+                  backgroundColor:
+                    logoCfg.shape === "free" && brand.avatarDataUrl ? "transparent" : logoBadgeColor,
+                  borderRadius: logoBorderRadius,
+                }}
+                className="overflow-hidden flex items-center justify-center shrink-0"
+              >
+                {brand.avatarDataUrl ? (
+                  <img
+                    src={brand.avatarDataUrl}
+                    alt={brand.channelName}
+                    draggable={false}
+                    className={
+                      logoCfg.shape === "free"
+                        ? "h-full w-auto max-w-[150px] object-contain"
+                        : "w-full h-full object-cover"
+                    }
+                  />
+                ) : (
+                  <span
+                    style={{ fontSize: "24px", fontFamily: "var(--font-mono)" }}
+                    className="font-bold text-white px-2"
+                  >
+                    {(brand.avatarText || "AT").slice(0, 3).toUpperCase()}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {logoCfg.showName && (brand.channelName || logoCfg.subtitle) && (
+              <div
+                dir="auto"
+                className={`flex flex-col ${isVerticalLogo ? "items-center" : "items-start"} leading-tight`}
+              >
+                {brand.channelName && (
+                  <span
+                    style={{
+                      fontSize: "32px",
+                      color: logoTextColor,
+                      fontFamily: "var(--font-display)",
+                    }}
+                    className="font-bold tracking-tight whitespace-nowrap"
+                  >
+                    {brand.channelName}
+                  </span>
+                )}
+                {logoCfg.subtitle && (
+                  <span
+                    style={{
+                      fontSize: "20px",
+                      color: logoSubColor,
+                      fontFamily: "var(--font-sans)",
+                    }}
+                    className="font-semibold whitespace-nowrap"
+                  >
+                    {logoCfg.subtitle}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -1,0 +1,794 @@
+import type {
+  AnimatedDiagramData,
+  AnimatedShapeElement,
+  AnimatedShapeKind,
+  DiagramColorRole,
+} from "../types";
+
+// ============================================================================
+// Safe Mathematical Expression Evaluator (Recursive Descent — No eval)
+// Supports: +, -, *, /, ^, (...), implicit multiplication (2x, 2(x+1), xsin(x)),
+// constants (pi, e), functions (sin, cos, tan, abs, sqrt, ln, log, exp, floor, ceil)
+// ============================================================================
+
+type Token =
+  | { type: "num"; value: number }
+  | { type: "ident"; value: string }
+  | { type: "op"; value: string }
+  | { type: "lparen" }
+  | { type: "rparen" };
+
+function tokenizeMathExpr(input: string): Token[] {
+  const s = input
+    .replace(/×/g, "*")
+    .replace(/÷/g, "/")
+    .replace(/−/g, "-")
+    .replace(/π/g, "pi")
+    .replace(/²/g, "^2")
+    .replace(/³/g, "^3")
+    .trim();
+
+  const tokens: Token[] = [];
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (/[0-9.]/.test(ch)) {
+      let numStr = "";
+      while (i < s.length && /[0-9.]/.test(s[i])) {
+        numStr += s[i++];
+      }
+      const val = Number(numStr);
+      if (!Number.isFinite(val)) return [];
+      tokens.push({ type: "num", value: val });
+      continue;
+    }
+    if (/[a-zA-Z]/.test(ch)) {
+      let ident = "";
+      while (i < s.length && /[a-zA-Z]/.test(s[i])) {
+        ident += s[i++];
+      }
+      tokens.push({ type: "ident", value: ident.toLowerCase() });
+      continue;
+    }
+    if ("+-*/^".includes(ch)) {
+      tokens.push({ type: "op", value: ch });
+      i++;
+      continue;
+    }
+    if (ch === "(") {
+      tokens.push({ type: "lparen" });
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      tokens.push({ type: "rparen" });
+      i++;
+      continue;
+    }
+    // Unknown char
+    i++;
+  }
+
+  // Insert implicit multiplication tokens where appropriate:
+  // e.g. 2 x -> 2 * x, 2 ( -> 2 * (, ) x -> ) * x, ) ( -> ) * (, x ( -> only if x is not a function
+  const FN_NAMES = new Set(["sin", "cos", "tan", "abs", "sqrt", "ln", "log", "exp", "floor", "ceil"]);
+  const out: Token[] = [];
+  for (let k = 0; k < tokens.length; k++) {
+    const cur = tokens[k];
+    const prev = out[out.length - 1];
+    if (prev) {
+      const prevIsVal =
+        prev.type === "num" ||
+        prev.type === "rparen" ||
+        (prev.type === "ident" && !FN_NAMES.has(prev.value));
+      const curStartsVal =
+        cur.type === "num" || cur.type === "ident" || cur.type === "lparen";
+      if (prevIsVal && curStartsVal) {
+        out.push({ type: "op", value: "*" });
+      }
+    }
+    out.push(cur);
+  }
+  return out;
+}
+
+export function evaluateMathExpr(expr: string, xVal: number): number | null {
+  const cleaned = expr.replace(/^y\s*=\s*/i, "").replace(/^f\(x\)\s*=\s*/i, "").trim();
+  if (!cleaned) return null;
+  const tokens = tokenizeMathExpr(cleaned);
+  if (tokens.length === 0) return null;
+
+  let pos = 0;
+  const peek = (): Token | undefined => tokens[pos];
+  const consume = (): Token | undefined => tokens[pos++];
+
+  const peekOp = (ops: string): string | null => {
+    const t = peek();
+    return t && t.type === "op" && ops.includes(t.value) ? t.value : null;
+  };
+
+  const parseExpr = (): number => {
+    let left = parseTerm();
+    let op: string | null;
+    while ((op = peekOp("+-")) !== null) {
+      consume();
+      const right = parseTerm();
+      left = op === "+" ? left + right : left - right;
+    }
+    return left;
+  };
+
+  const parseTerm = (): number => {
+    let left = parsePower();
+    let op: string | null;
+    while ((op = peekOp("*/")) !== null) {
+      consume();
+      const right = parsePower();
+      left = op === "*" ? left * right : right === 0 ? NaN : left / right;
+    }
+    return left;
+  };
+
+  const parsePower = (): number => {
+    const base = parseUnary();
+    if (peekOp("^") !== null) {
+      consume();
+      const exp = parsePower(); // right-associative
+      return Math.pow(base, exp);
+    }
+    return base;
+  };
+
+  const parseUnary = (): number => {
+    const op = peekOp("+-");
+    if (op !== null) {
+      consume();
+      const v = parseUnary();
+      return op === "-" ? -v : v;
+    }
+    return parsePrimary();
+  };
+
+  const parsePrimary = (): number => {
+    const tok = peek();
+    if (!tok) return NaN;
+    if (tok.type === "num") {
+      consume();
+      return tok.value;
+    }
+    if (tok.type === "lparen") {
+      consume();
+      const val = parseExpr();
+      if (peek()?.type === "rparen") consume();
+      return val;
+    }
+    if (tok.type === "ident") {
+      consume();
+      if (tok.value === "x" || tok.value === "t") return xVal;
+      if (tok.value === "pi") return Math.PI;
+      if (tok.value === "e") return Math.E;
+
+      // Function call
+      let arg = NaN;
+      if (peek()?.type === "lparen") {
+        consume();
+        arg = parseExpr();
+        if (peek()?.type === "rparen") consume();
+      } else {
+        arg = parseUnary();
+      }
+      switch (tok.value) {
+        case "sin":
+          return Math.sin(arg);
+        case "cos":
+          return Math.cos(arg);
+        case "tan":
+          return Math.tan(arg);
+        case "abs":
+          return Math.abs(arg);
+        case "sqrt":
+          return arg < 0 ? NaN : Math.sqrt(arg);
+        case "ln":
+          return arg <= 0 ? NaN : Math.log(arg);
+        case "log":
+          return arg <= 0 ? NaN : Math.log10(arg);
+        case "exp":
+          return Math.exp(arg);
+        case "floor":
+          return Math.floor(arg);
+        case "ceil":
+          return Math.ceil(arg);
+        default:
+          return NaN;
+      }
+    }
+    return NaN;
+  };
+
+  try {
+    const result = parseExpr();
+    return Number.isFinite(result) ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+// ============================================================================
+// Diagram Geometry & Animation Frame Computation (Shared by SVG & Canvas2D)
+// ============================================================================
+
+export interface DiagramBoardBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ComputedCurveFrame {
+  segments: { x: number; y: number }[][];
+  color: DiagramColorRole;
+  label?: string;
+  labelPos?: { x: number; y: number };
+  dot?: {
+    x: number;
+    y: number;
+    axisX: number;
+    axisY: number;
+    mathX: number;
+    mathY: number;
+  };
+}
+
+export interface ComputedShapeFrame {
+  kind: AnimatedShapeKind;
+  color: DiagramColorRole;
+  dashed: boolean;
+  fill: boolean;
+  fillOpacity: number;
+  alpha: number;
+  drawFraction: number;
+  label?: string;
+  // Coordinates in board pixel space:
+  px: number;
+  py: number;
+  px2: number;
+  py2: number;
+  rx: number;
+  ry: number;
+  startAngleRad: number;
+  endAngleRad: number;
+  widthPx: number;
+  heightPx: number;
+  pointsPx: { x: number; y: number }[];
+  rotationRad: number;
+  scale: number;
+}
+
+export interface ComputedDiagramFrame {
+  board: DiagramBoardBox;
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  showGrid: boolean;
+  showAxes: boolean;
+  originPx: { x: number; y: number };
+  xTicks: { px: number; label: string }[];
+  yTicks: { py: number; label: string }[];
+  gridX: number[];
+  gridY: number[];
+  curves: ComputedCurveFrame[];
+  shapes: ComputedShapeFrame[];
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function easeInOutCubic(x: number): number {
+  const t = clamp01(x);
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function pickTickStep(span: number): number {
+  if (span <= 4) return 0.5;
+  if (span <= 14) return 1;
+  if (span <= 30) return 2;
+  return 5;
+}
+
+export function computeAnimatedDiagramFrame(
+  rawData: AnimatedDiagramData | undefined,
+  progress: number,
+  board: DiagramBoardBox
+): ComputedDiagramFrame {
+  const data = rawData || ANIMATED_DIAGRAM_PRESETS[0].data;
+  const xMin = Number.isFinite(data.xMin) ? Number(data.xMin) : -5;
+  const xMax = Number.isFinite(data.xMax) && Number(data.xMax) > xMin ? Number(data.xMax) : xMin + 10;
+  const yMin = Number.isFinite(data.yMin) ? Number(data.yMin) : -4;
+  const yMax = Number.isFinite(data.yMax) && Number(data.yMax) > yMin ? Number(data.yMax) : yMin + 8;
+
+  const spanX = xMax - xMin;
+  const spanY = yMax - yMin;
+
+  const toPx = (mx: number) => board.x + ((mx - xMin) / spanX) * board.w;
+  const toPy = (my: number) => board.y + ((yMax - my) / spanY) * board.h;
+  const scaleX = board.w / spanX;
+  const scaleY = board.h / spanY;
+
+  const stepX = pickTickStep(spanX);
+  const stepY = pickTickStep(spanY);
+  const gridX: number[] = [];
+  const xTicks: { px: number; label: string }[] = [];
+  for (let gx = Math.ceil(xMin / stepX) * stepX; gx <= xMax + 1e-6; gx += stepX) {
+    const val = Math.round(gx * 100) / 100;
+    const px = toPx(val);
+    gridX.push(px);
+    if (Math.abs(val) > 1e-4) {
+      xTicks.push({ px, label: String(val) });
+    }
+  }
+
+  const gridY: number[] = [];
+  const yTicks: { py: number; label: string }[] = [];
+  for (let gy = Math.ceil(yMin / stepY) * stepY; gy <= yMax + 1e-6; gy += stepY) {
+    const val = Math.round(gy * 100) / 100;
+    const py = toPy(val);
+    gridY.push(py);
+    if (Math.abs(val) > 1e-4) {
+      yTicks.push({ py, label: String(val) });
+    }
+  }
+
+  const originPx = {
+    x: Math.max(board.x, Math.min(board.x + board.w, toPx(0))),
+    y: Math.max(board.y, Math.min(board.y + board.h, toPy(0))),
+  };
+
+  // Compute function curves
+  const curves: ComputedCurveFrame[] = (data.functions || []).map((fn) => {
+    const dStart = clamp01(fn.drawStart ?? 0.04);
+    const dEnd = Math.max(dStart + 0.05, clamp01(fn.drawEnd ?? 0.55));
+    const drawP = easeInOutCubic((progress - dStart) / (dEnd - dStart));
+
+    const maxDrawX = lerp(xMin, xMax, drawP);
+    const sampleCount = 120;
+    const segments: { x: number; y: number }[][] = [];
+    let currentSeg: { x: number; y: number }[] = [];
+
+    for (let i = 0; i <= sampleCount; i++) {
+      const mx = lerp(xMin, maxDrawX, i / sampleCount);
+      if (drawP <= 0.005) break;
+      const my = evaluateMathExpr(fn.expr, mx);
+      if (my === null || my < yMin - spanY * 0.6 || my > yMax + spanY * 0.6) {
+        if (currentSeg.length >= 2) segments.push(currentSeg);
+        currentSeg = [];
+        continue;
+      }
+      const px = toPx(mx);
+      const py = toPy(my);
+      if (currentSeg.length > 0) {
+        const prev = currentSeg[currentSeg.length - 1];
+        if (Math.abs(py - prev.y) > board.h * 0.85) {
+          if (currentSeg.length >= 2) segments.push(currentSeg);
+          currentSeg = [];
+        }
+      }
+      currentSeg.push({ x: px, y: py });
+    }
+    if (currentSeg.length >= 2) segments.push(currentSeg);
+
+    let labelPos: { x: number; y: number } | undefined;
+    if (fn.label && segments.length > 0) {
+      const lastSeg = segments[segments.length - 1];
+      const pt = lastSeg[Math.max(0, lastSeg.length - 4)];
+      if (pt) {
+        labelPos = {
+          x: Math.max(board.x + 70, Math.min(board.x + board.w - 70, pt.x - 16)),
+          y: Math.max(board.y + 34, Math.min(board.y + board.h - 34, pt.y - 26)),
+        };
+      }
+    }
+
+    let dot: ComputedCurveFrame["dot"];
+    if (fn.trackDot && progress >= (fn.trackStart ?? 0.35)) {
+      const tStart = clamp01(fn.trackStart ?? 0.35);
+      const tEnd = Math.max(tStart + 0.05, clamp01(fn.trackEnd ?? 0.92));
+      const tp = easeInOutCubic((progress - tStart) / (tEnd - tStart));
+      const fromX = fn.trackFromX ?? xMin + spanX * 0.18;
+      const toX = fn.trackToX ?? xMax - spanX * 0.18;
+      const mathX = lerp(fromX, toX, tp);
+      const mathY = evaluateMathExpr(fn.expr, mathX);
+      if (mathY !== null) {
+        dot = {
+          x: toPx(mathX),
+          y: toPy(mathY),
+          axisX: originPx.x,
+          axisY: originPx.y,
+          mathX: Math.round(mathX * 100) / 100,
+          mathY: Math.round(mathY * 100) / 100,
+        };
+      }
+    }
+
+    return {
+      segments,
+      color: fn.color || "accent",
+      label: fn.label,
+      labelPos,
+      dot,
+    };
+  });
+
+  // Compute animated geometric shapes
+  const shapes: ComputedShapeFrame[] = (data.elements || []).map((el) => {
+    const appearAt = clamp01(el.appearAt ?? 0);
+    const alpha = clamp01((progress - appearAt) / 0.08);
+
+    const aStart = clamp01(el.animStart ?? 0.12);
+    const aEnd = Math.max(aStart + 0.05, clamp01(el.animEnd ?? 0.86));
+    const rawT = clamp01((progress - aStart) / (aEnd - aStart));
+    const animT = el.loopOscillate
+      ? easeInOutCubic(rawT <= 0.5 ? rawT * 2 : (1 - rawT) * 2)
+      : easeInOutCubic(rawT);
+
+    const drawFraction = el.drawProgress
+      ? easeInOutCubic((progress - appearAt) / Math.max(0.18, (aEnd - appearAt) * 0.65))
+      : 1;
+
+    const curX = el.toX !== undefined ? lerp(el.x, el.toX, animT) : el.x;
+    const curY = el.toY !== undefined ? lerp(el.y, el.toY, animT) : el.y;
+    const baseX2 = el.x2 ?? el.x;
+    const baseY2 = el.y2 ?? el.y;
+    const curX2 = el.toX2 !== undefined ? lerp(baseX2, el.toX2, animT) : baseX2;
+    const curY2 = el.toY2 !== undefined ? lerp(baseY2, el.toY2, animT) : baseY2;
+
+    const r = el.radius ?? 1.5;
+    const curR = el.toRadius !== undefined ? lerp(r, el.toRadius, animT) : r;
+
+    const startDeg = el.startAngleDeg ?? 0;
+    const endDeg = el.endAngleDeg ?? 90;
+    const curEndDeg = el.toEndAngleDeg !== undefined ? lerp(endDeg, el.toEndAngleDeg, animT) : endDeg;
+
+    const rotDeg = el.rotationDeg ?? 0;
+    const curRotDeg = el.toRotationDeg !== undefined ? lerp(rotDeg, el.toRotationDeg, animT) : rotDeg;
+
+    const sc = el.scale ?? 1;
+    const curScale = el.toScale !== undefined ? lerp(sc, el.toScale, animT) : sc;
+
+    // Convert polygon points relative to (curX, curY) with rotation & scale
+    const rad = (curRotDeg * Math.PI) / 180;
+    const cosR = Math.cos(rad);
+    const sinR = Math.sin(rad);
+    const pointsPx = (el.points || []).map((pt) => {
+      const sx = pt.x * curScale;
+      const sy = pt.y * curScale;
+      const rxPt = sx * cosR - sy * sinR;
+      const ryPt = sx * sinR + sy * cosR;
+      return {
+        x: toPx(curX + rxPt),
+        y: toPy(curY + ryPt),
+      };
+    });
+
+    return {
+      kind: el.kind,
+      color: el.color || "accent",
+      dashed: Boolean(el.dashed),
+      fill: Boolean(el.fill),
+      fillOpacity: el.fillOpacity ?? 0.22,
+      alpha,
+      drawFraction,
+      label: el.label,
+      px: toPx(curX),
+      py: toPy(curY),
+      px2: toPx(curX2),
+      py2: toPy(curY2),
+      rx: Math.abs(curR * scaleX),
+      ry: Math.abs(curR * scaleY),
+      startAngleRad: (-startDeg * Math.PI) / 180,
+      endAngleRad: (-curEndDeg * Math.PI) / 180,
+      widthPx: (el.width ?? 2) * curScale * scaleX,
+      heightPx: (el.height ?? 1.5) * curScale * scaleY,
+      pointsPx,
+      rotationRad: -rad,
+      scale: curScale,
+    };
+  });
+
+  return {
+    board,
+    xMin,
+    xMax,
+    yMin,
+    yMax,
+    showGrid: data.showGrid !== false,
+    showAxes: data.showAxes !== false,
+    originPx,
+    xTicks,
+    yTicks,
+    gridX,
+    gridY,
+    curves,
+    shapes,
+  };
+}
+
+export function createDefaultAnimatedElement(kind: AnimatedShapeKind): AnimatedShapeElement {
+  switch (kind) {
+    case "arrow":
+      return { kind: "arrow", x: 0, y: 0, x2: 3, y2: 2, toX2: 3, toY2: 2, drawProgress: true, color: "accent" };
+    case "line":
+      return { kind: "line", x: -3, y: 0, x2: 3, y2: 3, drawProgress: true, color: "ink" };
+    case "circle":
+      return { kind: "circle", x: 0, y: 0, radius: 2, toRadius: 2.5, color: "secondary", fill: true };
+    case "arc":
+      return {
+        kind: "arc",
+        x: 0,
+        y: 0,
+        radius: 1.8,
+        startAngleDeg: 0,
+        endAngleDeg: 15,
+        toEndAngleDeg: 120,
+        color: "accent",
+        fill: true,
+      };
+    case "rect":
+      return {
+        kind: "rect",
+        x: -1,
+        y: 0,
+        width: 2.5,
+        height: 1.8,
+        toX: 1,
+        toY: 0,
+        toRotationDeg: 45,
+        color: "secondary",
+        fill: true,
+      };
+    case "polygon":
+      return {
+        kind: "polygon",
+        x: 0,
+        y: 0,
+        points: [
+          { x: -1.5, y: -1 },
+          { x: 1.5, y: -1 },
+          { x: 0, y: 1.5 },
+        ],
+        toX: 1.5,
+        toRotationDeg: 180,
+        color: "accent",
+        fill: true,
+      };
+    case "point":
+    default:
+      return { kind: "point", x: -2, y: 1, toX: 2, toY: 2, label: "P", color: "accent" };
+  }
+}
+
+export const ANIMATED_DIAGRAM_PRESETS: {
+  id: string;
+  label: string;
+  data: AnimatedDiagramData;
+}[] = [
+  {
+    id: "parabola",
+    label: "منحنى y = x² + نقطة متحركة",
+    data: {
+      showGrid: true,
+      showAxes: true,
+      xMin: -4,
+      xMax: 4,
+      yMin: -1,
+      yMax: 9,
+      functions: [
+        {
+          expr: "x^2",
+          label: "y = x²",
+          color: "accent",
+          drawStart: 0.04,
+          drawEnd: 0.45,
+          trackDot: true,
+          trackFromX: -2.6,
+          trackToX: 2.6,
+          trackStart: 0.4,
+          trackEnd: 0.94,
+        },
+      ],
+      elements: [],
+    },
+  },
+  {
+    id: "unit_circle",
+    label: "دائرة وزاوية دوّارة (sin/cos)",
+    data: {
+      showGrid: true,
+      showAxes: true,
+      xMin: -2.2,
+      xMax: 2.2,
+      yMin: -1.8,
+      yMax: 1.8,
+      functions: [],
+      elements: [
+        {
+          kind: "circle",
+          x: 0,
+          y: 0,
+          radius: 1.3,
+          color: "ink",
+          drawProgress: true,
+          appearAt: 0,
+          animEnd: 0.25,
+        },
+        {
+          kind: "arc",
+          x: 0,
+          y: 0,
+          radius: 0.55,
+          startAngleDeg: 0,
+          endAngleDeg: 10,
+          toEndAngleDeg: 135,
+          color: "accent",
+          fill: true,
+          fillOpacity: 0.28,
+          animStart: 0.2,
+          animEnd: 0.88,
+          label: "θ",
+        },
+        {
+          kind: "arrow",
+          x: 0,
+          y: 0,
+          x2: 1.3,
+          y2: 0,
+          toX2: -0.92,
+          toY2: 0.92,
+          color: "accent",
+          animStart: 0.2,
+          animEnd: 0.88,
+          label: "r",
+        },
+      ],
+    },
+  },
+  {
+    id: "triangle_to_rect",
+    label: "تدوير مثلث ليُكمل مستطيلاً",
+    data: {
+      showGrid: true,
+      showAxes: false,
+      xMin: -4,
+      xMax: 4,
+      yMin: -3,
+      yMax: 3,
+      functions: [],
+      elements: [
+        {
+          kind: "polygon",
+          x: 0,
+          y: 0,
+          points: [
+            { x: -2, y: -1.2 },
+            { x: 2, y: -1.2 },
+            { x: -2, y: 1.4 },
+          ],
+          color: "secondary",
+          fill: true,
+          fillOpacity: 0.28,
+          appearAt: 0,
+        },
+        {
+          kind: "polygon",
+          x: -2,
+          y: -0.5,
+          points: [
+            { x: -2, y: -1.2 },
+            { x: 2, y: -1.2 },
+            { x: -2, y: 1.4 },
+          ],
+          toX: 0,
+          toY: 0.2,
+          rotationDeg: 0,
+          toRotationDeg: 180,
+          color: "accent",
+          fill: true,
+          fillOpacity: 0.32,
+          animStart: 0.22,
+          animEnd: 0.85,
+        },
+      ],
+    },
+  },
+  {
+    id: "vectors",
+    label: "جمع المتجهات بالانزلاق",
+    data: {
+      showGrid: true,
+      showAxes: true,
+      xMin: -1,
+      xMax: 7,
+      yMin: -1,
+      yMax: 6,
+      functions: [],
+      elements: [
+        {
+          kind: "arrow",
+          x: 0,
+          y: 0,
+          x2: 3,
+          y2: 1,
+          color: "ink",
+          drawProgress: true,
+          appearAt: 0.04,
+          animEnd: 0.3,
+          label: "A",
+        },
+        {
+          kind: "arrow",
+          x: 0,
+          y: 0,
+          x2: 2,
+          y2: 3,
+          toX: 3,
+          toY: 1,
+          toX2: 5,
+          toY2: 4,
+          color: "secondary",
+          animStart: 0.3,
+          animEnd: 0.65,
+          label: "B",
+        },
+        {
+          kind: "arrow",
+          x: 0,
+          y: 0,
+          x2: 5,
+          y2: 4,
+          color: "accent",
+          drawProgress: true,
+          appearAt: 0.65,
+          animStart: 0.65,
+          animEnd: 0.92,
+          label: "A+B",
+        },
+      ],
+    },
+  },
+  {
+    id: "linear_slope",
+    label: "خط مستقيم y = 0.5x + 1 + نقطة تتحرك",
+    data: {
+      showGrid: true,
+      showAxes: true,
+      xMin: -4,
+      xMax: 6,
+      yMin: -2,
+      yMax: 5,
+      functions: [
+        {
+          expr: "0.5*x + 1",
+          label: "y = 0.5x + 1",
+          color: "secondary",
+          drawStart: 0.05,
+          drawEnd: 0.45,
+          trackDot: true,
+          trackFromX: -2,
+          trackToX: 4,
+          trackStart: 0.42,
+          trackEnd: 0.92,
+        },
+      ],
+      elements: [],
+    },
+  },
+];

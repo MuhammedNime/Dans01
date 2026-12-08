@@ -1,6 +1,6 @@
 import type { SlideLayout } from "../types";
 
-function ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
+function ensureNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   const sampleRate = ctx.sampleRate;
   const length = Math.floor(sampleRate * 0.28);
   const buffer = ctx.createBuffer(1, length, sampleRate);
@@ -11,7 +11,7 @@ function ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
   return buffer;
 }
 
-export function playSfxPop(ctx: AudioContext, dest: AudioNode, when: number, volume = 0.22) {
+export function playSfxPop(ctx: BaseAudioContext, dest: AudioNode, when: number, volume = 0.22) {
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = "sine";
@@ -26,7 +26,7 @@ export function playSfxPop(ctx: AudioContext, dest: AudioNode, when: number, vol
   osc.stop(when + 0.1);
 }
 
-export function playSfxWhoosh(ctx: AudioContext, dest: AudioNode, when: number, volume = 0.14) {
+export function playSfxWhoosh(ctx: BaseAudioContext, dest: AudioNode, when: number, volume = 0.14) {
   const src = ctx.createBufferSource();
   src.buffer = ensureNoiseBuffer(ctx);
   const filter = ctx.createBiquadFilter();
@@ -48,7 +48,7 @@ export function playSfxWhoosh(ctx: AudioContext, dest: AudioNode, when: number, 
   src.stop(when + 0.28);
 }
 
-export function playSfxDing(ctx: AudioContext, dest: AudioNode, when: number, volume = 0.2) {
+export function playSfxDing(ctx: BaseAudioContext, dest: AudioNode, when: number, volume = 0.2) {
   const freqs = [659.25, 987.77, 1318.5]; // E5, B5, E6 warm harmonic chime
   freqs.forEach((f, idx) => {
     const osc = ctx.createOscillator();
@@ -66,7 +66,7 @@ export function playSfxDing(ctx: AudioContext, dest: AudioNode, when: number, vo
   });
 }
 
-export function playSfxTick(ctx: AudioContext, dest: AudioNode, when: number, volume = 0.12) {
+export function playSfxTick(ctx: BaseAudioContext, dest: AudioNode, when: number, volume = 0.12) {
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = "triangle";
@@ -82,7 +82,7 @@ export function playSfxTick(ctx: AudioContext, dest: AudioNode, when: number, vo
 }
 
 export function scheduleSlideSfx(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   dest: AudioNode,
   layout: SlideLayout,
   slideStartTime: number,
@@ -122,7 +122,7 @@ export function scheduleSlideSfx(
  * directly on the AudioContext so it works offline & exports cleanly into video.
  */
 export function scheduleBackgroundMusic(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   dest: AudioNode,
   startTime: number,
   totalDuration: number,
@@ -205,6 +205,42 @@ export function scheduleBackgroundMusic(
     });
     try {
       masterGain.disconnect();
+    } catch {
+      // ignore
+    }
+  };
+}
+
+export function scheduleCustomMusicBuffer(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  buffer: AudioBuffer,
+  startTime: number,
+  totalDuration: number,
+  volume: number
+): () => void {
+  if (volume <= 0.001 || totalDuration <= 0) {
+    return () => {};
+  }
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(volume, startTime);
+  gain.connect(dest);
+
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  src.loop = true;
+  src.connect(gain);
+  src.start(startTime);
+  src.stop(startTime + totalDuration + 0.05);
+
+  return () => {
+    try {
+      src.stop();
+    } catch {
+      // ignore
+    }
+    try {
+      gain.disconnect();
     } catch {
       // ignore
     }

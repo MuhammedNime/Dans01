@@ -12,9 +12,12 @@ export type SlideLayout =
   | "balance_scale"
   | "find_mistake"
   | "split_compare"
+  | "animated_diagram"
   | "challenge_outro";
 
-export type SlideTheme = "light" | "dark" | "navy";
+export type SlideTheme = "light" | "dark" | "navy" | "chalkboard";
+
+export type SlideTransitionType = "none" | "fade" | "slide_up" | "zoom";
 
 export type VoiceName = "Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr";
 
@@ -82,6 +85,79 @@ export interface SlideVisualData {
   traditionalLabel?: string;
   shortcutLabel?: string;
   morphStages?: MorphStage[];
+  animatedDiagram?: AnimatedDiagramData;
+}
+
+export type DiagramColorRole = "accent" | "secondary" | "ink" | "muted";
+
+export interface AnimatedFunctionCurve {
+  expr: string;
+  label?: string;
+  color?: DiagramColorRole;
+  drawStart?: number;
+  drawEnd?: number;
+  trackDot?: boolean;
+  trackFromX?: number;
+  trackToX?: number;
+  trackStart?: number;
+  trackEnd?: number;
+}
+
+export type AnimatedShapeKind = "point" | "line" | "arrow" | "circle" | "arc" | "rect" | "polygon";
+
+export interface AnimatedShapeElement {
+  kind: AnimatedShapeKind;
+  label?: string;
+  color?: DiagramColorRole;
+  dashed?: boolean;
+  fill?: boolean;
+  fillOpacity?: number;
+  x: number;
+  y: number;
+  x2?: number;
+  y2?: number;
+  radius?: number;
+  startAngleDeg?: number;
+  endAngleDeg?: number;
+  width?: number;
+  height?: number;
+  points?: { x: number; y: number }[];
+  rotationDeg?: number;
+  scale?: number;
+  toX?: number;
+  toY?: number;
+  toX2?: number;
+  toY2?: number;
+  toRadius?: number;
+  toEndAngleDeg?: number;
+  toRotationDeg?: number;
+  toScale?: number;
+  drawProgress?: boolean;
+  appearAt?: number;
+  animStart?: number;
+  animEnd?: number;
+  loopOscillate?: boolean;
+}
+
+export interface AnimatedDiagramData {
+  showGrid?: boolean;
+  showAxes?: boolean;
+  xMin?: number;
+  xMax?: number;
+  yMin?: number;
+  yMax?: number;
+  functions?: AnimatedFunctionCurve[];
+  elements?: AnimatedShapeElement[];
+}
+
+export type CalloutStyle = "badge" | "arrow_down" | "arrow_up" | "ring";
+
+export interface SlideCallout {
+  enabled: boolean;
+  text: string;
+  xPct: number; // 10 to 90 (% of stage width)
+  yPct: number; // 20 to 80 (% of stage height)
+  style: CalloutStyle;
 }
 
 export interface MathSlide {
@@ -98,9 +174,13 @@ export interface MathSlide {
   steps?: SlideStep[];
   stripItems?: StripItem[];
   visualData?: SlideVisualData;
+  callout?: SlideCallout;
   narration: string;
+  hideCaption?: boolean;
   durationSec: number;
   audioBase64?: string;
+  audioMimeType?: string;
+  audioSource?: "tts" | "custom";
   audioDurationSec?: number;
 }
 
@@ -109,6 +189,10 @@ export interface AudioSettings {
   sfxEnabled: boolean;
   musicEnabled: boolean;
   musicVolume: number; // 0 to 0.35
+  musicDucking?: boolean;
+  narrationSpeed?: number; // 0.85 to 1.25
+  customMusicBase64?: string;
+  customMusicName?: string;
 }
 
 export interface OverlaySettings {
@@ -116,6 +200,54 @@ export interface OverlaySettings {
   showCounter: boolean;
   showCaptions: boolean;
   showProgressBar: boolean;
+  transition?: SlideTransitionType;
+}
+
+export type LogoPositionPreset =
+  | "top_left"
+  | "top_right"
+  | "top_center"
+  | "center_watermark"
+  | "bottom_left"
+  | "bottom_right"
+  | "bottom_center"
+  | "custom";
+
+export type LogoMotionType =
+  | "static"
+  | "float"
+  | "pulse"
+  | "orbit_drift"
+  | "bounce_corner"
+  | "marquee_slide";
+
+export type LogoShapeType = "circle" | "rounded" | "square" | "free";
+export type LogoLayoutDirection = "horizontal" | "vertical";
+export type LogoBackdropStyle = "none" | "glass" | "pill";
+
+export interface LogoSettings {
+  showImage: boolean;
+  showName: boolean;
+  subtitle?: string;
+  position: LogoPositionPreset;
+  customX: number; // 0 to 100 (% of canvas width)
+  customY: number; // 0 to 100 (% of canvas height)
+  scale: number; // 0.5 to 2.2
+  opacity: number; // 0.1 to 1.0
+  shape: LogoShapeType;
+  layoutDirection: LogoLayoutDirection;
+  backdrop: LogoBackdropStyle;
+  badgeColor?: string;
+  motion: LogoMotionType;
+  motionSpeed: number; // 0.5 to 2.0
+}
+
+export interface CustomThemePalette {
+  enabled: boolean;
+  bg: string;
+  ink: string;
+  accent: string;
+  secondaryAccent?: string;
 }
 
 export interface ChannelBrand {
@@ -126,12 +258,17 @@ export interface ChannelBrand {
   notationMode: NotationMode;
   audioSettings: AudioSettings;
   overlaySettings: OverlaySettings;
+  logoSettings?: LogoSettings;
+  customTheme?: CustomThemePalette;
 }
+
+export type VideoAspectRatio = "9:16" | "16:9" | "1:1";
 
 export interface MathProject {
   id: string;
   title: string;
   category?: TemplateCategory;
+  aspectRatio?: VideoAspectRatio;
   hashtags: string;
   description: string;
   createdAt: string;

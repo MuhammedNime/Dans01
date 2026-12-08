@@ -1,6 +1,42 @@
+import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import type { MathProject } from "../types";
-import { scheduleBackgroundMusic, scheduleSlideSfx } from "./audioEngine";
-import { CANVAS_HEIGHT, CANVAS_WIDTH, renderSlideFrame } from "./canvasRenderer";
+import { getAspectRatioSpec } from "./aspectRatio";
+import { scheduleBackgroundMusic, scheduleCustomMusicBuffer, scheduleSlideSfx } from "./audioEngine";
+import { renderSlideFrame } from "./canvasRenderer";
+import { clampNarrationSpeed } from "./slideTiming";
+
+function applyMusicDuckingEnvelope(
+  gainParam: AudioParam,
+  baseStart: number,
+  baseVol: number,
+  slideTimings: { start: number; duration: number; buffer?: AudioBuffer }[],
+  includeTts: boolean,
+  duckingEnabled: boolean,
+  speed: number
+) {
+  gainParam.setValueAtTime(baseVol, baseStart);
+  if (!duckingEnabled || !includeTts) return;
+
+  const duckVol = Math.max(0.0005, baseVol * 0.24);
+  let lastT = baseStart;
+
+  for (const st of slideTimings) {
+    if (!st.buffer) continue;
+    const talkDur = Math.min(st.duration - 0.1, st.buffer.duration / speed);
+    if (talkDur <= 0.15) continue;
+
+    const tDownStart = Math.max(lastT, baseStart + st.start - 0.04);
+    const tDownEnd = Math.max(tDownStart + 0.02, baseStart + st.start + 0.08);
+    const tUpStart = Math.max(tDownEnd + 0.02, baseStart + st.start + talkDur - 0.05);
+    const tUpEnd = Math.max(tUpStart + 0.04, baseStart + st.start + talkDur + 0.22);
+
+    gainParam.setValueAtTime(baseVol, tDownStart);
+    gainParam.linearRampToValueAtTime(duckVol, tDownEnd);
+    gainParam.setValueAtTime(duckVol, tUpStart);
+    gainParam.linearRampToValueAtTime(baseVol, tUpEnd);
+    lastT = tUpEnd;
+  }
+}
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
   const binary = atob(base64);
@@ -13,7 +49,9 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
 }
 
 export async function decodeWavDuration(base64: string): Promise<number> {
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new AudioCtx();
   try {
     const buffer = await ctx.decodeAudioData(base64ToArrayBuffer(base64));
@@ -29,29 +67,316 @@ export interface ExportResult {
   extension: string;
 }
 
-export async function exportProjectVideo(
+interface SlideTiming {
+  start: number;
+  duration: number;
+  buffer?: AudioBuffer;
+}
+
+async function loadAvatarImage(dataUrl?: string): Promise<HTMLImageElement | null> {
+  if (!dataUrl) return null;
+  return new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
+async function pickSupportedVideoCodec(width: number, height: number): Promise<string | null> {
+  if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") return null;
+  const candidates = ["avc1.4d002a", "avc1.42002a", "avc1.64002a", "avc1.42E01F"];
+  for (const codec of candidates) {
+    try {
+      const support = await VideoEncoder.isConfigSupported({
+        codec,
+        width,
+        height,
+        bitrate: 6_500_000,
+        framerate: 30,
+      });
+      if (support.supported) return codec;
+    } catch {
+      // try next codec
+    }
+  }
+  return null;
+}
+
+async function isAacSupported(sampleRate: number): Promise<boolean> {
+  if (typeof AudioEncoder === "undefined" || typeof AudioData === "undefined") return false;
+  try {
+    const support = await AudioEncoder.isConfigSupported({
+      codec: "mp4a.40.2",
+      sampleRate,
+      numberOfChannels: 2,
+      bitrate: 128_000,
+    });
+    return Boolean(support.supported);
+  } catch {
+    return false;
+  }
+}
+
+async function exportWithWebCodecsMp4(
   project: MathProject,
+  avatarImage: HTMLImageElement | null,
   onProgress: (percent: number, statusText: string) => void
 ): Promise<ExportResult> {
+  const sampleRate = 48000;
+  const fps = 30;
+  const spec = getAspectRatioSpec(project.aspectRatio);
+
+  const videoCodec = await pickSupportedVideoCodec(spec.width, spec.height);
+  const aacOk = await isAacSupported(sampleRate);
+  if (!videoCodec || !aacOk || typeof OfflineAudioContext === "undefined") {
+    throw new Error("WEBCODECS_UNSUPPORTED");
+  }
+
+  const audioSettings = project.brand.audioSettings || {
+    includeTts: true,
+    sfxEnabled: false,
+    musicEnabled: false,
+    musicVolume: 0.12,
+    musicDucking: true,
+    narrationSpeed: 1,
+  };
+  const speed = clampNarrationSpeed(audioSettings.narrationSpeed);
+  const duckingEnabled = audioSettings.musicDucking !== false;
+
+  // Decode TTS audio buffers first
+  const decodeCtx = new OfflineAudioContext(2, sampleRate, sampleRate);
+  const slideTimings: SlideTiming[] = [];
+  let cursor = 0;
+
+  for (let i = 0; i < project.slides.length; i++) {
+    const slide = project.slides[i];
+    onProgress(Math.round((i / project.slides.length) * 10), "تجهيز المسارات الصوتية...");
+    let decoded: AudioBuffer | undefined;
+    let dur = slide.durationSec || 4;
+    if (audioSettings.includeTts && slide.audioBase64) {
+      try {
+        decoded = await decodeCtx.decodeAudioData(base64ToArrayBuffer(slide.audioBase64));
+        dur = Math.max(1.8, (decoded.duration + 0.35) / speed);
+      } catch {
+        // Fallback to configured duration
+      }
+    }
+    slideTimings.push({ start: cursor, duration: dur, buffer: decoded });
+    cursor += dur;
+  }
+
+  const totalDuration = Math.max(1, cursor);
+  const totalAudioSamples = Math.ceil(totalDuration * sampleRate);
+
+  // Render full mixed audio offline (instantaneous, sample-accurate)
+  onProgress(12, "مزج الصوت والمؤثرات بجودة عالية...");
+  const offlineAudio = new OfflineAudioContext(2, totalAudioSamples, sampleRate);
+  slideTimings.forEach((st, idx) => {
+    if (audioSettings.includeTts && st.buffer) {
+      const src = offlineAudio.createBufferSource();
+      src.buffer = st.buffer;
+      src.playbackRate.value = speed;
+      src.connect(offlineAudio.destination);
+      src.start(st.start);
+    }
+    if (audioSettings.sfxEnabled) {
+      scheduleSlideSfx(
+        offlineAudio,
+        offlineAudio.destination,
+        project.slides[idx].layout,
+        st.start,
+        st.duration,
+        idx === 0
+      );
+    }
+  });
+  if (audioSettings.musicEnabled && audioSettings.musicVolume > 0) {
+    const musicGain = offlineAudio.createGain();
+    musicGain.connect(offlineAudio.destination);
+    applyMusicDuckingEnvelope(
+      musicGain.gain,
+      0,
+      audioSettings.musicVolume,
+      slideTimings,
+      audioSettings.includeTts,
+      duckingEnabled,
+      speed
+    );
+
+    let customBuf: AudioBuffer | null = null;
+    if (audioSettings.customMusicBase64) {
+      try {
+        customBuf = await offlineAudio.decodeAudioData(
+          base64ToArrayBuffer(audioSettings.customMusicBase64)
+        );
+      } catch {
+        customBuf = null;
+      }
+    }
+    if (customBuf) {
+      scheduleCustomMusicBuffer(offlineAudio, musicGain, customBuf, 0, totalDuration, 1.0);
+    } else {
+      scheduleBackgroundMusic(offlineAudio, musicGain, 0, totalDuration, 1.0);
+    }
+  }
+  const renderedAudio = await offlineAudio.startRendering();
+
+  // Setup MP4 Muxer & Encoders
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({
+    target,
+    video: {
+      codec: "avc",
+      width: spec.width,
+      height: spec.height,
+    },
+    audio: {
+      codec: "aac",
+      sampleRate,
+      numberOfChannels: 2,
+    },
+    fastStart: "in-memory",
+  });
+
+  let encoderError: Error | null = null;
+
+  const videoEncoder = new VideoEncoder({
+    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    error: (err) => {
+      encoderError = err instanceof Error ? err : new Error(String(err));
+    },
+  });
+  videoEncoder.configure({
+    codec: videoCodec,
+    width: spec.width,
+    height: spec.height,
+    bitrate: 6_500_000,
+    framerate: fps,
+  });
+
+  const audioEncoder = new AudioEncoder({
+    output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+    error: (err) => {
+      encoderError = err instanceof Error ? err : new Error(String(err));
+    },
+  });
+  audioEncoder.configure({
+    codec: "mp4a.40.2",
+    sampleRate,
+    numberOfChannels: 2,
+    bitrate: 128_000,
+  });
+
+  // Encode stereo PCM audio in 1024-sample chunks
+  const ch0 = renderedAudio.getChannelData(0);
+  const ch1 = renderedAudio.numberOfChannels > 1 ? renderedAudio.getChannelData(1) : ch0;
+  const chunkFrames = 1024;
+  for (let offset = 0; offset < renderedAudio.length; offset += chunkFrames) {
+    if (encoderError) throw encoderError;
+    const count = Math.min(chunkFrames, renderedAudio.length - offset);
+    const planar = new Float32Array(count * 2);
+    planar.set(ch0.subarray(offset, offset + count), 0);
+    planar.set(ch1.subarray(offset, offset + count), count);
+
+    const audioData = new AudioData({
+      format: "f32-planar",
+      sampleRate,
+      numberOfFrames: count,
+      numberOfChannels: 2,
+      timestamp: Math.round((offset / sampleRate) * 1_000_000),
+      data: planar,
+    });
+    audioEncoder.encode(audioData);
+    audioData.close();
+  }
+
+  // Render and encode video frames offline (faster than real-time, zero frame drops)
   const canvas = document.createElement("canvas");
-  canvas.width = CANVAS_WIDTH;
-  canvas.height = CANVAS_HEIGHT;
+  canvas.width = spec.width;
+  canvas.height = spec.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("تعذّر تهيئة محرك الرسم للتصدير.");
   }
 
-  let avatarImage: HTMLImageElement | null = null;
-  if (project.brand.avatarDataUrl) {
-    avatarImage = await new Promise<HTMLImageElement | null>((resolve) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
-      img.src = project.brand.avatarDataUrl!;
+  const totalFrames = Math.max(1, Math.ceil(totalDuration * fps));
+  const frameDurationUs = Math.round(1_000_000 / fps);
+
+  for (let f = 0; f < totalFrames; f++) {
+    if (encoderError) throw encoderError;
+    const t = f / fps;
+
+    let activeIdx = 0;
+    for (let i = 0; i < slideTimings.length; i++) {
+      if (t >= slideTimings[i].start) activeIdx = i;
+    }
+    const localElapsed = t - slideTimings[activeIdx].start;
+
+    renderSlideFrame(
+      ctx,
+      project.slides[activeIdx],
+      activeIdx,
+      project.slides.length,
+      project.brand,
+      localElapsed,
+      avatarImage,
+      t,
+      project.aspectRatio
+    );
+
+    const videoFrame = new VideoFrame(canvas, {
+      timestamp: Math.round(t * 1_000_000),
+      duration: frameDurationUs,
     });
+    videoEncoder.encode(videoFrame, { keyFrame: f % (fps * 2) === 0 });
+    videoFrame.close();
+
+    // Yield occasionally for UI progress updates & encoder backpressure
+    while (videoEncoder.encodeQueueSize > 8) {
+      await new Promise((r) => setTimeout(r, 8));
+    }
+    if (f % 6 === 0 || f === totalFrames - 1) {
+      const pct = Math.min(96, Math.max(15, Math.round(15 + (f / totalFrames) * 81)));
+      onProgress(pct, `تصيير سريع MP4: المشهد ${activeIdx + 1} من ${project.slides.length}`);
+      await new Promise((r) => setTimeout(r, 0));
+    }
   }
 
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  onProgress(98, "تجميع ملف MP4 النهائي...");
+  await videoEncoder.flush();
+  await audioEncoder.flush();
+  videoEncoder.close();
+  audioEncoder.close();
+
+  if (encoderError) throw encoderError;
+
+  muxer.finalize();
+  onProgress(100, "اكتمل تصدير MP4 بنجاح!");
+  return {
+    blob: new Blob([target.buffer], { type: "video/mp4" }),
+    mimeType: "video/mp4",
+    extension: "mp4",
+  };
+}
+
+async function exportWithMediaRecorder(
+  project: MathProject,
+  avatarImage: HTMLImageElement | null,
+  onProgress: (percent: number, statusText: string) => void
+): Promise<ExportResult> {
+  const spec = getAspectRatioSpec(project.aspectRatio);
+  const canvas = document.createElement("canvas");
+  canvas.width = spec.width;
+  canvas.height = spec.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("تعذّر تهيئة محرك الرسم للتصدير.");
+  }
+
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const audioCtx = new AudioCtx();
   const dest = audioCtx.createMediaStreamDestination();
 
@@ -69,9 +394,13 @@ export async function exportProjectVideo(
     sfxEnabled: false,
     musicEnabled: false,
     musicVolume: 0.12,
+    musicDucking: true,
+    narrationSpeed: 1,
   };
+  const speed = clampNarrationSpeed(audioSettings.narrationSpeed);
+  const duckingEnabled = audioSettings.musicDucking !== false;
 
-  const slideTimings: { start: number; duration: number; buffer?: AudioBuffer }[] = [];
+  const slideTimings: SlideTiming[] = [];
   let cursor = 0;
   for (let i = 0; i < project.slides.length; i++) {
     const slide = project.slides[i];
@@ -81,7 +410,7 @@ export async function exportProjectVideo(
     if (audioSettings.includeTts && slide.audioBase64) {
       try {
         decoded = await audioCtx.decodeAudioData(base64ToArrayBuffer(slide.audioBase64));
-        dur = Math.max(2.2, decoded.duration + 0.35);
+        dur = Math.max(1.8, (decoded.duration + 0.35) / speed);
       } catch {
         // Fallback to configured duration
       }
@@ -106,8 +435,10 @@ export async function exportProjectVideo(
   ];
 
   const chosen =
-    preferredMimes.find((c) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(c.mime)) ||
-    { mime: "video/webm", ext: "webm" };
+    preferredMimes.find((c) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(c.mime)) || {
+      mime: "video/webm",
+      ext: "webm",
+    };
 
   const recorder = new MediaRecorder(combinedStream, {
     mimeType: chosen.mime,
@@ -133,11 +464,11 @@ export async function exportProjectVideo(
 
   const baseAudioTime = audioCtx.currentTime + 0.08;
 
-  // Schedule optional TTS voiceover + optional SFX per slide
   slideTimings.forEach((st, idx) => {
     if (audioSettings.includeTts && st.buffer) {
       const src = audioCtx.createBufferSource();
       src.buffer = st.buffer;
+      src.playbackRate.value = speed;
       src.connect(dest);
       src.start(baseAudioTime + st.start);
     }
@@ -153,16 +484,35 @@ export async function exportProjectVideo(
     }
   });
 
-  // Schedule optional ambient Lo-Fi background music across entire video
   let stopMusic = () => {};
   if (audioSettings.musicEnabled && audioSettings.musicVolume > 0) {
-    stopMusic = scheduleBackgroundMusic(
-      audioCtx,
-      dest,
+    const musicGain = audioCtx.createGain();
+    musicGain.connect(dest);
+    applyMusicDuckingEnvelope(
+      musicGain.gain,
       baseAudioTime,
-      totalDuration,
-      audioSettings.musicVolume
+      audioSettings.musicVolume,
+      slideTimings,
+      audioSettings.includeTts,
+      duckingEnabled,
+      speed
     );
+
+    let customBuf: AudioBuffer | null = null;
+    if (audioSettings.customMusicBase64) {
+      try {
+        customBuf = await audioCtx.decodeAudioData(
+          base64ToArrayBuffer(audioSettings.customMusicBase64)
+        );
+      } catch {
+        customBuf = null;
+      }
+    }
+    if (customBuf) {
+      stopMusic = scheduleCustomMusicBuffer(audioCtx, musicGain, customBuf, baseAudioTime, totalDuration, 1.0);
+    } else {
+      stopMusic = scheduleBackgroundMusic(audioCtx, musicGain, baseAudioTime, totalDuration, 1.0);
+    }
   }
 
   recorder.start(250);
@@ -181,7 +531,9 @@ export async function exportProjectVideo(
           project.slides.length,
           project.brand,
           lastTiming.duration,
-          avatarImage
+          avatarImage,
+          totalDuration,
+          project.aspectRatio
         );
         onProgress(98, "إنهاء ضغط الفيديو...");
         resolve();
@@ -200,7 +552,9 @@ export async function exportProjectVideo(
         project.slides.length,
         project.brand,
         localElapsed,
-        avatarImage
+        avatarImage,
+        elapsed,
+        project.aspectRatio
       );
 
       const pct = Math.min(97, Math.max(12, Math.round(12 + (elapsed / totalDuration) * 85)));
@@ -223,4 +577,19 @@ export async function exportProjectVideo(
 
   onProgress(100, "اكتمل التصدير بنجاح!");
   return result;
+}
+
+export async function exportProjectVideo(
+  project: MathProject,
+  onProgress: (percent: number, statusText: string) => void
+): Promise<ExportResult> {
+  const avatarImage = await loadAvatarImage(project.brand.avatarDataUrl);
+
+  try {
+    return await exportWithWebCodecsMp4(project, avatarImage, onProgress);
+  } catch (err) {
+    // Fallback cleanly to MediaRecorder if WebCodecs H.264/AAC is unsupported in this browser
+    console.warn("Fast WebCodecs MP4 unavailable, falling back to MediaRecorder:", err);
+    return exportWithMediaRecorder(project, avatarImage, onProgress);
+  }
 }

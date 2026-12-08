@@ -1,20 +1,47 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Camera,
   Copy,
   Download,
   Eye,
   EyeOff,
+  FileText,
+  ImagePlus,
   Layers,
   Menu,
   Music,
   Play,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
+  Upload,
+  X,
 } from "lucide-react";
+import { BrandLogoStudio } from "./components/BrandLogoStudio";
 import { SlideEditor, type SlideImproveMode } from "./components/SlideEditor";
 import { type PreviewSeekSignal, StagePreview } from "./components/StagePreview";
 import { StudioSidebar } from "./components/StudioSidebar";
+import { ASPECT_RATIO_OPTIONS, resolveAspectRatio } from "./engine/aspectRatio";
 import { playSfxDing } from "./engine/audioEngine";
+import { blobToAudioPayload } from "./engine/audioFileUtils";
+import { resolveLogoSettings } from "./engine/brandLogoLayout";
+import {
+  generateLessonDirect,
+  generateTtsDirect,
+  improveSlideDirect,
+  isStandaloneClientAiMode,
+} from "./engine/geminiDirect";
+import { saveOrDownloadBlob, saveOrDownloadDataUrl } from "./engine/nativeExport";
+import {
+  deleteProjectFromDb,
+  exportProjectAsJson,
+  loadSavedProjects,
+  parseImportedProjectJson,
+  saveProjectToDb,
+} from "./engine/projectStorage";
+import { clampNarrationSpeed } from "./engine/slideTiming";
+import { downloadProjectSrt } from "./engine/subtitleExporter";
+import { generateSlideThumbnail } from "./engine/thumbnailGenerator";
 import { decodeWavDuration, exportProjectVideo } from "./engine/videoExporter";
 import { EXTRA_PRESETS, FORMAT_STYLE_OPTIONS, INITIAL_PROJECT, PRESET_TOPICS } from "./presets";
 import type {
@@ -23,29 +50,32 @@ import type {
   MathSlide,
   NotationMode,
   OverlaySettings,
+  SlideTransitionType,
+  VideoAspectRatio,
   VideoFormatStyle,
 } from "./types";
 
 type ActiveScreen = "generate" | "editor" | "preview" | "export";
-type StyleMode = "alternating" | "light" | "dark" | "navy";
+type StyleMode = "alternating" | "light" | "dark" | "navy" | "chalkboard";
 
-const STORAGE_KEY = "math_shorts_studio_projects_v1";
+interface ProblemImagePayload {
+  base64: string;
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
+  previewUrl: string;
+  name: string;
+}
+
 const MAX_HISTORY = 25;
 
 export default function App() {
   const [project, setProject] = useState<MathProject>(INITIAL_PROJECT);
-  const [savedProjects, setSavedProjects] = useState<MathProject[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore localStorage read error
-    }
-    return [];
-  });
+  const [savedProjects, setSavedProjects] = useState<MathProject[]>([]);
+
+  useEffect(() => {
+    loadSavedProjects().then((list) => {
+      setSavedProjects(list);
+    });
+  }, []);
 
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>("generate");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -60,14 +90,26 @@ export default function App() {
   const [isImprovingSlide, setIsImprovingSlide] = useState(false);
 
   const [topicInput, setTopicInput] = useState("");
-  const [slideCountInput, setSlideCountInput] = useState(10);
+  const [problemImage, setProblemImage] = useState<ProblemImagePayload | null>(null);
+  const problemImageInputRef = useRef<HTMLInputElement | null>(null);
+  const [slideCountMode, setSlideCountMode] = useState<string>("10");
+  const [customSlideCount, setCustomSlideCount] = useState<number>(35);
   const [styleMode, setStyleMode] = useState<StyleMode>("alternating");
   const [formatStyle, setFormatStyle] = useState<VideoFormatStyle>("visual_proof");
   const [includeVisualDiagrams, setIncludeVisualDiagrams] = useState(true);
   const [includeChallengeOutro, setIncludeChallengeOutro] = useState(true);
   const [isGeneratingLesson, setIsGeneratingLesson] = useState(false);
 
-  const [ttsLoadingIdx, setTtsLoadingIdx] = useState<number | "all" | null>(null);
+  const activeAspectRatio = resolveAspectRatio(project.aspectRatio);
+
+  const handleChangeAspectRatio = (nextRatio: VideoAspectRatio) => {
+    setProject((prev) => ({ ...prev, aspectRatio: nextRatio }));
+    setExportedUrl(null);
+  };
+
+  const [ttsLoadingIdx, setTtsLoadingIdx] = useState<number | "all" | "missing" | null>(null);
+  const [ttsBatchProgress, setTtsBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const ttsCancelRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
@@ -75,7 +117,13 @@ export default function App() {
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStatus, setExportStatus] = useState("");
   const [exportedUrl, setExportedUrl] = useState<string | null>(null);
-  const [exportedFilename, setExportedFilename] = useState("math-short.webm");
+  const [exportedFilename, setExportedFilename] = useState("math-short.mp4");
+
+  const [thumbSlideIndex, setThumbSlideIndex] = useState(0);
+  const [thumbHeadline, setThumbHeadline] = useState("");
+  const [isGeneratingThumb, setIsGeneratingThumb] = useState(false);
+  const [thumbPreviewUrl, setThumbPreviewUrl] = useState<string | null>(null);
+  const [thumbFilename, setThumbFilename] = useState("math-thumbnail.png");
 
   useEffect(() => {
     return () => {
@@ -124,65 +172,133 @@ export default function App() {
     setActiveSlideIndex((idx) => Math.max(0, Math.min(idx, nextSnapshot.length - 1)));
   };
 
-  const persistProjects = (list: MathProject[]) => {
-    setSavedProjects(list);
-    try {
-      const lightweight = list.map((p) => ({
-        ...p,
-        slides: p.slides.map(({ audioBase64: _drop, audioDurationSec: _dropD, ...rest }) => rest),
-      }));
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(lightweight));
-    } catch {
-      // ignore quota error
+  const handleDeleteSavedProject = async (id: string) => {
+    setSavedProjects((prev) => prev.filter((x) => x.id !== id));
+    await deleteProjectFromDb(id);
+  };
+
+  const handleProblemImageUpload = (file: File | undefined) => {
+    if (!file) return;
+    const allowed = ["image/png", "image/jpeg", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      setErrorMsg("صيغة الصورة غير مدعومة. اختر PNG أو JPG أو WebP.");
+      return;
     }
+    if (file.size > 6 * 1024 * 1024) {
+      setErrorMsg("حجم الصورة كبير جداً. يرجى اختيار صورة أقل من 6 ميجابايت.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = dataUrl.indexOf(",");
+      if (!dataUrl || commaIdx < 0) {
+        setErrorMsg("تعذّر قراءة الصورة المرفوعة.");
+        return;
+      }
+      setErrorMsg(null);
+      setProblemImage({
+        base64: dataUrl.slice(commaIdx + 1),
+        mimeType: file.type as ProblemImagePayload["mimeType"],
+        previewUrl: dataUrl,
+        name: file.name,
+      });
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleGenerateLesson = async (customTopic?: string, customFormat?: VideoFormatStyle) => {
     const query = (customTopic ?? topicInput).trim();
     const chosenFormat = customFormat ?? formatStyle;
-    if (!query) {
-      setErrorMsg("اكتب مسألة أو فكرة رياضيات أولاً ليتم إنشاء الفيديو.");
+    const hasAttachedImg = Boolean(!customTopic && problemImage?.base64);
+    if (!query && !hasAttachedImg) {
+      setErrorMsg("اكتب مسألة رياضيات أو ارفع صورة المسألة أولاً.");
       return;
     }
 
     setErrorMsg(null);
     setNoticeMsg(null);
     setIsGeneratingLesson(true);
+    const requestedSlideCount =
+      slideCountMode === "auto"
+        ? "auto"
+        : slideCountMode === "custom"
+          ? Math.max(3, Math.min(80, Number(customSlideCount) || 30))
+          : Number(slideCountMode) || 10;
+
     try {
-      const res = await fetch("/api/generate-lesson", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let generatedSlides: MathSlide[] = [];
+      let respTitle = "";
+      let respHashtags = "";
+      let respDescription = "";
+
+      if (isStandaloneClientAiMode()) {
+        const directData = await generateLessonDirect({
           topic: query,
-          slideCount: slideCountInput,
+          ...(hasAttachedImg && problemImage
+            ? {
+                imageBase64: problemImage.base64,
+                imageMimeType: problemImage.mimeType,
+              }
+            : {}),
+          slideCount: requestedSlideCount,
+          aspectRatio: activeAspectRatio,
           styleMode,
           formatStyle: chosenFormat,
           includeVisualDiagrams,
           includeChallengeOutro,
-        }),
-      });
-      const rawText = await res.text();
-      let data: Record<string, unknown> = {};
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new Error("استجابة غير صالحة من الخادم. حاول مجدداً.");
-      }
-      if (!res.ok) {
-        throw new Error(typeof data.error === "string" ? data.error : "تعذّر توليد السيناريو.");
+        });
+        generatedSlides = directData.slides;
+        respTitle = directData.title;
+        respHashtags = directData.hashtags;
+        respDescription = directData.description;
+      } else {
+        const res = await fetch("/api/generate-lesson", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic: query,
+            ...(hasAttachedImg && problemImage
+              ? {
+                  imageBase64: problemImage.base64,
+                  imageMimeType: problemImage.mimeType,
+                }
+              : {}),
+            slideCount: requestedSlideCount,
+            aspectRatio: activeAspectRatio,
+            styleMode,
+            formatStyle: chosenFormat,
+            includeVisualDiagrams,
+            includeChallengeOutro,
+          }),
+        });
+        const rawText = await res.text();
+        let data: Record<string, unknown> = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          throw new Error("استجابة غير صالحة من الخادم. حاول مجدداً.");
+        }
+        if (!res.ok) {
+          throw new Error(typeof data.error === "string" ? data.error : "تعذّر توليد السيناريو.");
+        }
+        generatedSlides = Array.isArray(data.slides) ? (data.slides as MathSlide[]) : [];
+        respTitle = String(data.title || "");
+        respHashtags = String(data.hashtags || "");
+        respDescription = String(data.description || "");
       }
 
-      const generatedSlides = Array.isArray(data.slides) ? (data.slides as MathSlide[]) : [];
       if (generatedSlides.length === 0) {
         throw new Error("لم يتم استلام أي مشاهد من النموذج. اضغط إعادة المحاولة.");
       }
 
-      const nextTitle = String(data.title || query);
+      const nextTitle = String(respTitle || query || "حل المسألة من الصورة");
       const nextProject: MathProject = {
         id: `proj-${Date.now()}`,
         title: nextTitle,
-        hashtags: String(data.hashtags || ""),
-        description: String(data.description || ""),
+        aspectRatio: activeAspectRatio,
+        hashtags: respHashtags,
+        description: respDescription,
         createdAt: new Date().toISOString(),
         brand: project.brand,
         slides: generatedSlides,
@@ -190,6 +306,8 @@ export default function App() {
       setProject(nextProject);
       resetHistory();
       setActiveSlideIndex(0);
+      setThumbSlideIndex(0);
+      setThumbPreviewUrl(null);
       setExportedUrl(null);
       setNoticeMsg(`تم توليد ${generatedSlides.length} مشهداً بعنوان «${nextTitle}».`);
       setActiveScreen(window.innerWidth < 1024 ? "preview" : "editor");
@@ -208,26 +326,36 @@ export default function App() {
     setNoticeMsg(null);
     setIsImprovingSlide(true);
     try {
-      const res = await fetch("/api/improve-slide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let improved: MathSlide | undefined;
+      if (isStandaloneClientAiMode()) {
+        improved = await improveSlideDirect({
           slide: targetSlide,
           projectTitle: project.title,
           mode,
-        }),
-      });
-      const rawText = await res.text();
-      let data: Record<string, unknown> = {};
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new Error("استجابة غير صالحة من خدمة التحسين.");
+        });
+      } else {
+        const res = await fetch("/api/improve-slide", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            slide: targetSlide,
+            projectTitle: project.title,
+            mode,
+          }),
+        });
+        const rawText = await res.text();
+        let data: Record<string, unknown> = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          throw new Error("استجابة غير صالحة من خدمة التحسين.");
+        }
+        if (!res.ok) {
+          throw new Error(typeof data.error === "string" ? data.error : "تعذّر تحسين المشهد.");
+        }
+        improved = data.slide as MathSlide | undefined;
       }
-      if (!res.ok) {
-        throw new Error(typeof data.error === "string" ? data.error : "تعذّر تحسين المشهد.");
-      }
-      const improved = data.slide as MathSlide | undefined;
+
       if (!improved) {
         throw new Error("لم تُستلم بيانات المشهد المحسّن.");
       }
@@ -258,30 +386,41 @@ export default function App() {
     const slide = targetSlides[idx];
     if (!slide || !slide.narration.trim()) return null;
 
-    const res = await fetch("/api/tts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    let audioBase64 = "";
+    if (isStandaloneClientAiMode()) {
+      const ttsRes = await generateTtsDirect({
         text: slide.narration,
         voiceName: project.brand.voiceName,
-      }),
-    });
-    const rawText = await res.text();
-    let data: Record<string, unknown> = {};
-    try {
-      data = JSON.parse(rawText);
-    } catch {
-      throw new Error("استجابة غير صالحة من خدمة الصوت. حاول مجدداً.");
-    }
-    if (!res.ok) {
-      throw new Error(typeof data.error === "string" ? data.error : "فشل توليد الصوت.");
+      });
+      audioBase64 = ttsRes.audioBase64;
+    } else {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: slide.narration,
+          voiceName: project.brand.voiceName,
+        }),
+      });
+      const rawText = await res.text();
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        throw new Error("استجابة غير صالحة من خدمة الصوت. حاول مجدداً.");
+      }
+      if (!res.ok) {
+        throw new Error(typeof data.error === "string" ? data.error : "فشل توليد الصوت.");
+      }
+      audioBase64 = String(data.audioBase64 || "");
     }
 
-    const audioBase64 = String(data.audioBase64 || "");
     const wavDuration = await decodeWavDuration(audioBase64);
     return {
       ...slide,
       audioBase64,
+      audioMimeType: "audio/wav",
+      audioSource: "tts",
       audioDurationSec: Math.max(2.0, wavDuration + 0.35),
     };
   };
@@ -305,28 +444,85 @@ export default function App() {
     }
   };
 
-  const handleGenerateAllTts = async () => {
+  const handleCancelTtsBatch = () => {
+    ttsCancelRef.current = true;
+  };
+
+  const runBatchedTts = async (targetIndices: number[], mode: "all" | "missing") => {
+    if (targetIndices.length === 0) {
+      setNoticeMsg("جميع المشاهد تحتوي على تعليق صوتي بالفعل.");
+      return;
+    }
+
     setErrorMsg(null);
     setNoticeMsg(null);
-    setTtsLoadingIdx("all");
-    try {
-      const working = [...project.slides];
-      for (let i = 0; i < working.length; i++) {
-        const updated = await generateTtsForSlide(i, working);
-        if (updated) {
-          working[i] = updated;
-          setProject((prev) => ({
-            ...prev,
-            slides: prev.slides.map((s, idx) => (idx === i ? updated : s)),
-          }));
+    ttsCancelRef.current = false;
+    setTtsLoadingIdx(mode);
+    setTtsBatchProgress({ done: 0, total: targetIndices.length });
+
+    const snapshot = [...project.slides];
+    let cursor = 0;
+    let completed = 0;
+    let succeeded = 0;
+    let firstError: unknown = null;
+    const concurrency = Math.min(3, targetIndices.length);
+
+    const worker = async () => {
+      while (!ttsCancelRef.current && !firstError) {
+        const nextIdxPos = cursor++;
+        if (nextIdxPos >= targetIndices.length) break;
+        const slideIdx = targetIndices[nextIdxPos];
+        try {
+          const updated = await generateTtsForSlide(slideIdx, snapshot);
+          if (updated) {
+            succeeded++;
+            setProject((prev) => ({
+              ...prev,
+              slides: prev.slides.map((s, i) => (i === slideIdx ? updated : s)),
+            }));
+          }
+        } catch (err) {
+          if (!firstError) firstError = err;
+          break;
+        } finally {
+          completed++;
+          setTtsBatchProgress({ done: completed, total: targetIndices.length });
         }
       }
-      setNoticeMsg("اكتمل توليد التعليق الصوتي لجميع المشاهد.");
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "توقف توليد الصوت بسبب خطأ.");
+    };
+
+    try {
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      if (firstError) {
+        setErrorMsg(firstError instanceof Error ? firstError.message : "توقف توليد الصوت بسبب خطأ.");
+      } else if (ttsCancelRef.current) {
+        setNoticeMsg(`تم إيقاف التوليد بعد إنجاز ${succeeded} مشاهد.`);
+      } else {
+        setNoticeMsg(
+          mode === "missing"
+            ? `تم توليد التعليق الصوتي لـ ${succeeded} مشاهد ناقصة.`
+            : "اكتمل توليد التعليق الصوتي لجميع المشاهد."
+        );
+      }
     } finally {
       setTtsLoadingIdx(null);
+      setTtsBatchProgress(null);
+      ttsCancelRef.current = false;
     }
+  };
+
+  const handleGenerateMissingTts = async () => {
+    const missing = project.slides
+      .map((s, idx) => (!s.audioBase64 && s.narration.trim() ? idx : -1))
+      .filter((idx) => idx >= 0);
+    await runBatchedTts(missing, "missing");
+  };
+
+  const handleGenerateAllTts = async () => {
+    const allIndices = project.slides
+      .map((s, idx) => (s.narration.trim() ? idx : -1))
+      .filter((idx) => idx >= 0);
+    await runBatchedTts(allIndices, "all");
   };
 
   const handleUpdateSlide = (idx: number, patch: Partial<MathSlide>) => {
@@ -417,6 +613,9 @@ export default function App() {
     });
   };
 
+  const customMusicInputRef = useRef<HTMLInputElement | null>(null);
+  const [isUploadingCustomMusic, setIsUploadingCustomMusic] = useState(false);
+
   const handleUpdateAudioSettings = (patch: Partial<AudioSettings>) => {
     setProject((prev) => ({
       ...prev,
@@ -425,6 +624,26 @@ export default function App() {
         audioSettings: { ...prev.brand.audioSettings, ...patch },
       },
     }));
+  };
+
+  const handleUploadCustomMusic = async (file: File | undefined) => {
+    if (!file) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsUploadingCustomMusic(true);
+    try {
+      const payload = await blobToAudioPayload(file);
+      handleUpdateAudioSettings({
+        musicEnabled: true,
+        customMusicBase64: payload.base64,
+        customMusicName: file.name,
+      });
+      setNoticeMsg(`تم رفع الملف الصوتي للخلفية: ${file.name}`);
+    } catch {
+      setErrorMsg("تعذّر قراءة الملف الصوتي للخلفية. تأكد أنه بصيغة MP3 أو WAV أو M4A.");
+    } finally {
+      setIsUploadingCustomMusic(false);
+    }
   };
 
   const handleUpdateOverlaySettings = (patch: Partial<OverlaySettings>) => {
@@ -458,11 +677,12 @@ export default function App() {
       setExportedUrl(url);
       setExportedFilename(filename);
 
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      setNoticeMsg("تم تصدير الفيديو بالخيارات التي حددتها بنجاح.");
+      const mode = await saveOrDownloadBlob(result.blob, filename, project.title || "فيديو رياضيات");
+      setNoticeMsg(
+        mode === "native"
+          ? "تم تجهيز الفيديو — اختر حفظ في الملفات أو المشاركة من القائمة."
+          : "تم تصدير الفيديو بالخيارات التي حددتها بنجاح."
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "فشل تصدير الفيديو.");
     } finally {
@@ -470,14 +690,31 @@ export default function App() {
     }
   };
 
-  const handleSaveToLibrary = () => {
+  const handleDragLogo = (customX: number, customY: number) => {
+    setProject((prev) => ({
+      ...prev,
+      brand: {
+        ...prev.brand,
+        overlaySettings: { ...prev.brand.overlaySettings, showHeader: true },
+        logoSettings: {
+          ...resolveLogoSettings(prev.brand),
+          position: "custom",
+          customX,
+          customY,
+        },
+      },
+    }));
+  };
+
+  const handleSaveToLibrary = async () => {
     const existingIdx = savedProjects.findIndex((p) => p.id === project.id);
     const updated =
       existingIdx >= 0
         ? savedProjects.map((p, i) => (i === existingIdx ? project : p))
         : [project, ...savedProjects];
-    persistProjects(updated);
-    setNoticeMsg("تم حفظ المشروع في مكتبتك المحلية.");
+    setSavedProjects(updated);
+    await saveProjectToDb(project);
+    setNoticeMsg("تم حفظ المشروع بالكامل (مع الصوت والشعار) في مكتبتك المحلية.");
   };
 
   const handleAvatarUpload = (file: File | undefined) => {
@@ -506,6 +743,76 @@ export default function App() {
       ...prev,
       brand: { ...prev.brand, notationMode: mode },
     }));
+  };
+
+  const handleExportBackup = async () => {
+    try {
+      await exportProjectAsJson(project);
+      setNoticeMsg("تم تصدير النسخة الاحتياطية للمشروع (JSON).");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر تصدير النسخة الاحتياطية.");
+    }
+  };
+
+  const handleImportBackup = async (file: File | undefined) => {
+    if (!file) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const rawText = await file.text();
+      const imported = parseImportedProjectJson(rawText, project.brand);
+      setProject(imported);
+      resetHistory();
+      setActiveSlideIndex(0);
+      setThumbSlideIndex(0);
+      setThumbPreviewUrl(null);
+      setExportedUrl(null);
+      setActiveScreen("editor");
+      setNoticeMsg(`تم استيراد المشروع «${imported.title}» (${imported.slides.length} مشاهد).`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر استيراد ملف المشروع.");
+    }
+  };
+
+  const handleGenerateThumbnail = async () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsGeneratingThumb(true);
+    try {
+      const res = await generateSlideThumbnail(project, thumbSlideIndex, {
+        headlineOverlay: thumbHeadline,
+      });
+      setThumbPreviewUrl(res.dataUrl);
+      setThumbFilename(res.filename);
+      setNoticeMsg("تم توليد الصورة المصغّرة PNG بدقة عالية.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر توليد الصورة المصغّرة.");
+    } finally {
+      setIsGeneratingThumb(false);
+    }
+  };
+
+  const handleDownloadThumbnail = async () => {
+    if (!thumbPreviewUrl) return;
+    try {
+      await saveOrDownloadDataUrl(thumbPreviewUrl, thumbFilename, "صورة الغلاف PNG");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر حفظ الصورة المصغّرة.");
+    }
+  };
+
+  const handleDownloadSrt = async () => {
+    setErrorMsg(null);
+    try {
+      const ok = await downloadProjectSrt(project);
+      if (ok) {
+        setNoticeMsg("تم تحميل ملف الترجمة المتزامن (.srt).");
+      } else {
+        setErrorMsg("لا يوجد نص تعليق صوتي في المشاهد لتصدير الترجمة.");
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر حفظ ملف الترجمة.");
+    }
   };
 
   const testSfx = () => {
@@ -633,6 +940,7 @@ export default function App() {
               audioSettings: sp.brand?.audioSettings || project.brand.audioSettings,
               overlaySettings: sp.brand?.overlaySettings || project.brand.overlaySettings,
               notationMode: sp.brand?.notationMode || project.brand.notationMode,
+              logoSettings: sp.brand?.logoSettings || project.brand.logoSettings,
             },
           });
           resetHistory();
@@ -641,7 +949,7 @@ export default function App() {
           setActiveScreen("editor");
           setNoticeMsg(`تم تحميل المشروع «${sp.title}».`);
         }}
-        onDeleteSaved={(id) => persistProjects(savedProjects.filter((x) => x.id !== id))}
+        onDeleteSaved={handleDeleteSavedProject}
         onSaveCurrent={handleSaveToLibrary}
         onUpdateBrand={(patch) =>
           setProject((prev) => ({ ...prev, brand: { ...prev.brand, ...patch } }))
@@ -650,6 +958,8 @@ export default function App() {
         onAvatarUpload={handleAvatarUpload}
         onCopyYoutubeMeta={copyYoutubeMeta}
         onSetNotationMode={setNotationMode}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
       />
 
       {/* Main Content Area */}
@@ -720,7 +1030,27 @@ export default function App() {
 
                 <div className="flex flex-col gap-3">
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-semibold text-slate-700">موضوع الدرس أو المسألة</label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-slate-700">موضوع الدرس أو المسألة</label>
+                      <button
+                        type="button"
+                        onClick={() => problemImageInputRef.current?.click()}
+                        className="min-h-[32px] flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-[#0284C7]" />
+                        <span>{problemImage ? "تغيير صورة المسألة" : "حل من صورة مسألة"}</span>
+                      </button>
+                      <input
+                        ref={problemImageInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          handleProblemImageUpload(e.target.files?.[0]);
+                          e.currentTarget.value = "";
+                        }}
+                      />
+                    </div>
                     <textarea
                       rows={2}
                       value={topicInput}
@@ -731,9 +1061,64 @@ export default function App() {
                           handleGenerateLesson();
                         }
                       }}
-                      placeholder="مثلاً: شرح نظرية فيثاغورس من الصفر، أو حل معادلة (x+3)² = 25، أو لوغاريتمات..."
+                      placeholder="مثلاً: شرح نظرية فيثاغورس من الصفر، أو حل معادلة (x+3)² = 25، أو ارفع صورة مسألة من الكتاب..."
                       className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
                     />
+                    {problemImage && (
+                      <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-sky-50 border border-sky-200">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <img
+                            src={problemImage.previewUrl}
+                            alt="صورة المسألة المرفوعة"
+                            className="w-12 h-12 rounded-lg object-cover border border-sky-200 shrink-0 bg-white"
+                          />
+                          <div className="flex flex-col min-w-0">
+                            <span className="text-xs font-bold text-sky-950 truncate">{problemImage.name}</span>
+                            <span className="text-[11px] text-sky-700">
+                              سيتم قراءة المسألة من الصورة وحلّها خطوة بخطوة مجاناً
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setProblemImage(null)}
+                          aria-label="إزالة صورة المسألة"
+                          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-sky-700 hover:bg-sky-100 shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-semibold text-slate-600">مقاس وأبعاد الفيديو</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {ASPECT_RATIO_OPTIONS.map((opt) => {
+                        const selected = activeAspectRatio === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => handleChangeAspectRatio(opt.value)}
+                            className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-center transition-colors flex flex-col items-center justify-center gap-0.5 ${
+                              selected
+                                ? "bg-[#0F172A] text-white border-[#0F172A]"
+                                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                            }`}
+                          >
+                            <span className="text-xs font-bold whitespace-nowrap">{opt.shortLabel}</span>
+                            <span
+                              className={`text-[10px] font-mono-num ${
+                                selected ? "text-slate-300" : "text-slate-400"
+                              }`}
+                            >
+                              {opt.desc}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -763,26 +1148,54 @@ export default function App() {
                         <option value="light">فاتح بالكامل</option>
                         <option value="dark">داكن بالكامل</option>
                         <option value="navy">كحلي بالكامل</option>
+                        <option value="chalkboard">سبورة خضراء بالكامل</option>
                       </select>
                     </div>
 
                     <div className="flex flex-col gap-1">
                       <label className="text-xs font-semibold text-slate-600">عدد المشاهد</label>
                       <select
-                        value={slideCountInput}
-                        onChange={(e) => setSlideCountInput(Number(e.target.value))}
+                        value={slideCountMode}
+                        onChange={(e) => setSlideCountMode(e.target.value)}
                         className="w-full min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white font-mono-num"
                       >
-                        <option value={6}>6 مشاهد</option>
-                        <option value={8}>8 مشاهد</option>
-                        <option value={10}>10 مشاهد</option>
-                        <option value={12}>12 مشهداً</option>
-                        <option value={15}>15 مشهداً</option>
-                        <option value={20}>20 مشهداً</option>
-                        <option value={25}>25 مشهداً</option>
+                        <option value="auto">تلقائي (حتى يكتمل الشرح)</option>
+                        <option value="6">6 مشاهد</option>
+                        <option value="8">8 مشاهد</option>
+                        <option value="10">10 مشاهد</option>
+                        <option value="12">12 مشهداً</option>
+                        <option value="15">15 مشهداً</option>
+                        <option value="20">20 مشهداً</option>
+                        <option value="30">30 مشهداً</option>
+                        <option value="40">40 مشهداً</option>
+                        <option value="50">50 مشهداً</option>
+                        <option value="custom">عدد مخصص...</option>
                       </select>
                     </div>
                   </div>
+
+                  {slideCountMode === "auto" && (
+                    <div className="px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 text-[11px] font-medium text-sky-900">
+                      وضع الشرح الكامل غير المحدود: سيولّد الذكاء الاصطناعي كل المشاهد اللازمة حتى يكتمل شرح المفهوم من الصفر للاحتراف.
+                    </div>
+                  )}
+
+                  {slideCountMode === "custom" && (
+                    <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                      <label htmlFor="custom-slide-count" className="font-semibold text-slate-700">
+                        اكتب عدد المشاهد المطلوب (من 3 إلى 80):
+                      </label>
+                      <input
+                        id="custom-slide-count"
+                        type="number"
+                        min={3}
+                        max={80}
+                        value={customSlideCount}
+                        onChange={(e) => setCustomSlideCount(Math.max(3, Math.min(80, Number(e.target.value) || 3)))}
+                        className="w-24 min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-center font-mono-num font-bold"
+                      />
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 pt-1">
                     <label className="flex items-center gap-2 min-h-[36px] cursor-pointer">
@@ -812,7 +1225,13 @@ export default function App() {
                     className="w-full min-h-[48px] flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#DC2626] text-white text-sm font-bold hover:bg-red-700 disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     <Sparkles className="w-4 h-4" />
-                    <span>{isGeneratingLesson ? "جارٍ بناء الدرس..." : "توليد المشاهد الآن"}</span>
+                    <span>
+                      {isGeneratingLesson
+                        ? slideCountMode === "auto"
+                          ? "جارٍ شرح المفهوم وبناء كل المشاهد..."
+                          : "جارٍ بناء الدرس..."
+                        : "توليد المشاهد الآن"}
+                    </span>
                   </button>
                 </div>
 
@@ -869,6 +1288,8 @@ export default function App() {
                     <StagePreview
                       slides={project.slides}
                       brand={project.brand}
+                      aspectRatio={activeAspectRatio}
+                      onChangeAspectRatio={handleChangeAspectRatio}
                       activeSlideIndex={activeSlideIndex}
                       onSelectSlide={setActiveSlideIndex}
                       onUpdateAudioSettings={handleUpdateAudioSettings}
@@ -903,8 +1324,13 @@ export default function App() {
                   onImproveSlide={handleImproveSlide}
                   isImprovingSlide={isImprovingSlide}
                   onGenerateSlideTts={handleGenerateSlideTts}
+                  onGenerateMissingTts={handleGenerateMissingTts}
                   onGenerateAllTts={handleGenerateAllTts}
                   ttsLoadingIdx={ttsLoadingIdx}
+                  ttsBatchProgress={ttsBatchProgress}
+                  onCancelTtsBatch={handleCancelTtsBatch}
+                  showCaptionsGlobal={overlaySettings.showCaptions}
+                  onToggleCaptionsGlobal={(show) => handleUpdateOverlaySettings({ showCaptions: show })}
                 />
               </div>
             )}
@@ -912,10 +1338,20 @@ export default function App() {
             {/* SCREEN 3: DEDICATED PREVIEW */}
             {activeScreen === "preview" && (
               <div className="flex flex-col items-center">
-                <div className="w-full max-w-[440px]">
+                <div
+                  className={`w-full ${
+                    activeAspectRatio === "16:9"
+                      ? "max-w-[820px]"
+                      : activeAspectRatio === "1:1"
+                        ? "max-w-[520px]"
+                        : "max-w-[440px]"
+                  }`}
+                >
                   <StagePreview
                     slides={project.slides}
                     brand={project.brand}
+                    aspectRatio={activeAspectRatio}
+                    onChangeAspectRatio={handleChangeAspectRatio}
                     activeSlideIndex={activeSlideIndex}
                     onSelectSlide={setActiveSlideIndex}
                     onUpdateAudioSettings={handleUpdateAudioSettings}
@@ -928,6 +1364,7 @@ export default function App() {
                     exportedFilename={exportedFilename}
                     showMergePanel={false}
                     seekSignal={seekSignal}
+                    onDragLogo={handleDragLogo}
                   />
                 </div>
               </div>
@@ -936,6 +1373,43 @@ export default function App() {
             {/* SCREEN 4: MERGE & EXPORT */}
             {activeScreen === "export" && (
               <div className="flex flex-col gap-4">
+                <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-display font-bold text-slate-900">
+                      مقاس وأبعاد تصدير الفيديو
+                    </h2>
+                    <span className="text-xs font-mono-num text-slate-500">
+                      {ASPECT_RATIO_OPTIONS.find((o) => o.value === activeAspectRatio)?.desc}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {ASPECT_RATIO_OPTIONS.map((opt) => {
+                      const selected = activeAspectRatio === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => handleChangeAspectRatio(opt.value)}
+                          className={`min-h-[52px] px-3 py-2 rounded-xl border text-right transition-colors flex flex-col justify-center gap-0.5 ${
+                            selected
+                              ? "bg-[#0F172A] text-white border-[#0F172A]"
+                              : "bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100"
+                          }`}
+                        >
+                          <span className="text-xs font-bold">{opt.label}</span>
+                          <span
+                            className={`text-[11px] font-mono-num ${
+                              selected ? "text-slate-300" : "text-slate-500"
+                            }`}
+                          >
+                            {opt.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
                 <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-base font-display font-bold text-slate-900 flex items-center gap-2">
@@ -959,7 +1433,7 @@ export default function App() {
                         onChange={(e) => handleUpdateAudioSettings({ includeTts: e.target.checked })}
                         className="accent-[#0F172A] w-4 h-4"
                       />
-                      <span className="font-semibold text-slate-800">دمج التعليق الصوتي (TTS)</span>
+                      <span className="font-semibold text-slate-800">دمج التعليق الصوتي (الذكي أو المسجّل)</span>
                     </label>
 
                     <label className="min-h-[44px] flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer">
@@ -979,12 +1453,14 @@ export default function App() {
                         onChange={(e) => handleUpdateAudioSettings({ musicEnabled: e.target.checked })}
                         className="accent-[#0F172A] w-4 h-4"
                       />
-                      <span className="font-semibold text-slate-800">دمج موسيقى خلفية هادئة</span>
+                      <span className="font-semibold text-slate-800">
+                        {audioSettings.customMusicBase64 ? "دمج الصوت/الموسيقى المرفوعة" : "دمج موسيقى خلفية هادئة"}
+                      </span>
                     </label>
 
                     <div className="min-h-[44px] flex flex-col justify-center gap-1 px-3 py-2 rounded-xl border border-slate-200">
                       <span className="text-[11px] font-semibold text-slate-600 font-mono-num">
-                        مستوى الموسيقى: {Math.round((audioSettings.musicVolume ?? 0.12) * 100)}%
+                        مستوى صوت الخلفية: {Math.round((audioSettings.musicVolume ?? 0.12) * 100)}%
                       </span>
                       <input
                         type="range"
@@ -995,6 +1471,93 @@ export default function App() {
                         onChange={(e) => handleUpdateAudioSettings({ musicVolume: Number(e.target.value) })}
                         className="w-full accent-[#0F172A]"
                       />
+                    </div>
+
+                    <label className="min-h-[44px] flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={audioSettings.musicDucking !== false}
+                        onChange={(e) => handleUpdateAudioSettings({ musicDucking: e.target.checked })}
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span className="font-semibold text-slate-800">
+                        خفض الموسيقى تلقائياً أثناء الكلام (Ducking)
+                      </span>
+                    </label>
+
+                    <div className="min-h-[44px] flex flex-col justify-center gap-1 px-3 py-2 rounded-xl border border-slate-200">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-600 font-mono-num">
+                          سرعة التعليق الصوتي: {clampNarrationSpeed(audioSettings.narrationSpeed).toFixed(2)}x
+                        </span>
+                        {clampNarrationSpeed(audioSettings.narrationSpeed) !== 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateAudioSettings({ narrationSpeed: 1 })}
+                            className="text-[10px] font-semibold text-[#0284C7] hover:underline"
+                          >
+                            إعادة 1.0x
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="range"
+                        min={0.85}
+                        max={1.25}
+                        step={0.05}
+                        value={clampNarrationSpeed(audioSettings.narrationSpeed)}
+                        onChange={(e) =>
+                          handleUpdateAudioSettings({ narrationSpeed: Number(e.target.value) })
+                        }
+                        className="w-full accent-[#0F172A]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 text-xs">
+                    <input
+                      ref={customMusicInputRef}
+                      type="file"
+                      accept="audio/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        handleUploadCustomMusic(e.target.files?.[0]);
+                        e.currentTarget.value = "";
+                      }}
+                    />
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span className="font-semibold text-slate-800">ملف صوت أو موسيقى خلفية خاص بك (اختياري)</span>
+                      <span className="text-[11px] text-slate-500 truncate max-w-[260px]">
+                        {audioSettings.customMusicName
+                          ? `المرفوع: ${audioSettings.customMusicName}`
+                          : "يمكنك رفع مقطع MP3/WAV أو تسجيل صوت كامل ليعمل خلف الفيديو"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => customMusicInputRef.current?.click()}
+                        disabled={isUploadingCustomMusic}
+                        className="min-h-[36px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-800 font-semibold hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{isUploadingCustomMusic ? "جارٍ الرفع..." : audioSettings.customMusicBase64 ? "تغيير الملف" : "رفع صوت للخلفية"}</span>
+                      </button>
+                      {audioSettings.customMusicBase64 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateAudioSettings({
+                              customMusicBase64: undefined,
+                              customMusicName: undefined,
+                            })
+                          }
+                          className="min-h-[36px] flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 bg-white text-red-600 font-semibold hover:bg-red-50 whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </section>
@@ -1007,7 +1570,7 @@ export default function App() {
                       onClick={() => setIsSidebarOpen(true)}
                       className="text-xs font-semibold text-[#0284C7] hover:underline whitespace-nowrap"
                     >
-                      تعديل شعار القناة والصوت
+                      إعدادات الصوت والقوالب
                     </button>
                   </div>
 
@@ -1028,7 +1591,7 @@ export default function App() {
                         onChange={(e) => handleUpdateOverlaySettings({ showHeader: e.target.checked })}
                         className="accent-[#0F172A] w-4 h-4"
                       />
-                      <span className="font-medium">شعار القناة</span>
+                      <span className="font-medium">الشعار والاسم</span>
                     </label>
                     <label className="min-h-[42px] flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
                       <input
@@ -1049,6 +1612,109 @@ export default function App() {
                       <span className="font-medium">شريط التقدم</span>
                     </label>
                   </div>
+
+                  <div className="flex flex-col gap-1.5 pt-1">
+                    <label className="text-xs font-semibold text-slate-700">حركة الانتقال بين المشاهد</label>
+                    <select
+                      value={overlaySettings.transition || "none"}
+                      onChange={(e) =>
+                        handleUpdateOverlaySettings({
+                          transition: e.target.value as SlideTransitionType,
+                        })
+                      }
+                      className="w-full min-h-[40px] px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white"
+                    >
+                      <option value="none">بدون انتقال (قطع مباشر)</option>
+                      <option value="fade">تلاشي ناعم (Fade)</option>
+                      <option value="slide_up">انزلاق للأعلى (Slide Up)</option>
+                      <option value="zoom">تكبير سلس (Zoom)</option>
+                    </select>
+                  </div>
+                </section>
+
+                <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-display font-bold text-slate-900 flex items-center gap-2">
+                      <ImagePlus className="w-4 h-4 text-slate-700" />
+                      <span>مولّد الصورة المصغّرة للغلاف (PNG)</span>
+                    </h2>
+                    <span className="text-[11px] text-slate-500">مجاني بدقة كاملة</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div className="flex flex-col gap-1">
+                      <label className="font-semibold text-slate-600">اختر المشهد للغلاف</label>
+                      <select
+                        value={Math.min(thumbSlideIndex, Math.max(0, project.slides.length - 1))}
+                        onChange={(e) => setThumbSlideIndex(Number(e.target.value))}
+                        className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white"
+                      >
+                        {project.slides.map((s, idx) => (
+                          <option key={s.id} value={idx}>
+                            {idx + 1}. {s.title || s.kicker || `مشهد ${idx + 1}`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="font-semibold text-slate-600">شريط عنوان بارز (اختياري)</label>
+                      <input
+                        type="text"
+                        value={thumbHeadline}
+                        onChange={(e) => setThumbHeadline(e.target.value)}
+                        placeholder="مثل: سر خطير في 10 ثوانٍ!"
+                        className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleGenerateThumbnail}
+                      disabled={isGeneratingThumb}
+                      className="min-h-[40px] flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" />
+                      <span>{isGeneratingThumb ? "جارٍ رسم الغلاف..." : "توليد صورة مصغّرة PNG"}</span>
+                    </button>
+                    {thumbPreviewUrl && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadThumbnail}
+                        className="min-h-[40px] flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 text-slate-900 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>حفظ / تحميل PNG</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {thumbPreviewUrl && (
+                    <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 flex justify-center">
+                      <img
+                        src={thumbPreviewUrl}
+                        alt="معاينة الصورة المصغّرة"
+                        className="max-h-56 rounded-lg shadow-sm border border-slate-200"
+                      />
+                    </div>
+                  )}
+                </section>
+
+                <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-display font-bold text-slate-900">
+                      استوديو الشعار والاسم والشفافية والحركة
+                    </h2>
+                    <span className="text-[11px] text-slate-500">يمكنك سحب الشعار مباشرة على المعاينة</span>
+                  </div>
+                  <BrandLogoStudio
+                    brand={project.brand}
+                    onUpdateBrand={(patch) =>
+                      setProject((prev) => ({ ...prev, brand: { ...prev.brand, ...patch } }))
+                    }
+                    onAvatarUpload={handleAvatarUpload}
+                  />
                 </section>
 
                 <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
@@ -1087,16 +1753,26 @@ export default function App() {
                     </a>
                   )}
 
-                  <div className="border-t border-slate-100 pt-3 flex items-center justify-between gap-2">
-                    <span className="text-xs text-slate-500">جاهز للنشر على YouTube Shorts؟</span>
-                    <button
-                      type="button"
-                      onClick={copyYoutubeMeta}
-                      className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-lg bg-slate-100 text-xs font-semibold text-slate-800 hover:bg-slate-200 whitespace-nowrap"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>نسخ العنوان والوسوم</span>
-                    </button>
+                  <div className="border-t border-slate-100 pt-3 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs text-slate-500">أدوات النشر والترجمة:</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleDownloadSrt}
+                        className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-lg bg-slate-100 text-xs font-semibold text-slate-800 hover:bg-slate-200 whitespace-nowrap"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>ترجمة SRT</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={copyYoutubeMeta}
+                        className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-lg bg-slate-100 text-xs font-semibold text-slate-800 hover:bg-slate-200 whitespace-nowrap"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>نسخ العنوان والوسوم</span>
+                      </button>
+                    </div>
                   </div>
                 </section>
               </div>
@@ -1109,6 +1785,8 @@ export default function App() {
               <StagePreview
                 slides={project.slides}
                 brand={project.brand}
+                aspectRatio={activeAspectRatio}
+                onChangeAspectRatio={handleChangeAspectRatio}
                 activeSlideIndex={activeSlideIndex}
                 onSelectSlide={setActiveSlideIndex}
                 onUpdateAudioSettings={handleUpdateAudioSettings}
@@ -1121,6 +1799,7 @@ export default function App() {
                 exportedFilename={exportedFilename}
                 showMergePanel={activeScreen !== "export"}
                 seekSignal={seekSignal}
+                onDragLogo={handleDragLogo}
               />
             </div>
           )}

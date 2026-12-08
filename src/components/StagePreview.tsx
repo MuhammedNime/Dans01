@@ -6,13 +6,17 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Shield,
   SlidersHorizontal,
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { ASPECT_RATIO_OPTIONS, getAspectRatioSpec, resolveAspectRatio } from "../engine/aspectRatio";
 import { scheduleBackgroundMusic, scheduleSlideSfx } from "../engine/audioEngine";
-import type { AudioSettings, ChannelBrand, MathSlide, OverlaySettings } from "../types";
+import { clampNarrationSpeed, getEffectiveSlideDuration } from "../engine/slideTiming";
+import type { AudioSettings, ChannelBrand, MathSlide, OverlaySettings, VideoAspectRatio } from "../types";
 import { KatexStage } from "./KatexStage";
+import { SafeZoneOverlay } from "./SafeZoneOverlay";
 
 export interface PreviewSeekSignal {
   slideIndex: number;
@@ -23,6 +27,8 @@ export interface PreviewSeekSignal {
 interface StagePreviewProps {
   slides: MathSlide[];
   brand: ChannelBrand;
+  aspectRatio?: VideoAspectRatio;
+  onChangeAspectRatio?: (ratio: VideoAspectRatio) => void;
   activeSlideIndex: number;
   onSelectSlide: (idx: number) => void;
   onUpdateAudioSettings: (patch: Partial<AudioSettings>) => void;
@@ -37,6 +43,7 @@ interface StagePreviewProps {
   compact?: boolean;
   onOpenFullPreview?: () => void;
   seekSignal?: PreviewSeekSignal | null;
+  onDragLogo?: (customX: number, customY: number) => void;
 }
 
 function formatTimeSec(sec: number): string {
@@ -49,6 +56,8 @@ function formatTimeSec(sec: number): string {
 export function StagePreview({
   slides,
   brand,
+  aspectRatio,
+  onChangeAspectRatio,
   activeSlideIndex,
   onSelectSlide,
   onUpdateAudioSettings,
@@ -63,21 +72,36 @@ export function StagePreview({
   compact = false,
   onOpenFullPreview,
   seekSignal,
+  onDragLogo,
 }: StagePreviewProps) {
+  const activeRatio = resolveAspectRatio(aspectRatio);
+  const ratioSpec = getAspectRatioSpec(activeRatio);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastAudioSlideIdRef = useRef<string | null>(null);
   const previewAudioCtxRef = useRef<AudioContext | null>(null);
   const stopBgMusicRef = useRef<(() => void) | null>(null);
+  const musicGainRef = useRef<GainNode | null>(null);
   const skipNextResetRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [localTime, setLocalTime] = useState(0);
   const [showMergeOptions, setShowMergeOptions] = useState(false);
+  const [showSafeZones, setShowSafeZones] = useState(false);
   const localTimeRef = useRef(0);
 
+  const audioSettings = brand.audioSettings || {
+    includeTts: true,
+    sfxEnabled: false,
+    musicEnabled: false,
+    musicVolume: 0.12,
+    musicDucking: true,
+    narrationSpeed: 1,
+  };
+  const narrationSpeed = clampNarrationSpeed(audioSettings.narrationSpeed);
+
   const currentSlide = slides[activeSlideIndex] || slides[0];
-  const slideDurations = slides.map((s) => Math.max(1.5, s.audioDurationSec || s.durationSec || 4));
+  const slideDurations = slides.map((s) => getEffectiveSlideDuration(s, audioSettings));
   const slideDuration = slideDurations[activeSlideIndex] || 4;
 
   const slideStartOffsets: number[] = [];
@@ -92,13 +116,6 @@ export function StagePreview({
     (slideStartOffsets[activeSlideIndex] || 0) + localTime
   );
 
-  const audioSettings = brand.audioSettings || {
-    includeTts: true,
-    sfxEnabled: false,
-    musicEnabled: false,
-    musicVolume: 0.12,
-  };
-
   const overlaySettings = brand.overlaySettings || {
     showHeader: true,
     showCounter: true,
@@ -111,6 +128,7 @@ export function StagePreview({
       stopBgMusicRef.current();
       stopBgMusicRef.current = null;
     }
+    musicGainRef.current = null;
     if (previewAudioCtxRef.current) {
       previewAudioCtxRef.current.close().catch(() => {});
       previewAudioCtxRef.current = null;
@@ -136,6 +154,7 @@ export function StagePreview({
       return;
     }
 
+    let cancelled = false;
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -145,21 +164,104 @@ export function StagePreview({
       ctx.resume().catch(() => {});
     }
 
-    stopBgMusicRef.current = scheduleBackgroundMusic(
-      ctx,
-      ctx.destination,
-      ctx.currentTime + 0.02,
-      Math.max(12, totalDuration),
-      audioSettings.musicVolume ?? 0.12
-    );
+    const startMusic = async () => {
+      const musicGain = ctx.createGain();
+      const baseVol = audioSettings.musicVolume ?? 0.12;
+      const shouldDuck =
+        audioSettings.musicDucking !== false &&
+        audioSettings.includeTts &&
+        Boolean(currentSlide?.audioBase64);
+      musicGain.gain.setValueAtTime(shouldDuck ? baseVol * 0.24 : baseVol, ctx.currentTime + 0.02);
+      musicGain.connect(ctx.destination);
+      musicGainRef.current = musicGain;
+
+      if (audioSettings.customMusicBase64) {
+        try {
+          const bin = atob(audioSettings.customMusicBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const buf = await ctx.decodeAudioData(bytes.buffer.slice(0));
+          if (cancelled) return;
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.loop = true;
+          src.connect(musicGain);
+          src.start(ctx.currentTime + 0.02);
+          stopBgMusicRef.current = () => {
+            try {
+              src.stop();
+              musicGain.disconnect();
+            } catch {
+              // ignore
+            }
+          };
+          return;
+        } catch {
+          // fallback to procedural music
+        }
+      }
+      if (cancelled) return;
+      const stopProcedural = scheduleBackgroundMusic(
+        ctx,
+        musicGain,
+        ctx.currentTime + 0.02,
+        Math.max(12, totalDuration),
+        1.0
+      );
+      stopBgMusicRef.current = () => {
+        stopProcedural();
+        try {
+          musicGain.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+    };
+
+    startMusic();
 
     return () => {
+      cancelled = true;
+      musicGainRef.current = null;
       if (stopBgMusicRef.current) {
         stopBgMusicRef.current();
         stopBgMusicRef.current = null;
       }
     };
-  }, [isPlaying, isMuted, audioSettings.musicEnabled, audioSettings.musicVolume, totalDuration]);
+  }, [
+    isPlaying,
+    isMuted,
+    audioSettings.musicEnabled,
+    audioSettings.musicVolume,
+    audioSettings.customMusicBase64,
+    totalDuration,
+  ]);
+
+  // Live auto-ducking gain automation as slides change
+  useEffect(() => {
+    const gainNode = musicGainRef.current;
+    const ctx = previewAudioCtxRef.current;
+    if (!gainNode || !ctx || !isPlaying || !audioSettings.musicEnabled) return;
+    const baseVol = audioSettings.musicVolume ?? 0.12;
+    const shouldDuck =
+      audioSettings.musicDucking !== false &&
+      audioSettings.includeTts &&
+      Boolean(currentSlide?.audioBase64);
+    const target = shouldDuck ? baseVol * 0.24 : baseVol;
+    try {
+      gainNode.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
+    } catch {
+      // ignore
+    }
+  }, [
+    isPlaying,
+    activeSlideIndex,
+    currentSlide?.audioBase64,
+    audioSettings.musicEnabled,
+    audioSettings.musicVolume,
+    audioSettings.musicDucking,
+    audioSettings.includeTts,
+  ]);
 
   // Optional TTS + optional SFX during live preview
   useEffect(() => {
@@ -174,9 +276,11 @@ export function StagePreview({
 
       if (!isMuted) {
         if (audioSettings.includeTts && currentSlide.audioBase64) {
-          const audio = new Audio(`data:audio/wav;base64,${currentSlide.audioBase64}`);
+          const mime = currentSlide.audioMimeType || "audio/wav";
+          const audio = new Audio(`data:${mime};base64,${currentSlide.audioBase64}`);
+          audio.playbackRate = narrationSpeed;
           audio.currentTime = Math.min(
-            localTimeRef.current,
+            localTimeRef.current * narrationSpeed,
             Math.max(0, (currentSlide.audioDurationSec || 4) - 0.1)
           );
           audio.play().catch(() => {});
@@ -212,14 +316,16 @@ export function StagePreview({
     isMuted,
     audioSettings.includeTts,
     audioSettings.sfxEnabled,
+    narrationSpeed,
     slideDuration,
   ]);
 
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.muted = isMuted;
+      audioRef.current.playbackRate = narrationSpeed;
     }
-  }, [isMuted]);
+  }, [isMuted, narrationSpeed]);
 
   useEffect(() => {
     return () => {
@@ -340,12 +446,30 @@ export function StagePreview({
 
   const audioReadyCount = slides.filter((s) => Boolean(s.audioBase64)).length;
 
+  const compactFrameClass =
+    activeRatio === "16:9"
+      ? "w-[148px] aspect-video"
+      : activeRatio === "1:1"
+        ? "w-[118px] aspect-square"
+        : "w-[104px] aspect-[9/16]";
+
+  const fullFrameClass =
+    activeRatio === "16:9"
+      ? showMergePanel
+        ? "w-full max-w-[520px] aspect-video"
+        : "w-full max-w-[760px] aspect-video"
+      : activeRatio === "1:1"
+        ? showMergePanel
+          ? "w-full max-w-[400px] aspect-square"
+          : "w-full max-w-[480px] aspect-square"
+        : "w-full max-w-[320px] aspect-[9/16]";
+
   if (compact) {
     return (
       <div className="bg-white border border-slate-200 rounded-2xl p-3 flex items-center gap-3">
         <div
           dir="ltr"
-          className="relative w-[108px] aspect-[9/16] rounded-xl overflow-hidden border border-slate-200 bg-[#F2F2F0] shrink-0"
+          className={`relative ${compactFrameClass} rounded-xl overflow-hidden border border-slate-200 bg-[#F2F2F0] shrink-0`}
         >
           {currentSlide && (
             <KatexStage
@@ -353,7 +477,9 @@ export function StagePreview({
               slideIndex={activeSlideIndex}
               totalSlides={slides.length}
               brand={brand}
+              aspectRatio={activeRatio}
               slideElapsedSec={timeToRender}
+              globalElapsedSec={(slideStartOffsets[activeSlideIndex] || 0) + timeToRender}
             />
           )}
         </div>
@@ -415,23 +541,66 @@ export function StagePreview({
     <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col items-center gap-4">
       <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 pb-3">
         <div className="flex items-center gap-2 font-mono-num">
-          <span>1080×1920</span>
+          <span>{ratioSpec.dimensionsLabel}</span>
           <span aria-hidden="true">·</span>
           <span>{slides.length} مشاهد</span>
           <span aria-hidden="true">·</span>
           <span>{totalDuration.toFixed(1)} ث</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onChangeAspectRatio && (
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 border border-slate-200">
+              {ASPECT_RATIO_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onChangeAspectRatio(opt.value)}
+                  className={`min-h-[24px] px-2 py-0.5 rounded-md text-[11px] font-mono-num font-bold transition-colors whitespace-nowrap ${
+                    activeRatio === opt.value
+                      ? "bg-[#0F172A] text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {opt.value}
+                </button>
+              ))}
+            </div>
+          )}
           <span>الصوت: {audioReadyCount}/{slides.length}</span>
           <span aria-hidden="true">·</span>
           <span>{brand.notationMode === "arabic" ? "عربي (س، ١)" : "لاتيني (x, 1)"}</span>
+          <button
+            type="button"
+            onClick={() => onUpdateOverlaySettings({ showCaptions: !overlaySettings.showCaptions })}
+            title="إظهار أو إخفاء الكلام أسفل الفيديو"
+            className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
+              overlaySettings.showCaptions
+                ? "bg-slate-900 border-slate-900 text-white"
+                : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
+            }`}
+          >
+            <span>{overlaySettings.showCaptions ? "الكلام السفلي: ظاهر" : "الكلام السفلي: مخفي"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSafeZones((v) => !v)}
+            title="إظهار حدود أزرار المنصة أثناء المعاينة فقط"
+            className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
+              showSafeZones
+                ? "bg-amber-50 border-amber-300 text-amber-900"
+                : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Shield className="w-3 h-3" />
+            <span>مناطق الأمان</span>
+          </button>
         </div>
       </div>
 
-      {/* 9:16 Vertical Phone Stage (KaTeX Math Renderer) */}
+      {/* Multi-Aspect Video Stage (9:16 / 16:9 / 1:1) */}
       <div
         dir="ltr"
-        className="relative w-full max-w-[320px] aspect-[9/16] rounded-2xl overflow-hidden border border-slate-200 bg-[#F2F2F0] shadow-sm"
+        className={`relative ${fullFrameClass} rounded-2xl overflow-hidden border border-slate-200 bg-[#F2F2F0] shadow-sm transition-all`}
       >
         {currentSlide && (
           <KatexStage
@@ -439,9 +608,13 @@ export function StagePreview({
             slideIndex={activeSlideIndex}
             totalSlides={slides.length}
             brand={brand}
+            aspectRatio={activeRatio}
             slideElapsedSec={timeToRender}
+            globalElapsedSec={(slideStartOffsets[activeSlideIndex] || 0) + timeToRender}
+            onDragLogo={onDragLogo}
           />
         )}
+        {showSafeZones && <SafeZoneOverlay aspectRatio={activeRatio} />}
       </div>
 
       {/* Continuous Global Video Timeline + Active Slide Scrubber */}

@@ -111,7 +111,11 @@ function normalizeLatexForCanvas(expr: string): string {
     .replace(/\\right([)\]}|.])/g, "$1")
     .replace(/\\text\{([^}]*)\}/g, "$1")
     .replace(/\\mathrm\{([^}]*)\}/g, "$1")
-    .replace(/\\sqrt\[[^\]]*\]\{/g, "\\sqrt{")
+    .replace(/\\boxed\{([^}]*)\}/g, "[$1]")
+    .replace(/\\overline\{([^}]*)\}/g, "$1")
+    .replace(/\\underline\{([^}]*)\}/g, "$1")
+    .replace(/\\cancel\{([^}]*)\}/g, "$1")
+    .replace(/\\sqrt\[([^\]]*)\]\{/g, "\\sqrt{")
     .replace(/\^\{\\circ\}|\\circ|\\degree/g, "°")
     .replace(/\\cdot/g, "·")
     .replace(/\\times/g, "×")
@@ -538,11 +542,11 @@ export function drawRichMath(
   const accent = opts.accentPart ? localizeMathString(opts.accentPart, mode) : undefined;
   const crossOut = opts.crossOutPart ? localizeMathString(opts.crossOutPart, mode) : undefined;
 
-  const hasArabicText = /[\u0600-\u06FF]/.test(expr) && !/[=+\-×÷√^/]/.test(expr);
+  const isPureArabic = /[\u0600-\u06FF]/.test(expr) && !/[0-9٠-٩=+\-×÷√^/\\<>≈≠≤≥±()%]/.test(expr);
   ctx.save();
   ctx.globalAlpha = opts.alpha ?? 1;
 
-  if (hasArabicText) {
+  if (isPureArabic) {
     let sz = opts.baseSize;
     const maxW = opts.maxWidth ?? 900;
     ctx.font = `700 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
@@ -557,6 +561,86 @@ export function drawRichMath(
     ctx.fillText(expr, opts.cx, opts.cy);
     ctx.restore();
     return;
+  }
+
+  // Handle mixed Arabic prose + inline math formulas seamlessly on Canvas
+  const arabicWords = expr.match(/[\u0600-\u06FF]{2,}/g) || [];
+  if (arabicWords.length > 0) {
+    const segments: { type: "arabic" | "math"; value: string }[] = [];
+    const tokenRegex = /([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,})*)/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = tokenRegex.exec(expr)) !== null) {
+      if (match.index > lastIndex) {
+        const mPart = expr.slice(lastIndex, match.index).trim();
+        if (mPart) segments.push({ type: "math", value: mPart });
+      }
+      const aPart = match[1].trim();
+      if (aPart) segments.push({ type: "arabic", value: aPart });
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < expr.length) {
+      const mPart = expr.slice(lastIndex).trim();
+      if (mPart) segments.push({ type: "math", value: mPart });
+    }
+
+    if (segments.length > 1 || (segments.length === 1 && segments[0].type === "arabic")) {
+      const maxW = opts.maxWidth ?? 900;
+      let fontSize = Math.round(opts.baseSize * 0.88);
+      const measureMixed = (sz: number) => {
+        const gap = Math.max(10, sz * 0.25);
+        let total = 0;
+        const measured = segments.map((seg) => {
+          if (seg.type === "arabic") {
+            ctx.font = `700 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+            const w = ctx.measureText(seg.value).width;
+            total += w;
+            return { seg, w, nodes: [] as MathNode[] };
+          }
+          const nodes = parseMathNodes(seg.value, accent, crossOut);
+          const m = measureNodes(ctx, nodes, sz);
+          total += m.width;
+          return { seg, w: m.width, nodes };
+        });
+        total += gap * Math.max(0, segments.length - 1);
+        return { total, gap, measured };
+      };
+
+      let layout = measureMixed(fontSize);
+      while (layout.total > maxW && fontSize > 28) {
+        fontSize -= 4;
+        layout = measureMixed(fontSize);
+      }
+
+      // RTL layout: first segment starts on the right edge
+      let rightCursor = opts.cx + layout.total / 2;
+      for (const item of layout.measured) {
+        if (item.seg.type === "arabic") {
+          ctx.font = `700 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.direction = "rtl";
+          ctx.fillStyle = opts.inkColor;
+          ctx.fillText(item.seg.value, rightCursor - item.w / 2, opts.cy);
+        } else {
+          ctx.direction = "ltr";
+          drawNodes(
+            ctx,
+            item.nodes,
+            rightCursor - item.w,
+            opts.cy,
+            fontSize,
+            opts.inkColor,
+            opts.accentColor,
+            opts.crossProgress ?? 1
+          );
+        }
+        rightCursor -= item.w + layout.gap;
+      }
+
+      ctx.restore();
+      return;
+    }
   }
 
   ctx.direction = "ltr";

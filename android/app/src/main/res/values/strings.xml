@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">استوديو رياضيات شورتس</string>
+    <string name="title_activity_main">استوديو رياضيات شورتس</string>
+    <string name="package_name">com.mathshorts.studio</string>
+    <string name="custom_url_scheme">com.mathshorts.studio</string>
+</resources>

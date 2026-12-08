@@ -1,4 +1,21 @@
-import type { ChannelBrand, MathProject, VideoFormatStyle } from "./types";
+import type { ChannelBrand, LogoSettings, MathProject, VideoFormatStyle } from "./types";
+
+export const DEFAULT_LOGO_SETTINGS: LogoSettings = {
+  showImage: true,
+  showName: true,
+  subtitle: "",
+  position: "top_left",
+  customX: 18,
+  customY: 9,
+  scale: 1,
+  opacity: 1,
+  shape: "circle",
+  layoutDirection: "horizontal",
+  backdrop: "none",
+  badgeColor: "",
+  motion: "static",
+  motionSpeed: 1,
+};
 
 export const DEFAULT_BRAND: ChannelBrand = {
   channelName: "ai.toolkit",
@@ -17,6 +34,7 @@ export const DEFAULT_BRAND: ChannelBrand = {
     showCaptions: true,
     showProgressBar: true,
   },
+  logoSettings: { ...DEFAULT_LOGO_SETTINGS },
 };
 
 export const FORMAT_STYLE_OPTIONS: { value: VideoFormatStyle; label: string }[] = [
