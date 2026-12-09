@@ -1,3 +1,4 @@
+import { detectAnimatedDiagramContextMismatch } from "./animatedDiagram.ts";
 import {
   ALLOWED_CARD_TONES,
   ALLOWED_HOOK_STYLES,
@@ -44,22 +45,27 @@ export const ALLOWED_LAYOUTS = new Set([
   "sequence_pattern",
 ]);
 
-export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات محترف تصمم فيديوهات تعليمية قصيرة وطويلة (9:16 و 16:9 و 1:1) بجميع أساليب الرياضيات الاحترافية.
-يجب أن تتكيّف بنيتك وتخطيطاتك بدقة مع «أسلوب الفيديو المطلوب» و«موضوع المسألة» ولا تكرر نفس القالب النمطي لكل موضوع!
+export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات خارق الذكاء تصمم فيديوهات تعليمية احترافية (9:16 و 16:9 و 1:1) بأعلى دقة رياضية وبصرية.
+يجب أن تتكيّف بنيتك وتخطيطاتك بدقة مع «سؤال المستخدم الحقيقي» و«أسلوب الفيديو المطلوب» ولا تخرج عن السؤال قيد أنملة!
 
-قواعد صارمة للمحتوى والتدرّج التعليمي:
-1. الدقة الرياضية 100%: راجع كل عملية حسابية وكل إشارة وكل جذر قبل كتابته.
+⛔ بروتوكول الدراسة المسبقة والالتزام التام بالسؤال (إلزامي قبل كتابة أي شريحة):
+1. التحليل وحل المسألة أولاً (questionAnalysis): قبل توليد أول شريحة، اقرأ سؤال المستخدم (أو الصورة) بتأنٍ، استخرج جميع المعطيات، احسب الحل الرياضي خطوة بخطوة وتأكد 100% من الناتج النهائي في حقل questionAnalysis، ثم حدّد نطاق الدرس المسموح والممنوع.
+2. حظر التشتت والمحتوى غير ذي الصلة: يُمنع منعاً باتاً إدراج أي فكرة أو شريحة أو قانون أو مثال جانبي لا يخدم السؤال المطروح مباشرةً. كل شريحة يجب أن تكون خطوة منطقية مترابطة في حل أو شرح سؤال المستخدم نفسه.
+3. منع البيانات الوهمية والأمثلة المفبركة: إذا اخترت أي تخطيط بصري متخصّص (مثل long_division, vertical_arithmetic, sticks_math, fraction_circle, area_model, number_line, right_triangle, balance_scale, geometry_angles, venn_sets, sequence_pattern, animated_diagram) يجب أن تُعبّئ جميع حقوله في visualData بأرقام ومعطيات مستخرجة من المسألة الحالية نفسها! ولا تستخدم أبداً أي تخطيط غير مناسب لمجرد التزيين.
+
+قواعد المحتوى والتدرّج التعليمي:
+1. الدقة الرياضية 100%: راجع كل عملية حسابية وكل إشارة وكل جذر وكل تعويض قبل كتابته.
 2. اختيار الأداة والتخطيط الصحيح لكل فرع من الرياضيات:
    - الحساب البسيط والعمودي (جمع بالحمل، طرح بالاستلاف، ضرب عمودي): استخدم تخطيط "vertical_arithmetic" مع تعبئة visualData.verticalArithmetic ({ op: "add" | "sub" | "mul", operandA, operandB }).
    - أسلوب العصي البصري (الضرب بالعصي اليابانية بالخطوط المتقاطعة، أو تعليم الجمع/الطرح/الضرب للأطفال بالعصي): استخدم تخطيط "sticks_math" مع تعبئة visualData.sticksMath ({ mode: "japanese_multiply" | "counting_ops", op, operandA, operandB }).
-   - القسمة الطويلة (خوارزمية الكرسي): استخدم تخطيط "long_division" الفعلي مع visualData.longDivision ({ dividend, divisor }) لحل المسألة رقم برقم على الكرسي، ويُمنع الاكتفاء بتعداد نظري في steps_list.
+   - القسمة الطويلة (خوارزمية الكرسي): استخدم تخطيط "long_division" الفعلي مع visualData.longDivision ({ dividend, divisor }) لحل المسألة رقم برقم على الكرسي. وإذا شرحت القاعدة النظرية (اقسم ← اضرب ← اطرح ← أنزل)، استخدم تخطيط "steps_list" ولا تستخدم أبداً "animated_diagram".
    - الحل المباشر بالكتابة وتطبيق الخواص (تناسب، معادلات، جذور، اختصارات): استخدم "live_solve" (السؤال ثابت بالأعلى وتحته 3 إلى 6 خطوات متتابعة مع propertyLabel) أو "equation_morph" (3 إلى 5 مراحل متتالية).
-   - الدوال والهندسة والمنحنيات والتكامل والمثلثات: استخدم "animated_diagram" أو "geometry_angles" (زوايا المثلث 180°، المستقيمات المتوازية والقاطع، الدائرة ونصف القطر/المحيط) أو "right_triangle" أو "area_model" أو "fraction_circle" أو "number_line" أو "balance_scale" حسب الموضوع بدقة.
+   - الدوال والهندسة والمنحنيات والتكامل والمثلثات: استخدم "animated_diagram" حصراً للدوال والمعادلات البيانية (y = f(x)) والمماس والتكامل والمتجهات، أو "geometry_angles" (زوايا المثلث 180°، المستقيمات المتوازية والقاطع، الدائرة ونصف القطر/المحيط) أو "right_triangle" أو "area_model" أو "fraction_circle" أو "number_line" أو "balance_scale" حسب الموضوع بدقة.
    - المجموعات والتقاطع والاحتمالات والمنطق: استخدم "venn_sets" مع visualData.vennSets لعرض دائرتي فن والتقاطع والاتحاد.
    - المتتاليات العددية والأنماط والذكاء الرياضي: استخدم "sequence_pattern" مع visualData.sequencePattern لعرض حدود المتتالية وأقواس القاعدة بين الحدود.
 3. التزام بالهيكلة المحددة لأسلوب الفيديو (Format Blueprint):
-   - إذا طُلب "سؤال وجواب سريع (qa_quiz)": اعتمد إيقاعاً تفاعلياً حيوياً يتكوّن من سلسلة جولات (سؤال ومؤقت في challenge_outro أو stepQuizMode، يتلوه الكشف الفوري عن الإجابة والتعليل في radial_answer / live_solve).
-   - إذا طُلب "صح أم خطأ (true_false)": افتح كل فقرة بادّعاء رياضي مثير للجدل، ثم اختبره بالأرقام أو الرسم، ثم احسم (صح أم خطأ) مع التصحيح عبر find_mistake أو step_equation.
+   - إذا طُلب "سؤال وجواب سريع (qa_quiz)": اعتمد إيقاعاً تفاعلياً حيوياً يتكوّن من سلسلة جولات حول موضوع السؤال نفسه (سؤال ومؤقت في challenge_outro أو stepQuizMode، يتلوه الكشف الفوري عن الإجابة والتعليل في radial_answer / live_solve).
+   - إذا طُلب "صح أم خطأ (true_false)": افتح بادّعاء رياضي مرتبط بسؤال الدرس، ثم اختبره بالأرقام أو الرسم، ثم احسم (صح أم خطأ) مع التصحيح عبر find_mistake أو step_equation.
    - إذا طُلب "أسلوب العصي (sticks_visual)": اجعل تخطيط "sticks_math" هو محور الفيديو الرئيسي ولا تستبدله بالمعادلات الجبرية المجردة!
    - وإذا وُجدت «خطة فيديو معتمدة» من المستخدم، التزم بها مشهداً بمشهد!
 4. اجعل النصوص على الشاشة مختصرة وواضحة بينما يكون التعليق الصوتي (narration) غنياً وشارحاً بالعربية الفصحى السلسة (10 إلى 24 كلمة يشرح فيها المعلم *لماذا* نفعل كل خطوة، وبأرقام مكتوبة حروفاً لتُقرأ بدقة):
@@ -67,25 +73,32 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - title: 2-4 كلمات واضحة.
    - mainExpression: تعبير رياضي واضح يدعم الكسور (8/9 أو (a+b)/c) والأسس (x^2، 8^(x-4)) والجذور (√25، √(c^2)).
 5. تفاصيل التخطيطات المتخصصة:
-   - "hero_hook": مدخل مشوّق مع تنويع visualData.hookStyle بين ("framed_card" | "versus_split" | "spotlight_question" | "blueprint_grid" | "orbital_ring"). تُستخدم "orbital_ring" فقط للعبارات القصيرة جداً أقل من 8 أحرف مثل "√87 = ?".
+   - "hero_hook": مدخل مشوّق للسؤال نفسه مع تنويع visualData.hookStyle بين ("framed_card" | "versus_split" | "spotlight_question" | "blueprint_grid" | "orbital_ring"). تُستخدم "orbital_ring" فقط للعبارات القصيرة جداً أقل من 8 أحرف مثل "√87 = ?".
    - "equation_morph": يعرض 3 إلى 5 سطور متتالية في visualData.morphStages: [{ expr, movingToken, toToken, motionType, note }] حيث motionType أحد ("to_exponent" | "cross_equals" | "flip_sign" | "arc_up" | "cancel_merge").
    - "live_solve": يثبّت visualData.liveSolveQuestion بالأعلى ويكتب 3 إلى 6 خطوات في visualData.liveSolveSteps: [{ expr, propertyLabel, note, accentPart, crossOutPart, isFinalAnswer }].
-   - "vertical_arithmetic": visualData.verticalArithmetic: { op: "add" | "sub" | "mul", operandA: "502", operandB: "187" }.
-   - "sticks_math": visualData.sticksMath: { mode: "japanese_multiply" | "counting_ops", op: "add" | "sub" | "mul", operandA: "21", operandB: "13", captionNote }.
-   - "long_division": visualData.longDivision: { dividend: "852", divisor: "4" }.
+   - "vertical_arithmetic": visualData.verticalArithmetic: { op: "add" | "sub" | "mul", operandA, operandB }.
+   - "sticks_math": visualData.sticksMath: { mode: "japanese_multiply" | "counting_ops", op: "add" | "sub" | "mul", operandA, operandB, captionNote }.
+   - "long_division": visualData.longDivision: { dividend, divisor }.
    - "geometry_angles": visualData.geometryAngles: { mode: "triangle_angles" | "parallel_transversal" | "circle_metrics", angleA, angleB, angleC, labelA, labelB, labelC, radiusLabel, ruleNote }.
    - "venn_sets": visualData.vennSets: { labelA, labelB, onlyA, intersection, onlyB, outside, highlightZone: "intersection" | "union" | "onlyA" | "onlyB" | "all" }.
-   - "sequence_pattern": visualData.sequencePattern: { terms: ["2", "5", "8", "11", "?"], stepRules: ["+3", "+3", "+3", "+3"], revealedLast: "14", ruleSummary }.
+   - "sequence_pattern": visualData.sequencePattern: { terms, stepRules, revealedLast, ruleSummary }.
    - "fraction_circle": visualData.numerator و visualData.denominator (1..24).
    - "area_model": جميع الحقول الثمانية (topLabelA, topLabelB, sideLabelA, sideLabelB, topLeft, topRight, bottomLeft, bottomRight).
-   - "right_triangle": sideA, sideB, sideC قيماً مختصرة مثل "3", "4", "5" بدون كتابة أسماء عربية للأضلاع.
+   - "right_triangle": sideA, sideB, sideC قيماً مختصرة مطابقة للمثلث في السؤال بدون كتابة أسماء عربية للأضلاع.
    - "find_mistake": 3 خطوات في steps + mistakeLineIndex (0-2) + correctionText.
    - "split_compare": traditionalLabel, traditionalLines (2-3 أسطر), shortcutLabel, shortcutLine.
-   - "challenge_outro": تحدٍ مع عداد 3-2-1 (ويمكن وضع الإجابة المختصرة في visualData.challengeAnswer لتظهر بعد العدّاد).
-   - "animated_diagram": دوال وعناصر هندسية متحركة مطابقة لموضوع الدرس تماماً، مع حدود منطقية (-20..20).
+   - "challenge_outro": تحدٍ تطبيقي مباشر مرتبط بنفس مهارة السؤال مع عداد 3-2-1 (والإجابة المختصرة في visualData.challengeAnswer).
+   - "animated_diagram": دوال وعناصر هندسية متحركة مطابقة لموضوع السؤال تماماً، مع حدود منطقية (-20..20). ممنوع استخدامه نهائياً في شرائح القسمة أو الحساب البسيط أو تعداد الخطوات النظرية!
 6. لا تضع داخل visualData إلا الحقول الخاصة بتخطيط الشريحة المختار فقط.
 7. أعد استجابة JSON صالحة فقط بدون أي نص خارجي بهذه البنية:
 {
+  "questionAnalysis": {
+    "coreQuestion": "الصياغة الدقيقة للمسألة المطلوبة من المستخدم",
+    "mathDomain": "فرع الرياضيات الدقيق",
+    "solvedStepsCheck": "التحقق الرياضي الكامل من الحل خطوة بخطوة قبل كتابة الشرائح",
+    "exactFinalAnswer": "الجواب النهائي المحقّق بدقة",
+    "strictScopeRule": "المحتوى والرسوم الممنوع إدراجها لأنها لا تخص السؤال"
+  },
   "title": "عنوان الفيديو الجذاب ليوتيوب شورتس",
   "hashtags": "#رياضيات #تعليم #maths #shorts",
   "description": "وصف قصير للفيديو",
@@ -467,6 +480,19 @@ export const slideItemSchema = {
 export const lessonResponseSchema = {
   type: "OBJECT",
   properties: {
+    questionAnalysis: {
+      type: "OBJECT",
+      description:
+        "دراسة مسبقة إلزامية قبل توليد الشرائح: تحليل السؤال، حلّه خطوة بخطوة، وتحديد ما يُمنع إدراجه لئلا يخرج الفيديو عن السؤال.",
+      properties: {
+        coreQuestion: { type: "STRING", description: "الصياغة الدقيقة للمسألة المطلوبة" },
+        mathDomain: { type: "STRING", description: "فرع الرياضيات الدقيق والتخطيطات المناسبة له" },
+        solvedStepsCheck: { type: "STRING", description: "ملخص التحقق الرياضي الكامل من الحل" },
+        exactFinalAnswer: { type: "STRING", description: "الناتج النهائي المحقّق 100%" },
+        strictScopeRule: { type: "STRING", description: "الأدوات والمواضيع الممنوعة لعدم علاقتها بالسؤال" },
+      },
+      required: ["coreQuestion", "mathDomain", "solvedStepsCheck", "exactFinalAnswer", "strictScopeRule"],
+    },
     title: { type: "STRING", description: "عنوان الفيديو الجذاب ليوتيوب شورتس" },
     hashtags: { type: "STRING", description: "وسوم مناسبة مفصولة بمسافات" },
     description: { type: "STRING", description: "وصف قصير للفيديو" },
@@ -475,7 +501,7 @@ export const lessonResponseSchema = {
       items: slideItemSchema,
     },
   },
-  required: ["title", "hashtags", "description", "slides"],
+  required: ["questionAnalysis", "title", "hashtags", "description", "slides"],
 };
 
 function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
@@ -512,7 +538,7 @@ function parseFractionFromExpr(expr: string): { num: number; den: number } | nul
 }
 
 export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, existingId?: string) {
-  const layout = ALLOWED_LAYOUTS.has(String(s.layout)) ? String(s.layout) : "step_equation";
+  let layout = ALLOWED_LAYOUTS.has(String(s.layout)) ? String(s.layout) : "step_equation";
   let mainExpr = String(s.mainExpression || "");
   const secExpr = String(s.secondaryExpression || "");
   const rawVisual =
@@ -554,33 +580,39 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
             Boolean(m && typeof m === "object" && String((m as Record<string, unknown>).expr || "").trim())
         )
       : [];
-    if (existingStages.length < 2) {
-      const first = existingStages[0] || {
-        expr: mainExpr || "x^2 = 25",
-        movingToken: String(s.accentPart || "^2"),
-        toToken: "√",
-        motionType: "cross_equals",
-        note: String(s.title || "نطبّق الخطوة التالية"),
+    if (existingStages.length >= 2) {
+      cleanVisual = {
+        morphStages: existingStages.slice(0, 5),
+        ...(rawVisual.stepQuizMode ? { stepQuizMode: true } : {}),
       };
-      const fallbackSecondExpr =
-        secExpr && secExpr !== String(first.expr)
-          ? secExpr
-          : String(first.expr);
+    } else if (existingStages.length === 1 && secExpr && secExpr !== String(existingStages[0].expr)) {
       cleanVisual = {
         morphStages: [
-          first,
+          existingStages[0],
+          { expr: secExpr, note: String(s.badgeText || "النتيجة") },
+        ],
+        ...(rawVisual.stepQuizMode ? { stepQuizMode: true } : {}),
+      };
+    } else if (mainExpr && secExpr && secExpr !== mainExpr) {
+      cleanVisual = {
+        morphStages: [
           {
-            expr: fallbackSecondExpr,
+            expr: mainExpr,
+            movingToken: String(s.accentPart || ""),
+            toToken: "",
+            motionType: "cross_equals",
+            note: String(s.title || "نطبّق الخطوة التالية"),
+          },
+          {
+            expr: secExpr,
             note: String(s.badgeText || "النتيجة"),
           },
         ],
         ...(rawVisual.stepQuizMode ? { stepQuizMode: true } : {}),
       };
     } else {
-      cleanVisual = {
-        morphStages: existingStages.slice(0, 5),
-        ...(rawVisual.stepQuizMode ? { stepQuizMode: true } : {}),
-      };
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
     }
   } else if (layout === "steps_list") {
     if (rawVisual.stepQuizMode) {
@@ -604,85 +636,103 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
           }))
       : [];
 
-    const fallbackSteps =
-      rawLiveSteps.length >= 2
-        ? rawLiveSteps
-        : normalizedSteps.length >= 2
-          ? normalizedSteps.map((st, stIdx, arr) => ({
-              expr: st.expr,
-              propertyLabel: st.note,
-              note: st.note,
-              accentPart: "",
-              crossOutPart: "",
-              isFinalAnswer: stIdx === arr.length - 1,
-            }))
-          : [
-              {
-                expr: mainExpr || "2x + 4 = 14",
-                propertyLabel: String(s.title || "نكتب المعطى"),
-                note: "",
-                accentPart: String(s.accentPart || ""),
-                crossOutPart: String(s.crossOutPart || ""),
-                isFinalAnswer: false,
-              },
-              {
-                expr: secExpr && secExpr !== mainExpr ? secExpr : "x = 5",
-                propertyLabel: String(s.badgeText || "الناتج النهائي"),
-                note: "",
-                accentPart: "",
-                crossOutPart: "",
-                isFinalAnswer: true,
-              },
-            ];
-
-    cleanVisual = {
-      liveSolveQuestion: String(rawVisual.liveSolveQuestion || mainExpr || s.title || "").trim(),
-      liveSolveSteps: fallbackSteps,
-    };
+    if (rawLiveSteps.length >= 2) {
+      cleanVisual = {
+        liveSolveQuestion: String(rawVisual.liveSolveQuestion || mainExpr || s.title || "").trim(),
+        liveSolveSteps: rawLiveSteps,
+      };
+    } else if (normalizedSteps.length >= 2) {
+      cleanVisual = {
+        liveSolveQuestion: String(rawVisual.liveSolveQuestion || mainExpr || s.title || "").trim(),
+        liveSolveSteps: normalizedSteps.map((st, stIdx, arr) => ({
+          expr: st.expr,
+          propertyLabel: st.note,
+          note: st.note,
+          accentPart: "",
+          crossOutPart: "",
+          isFinalAnswer: stIdx === arr.length - 1,
+        })),
+      };
+    } else if (mainExpr && secExpr && secExpr !== mainExpr) {
+      cleanVisual = {
+        liveSolveQuestion: String(rawVisual.liveSolveQuestion || mainExpr || s.title || "").trim(),
+        liveSolveSteps: [
+          {
+            expr: mainExpr,
+            propertyLabel: String(s.title || "المعطى"),
+            note: "",
+            accentPart: String(s.accentPart || ""),
+            crossOutPart: String(s.crossOutPart || ""),
+            isFinalAnswer: false,
+          },
+          {
+            expr: secExpr,
+            propertyLabel: String(s.badgeText || "الناتج النهائي"),
+            note: "",
+            accentPart: "",
+            crossOutPart: "",
+            isFinalAnswer: true,
+          },
+        ],
+      };
+    } else {
+      layout = "step_equation";
+      cleanVisual = undefined;
+    }
   } else if (layout === "long_division") {
     const rawLd =
       rawVisual.longDivision && typeof rawVisual.longDivision === "object"
         ? (rawVisual.longDivision as Record<string, unknown>)
         : {};
-    const fromExpr = extractDivisionOperandsFromExpr(mainExpr) || extractDivisionOperandsFromExpr(secExpr);
-    const dividendStr = String(rawLd.dividend || fromExpr?.dividend || "852").trim();
-    const divisorStr = String(rawLd.divisor || fromExpr?.divisor || "4").trim();
-    const computedLd = buildLongDivisionDataObject(dividendStr, divisorStr);
-
-    // Preserve concise Arabic AI step notes if cycle count matches
-    const rawSteps = Array.isArray(rawLd.steps) ? rawLd.steps : [];
-    if (computedLd.steps && rawSteps.length === computedLd.steps.length) {
-      computedLd.steps = computedLd.steps.map((cyc, cycIdx) => {
-        const rs = rawSteps[cycIdx] as Record<string, unknown> | undefined;
-        const customNote = typeof rs?.note === "string" ? rs.note.trim() : "";
-        return customNote ? { ...cyc, note: customNote } : cyc;
-      });
+    const fromExpr =
+      extractDivisionOperandsFromExpr(mainExpr) ||
+      extractDivisionOperandsFromExpr(secExpr) ||
+      extractDivisionOperandsFromExpr(String(s.narration || ""));
+    const dividendStr = String(rawLd.dividend || fromExpr?.dividend || "").trim();
+    const divisorStr = String(rawLd.divisor || fromExpr?.divisor || "").trim();
+    if (!dividendStr || !divisorStr || Number(divisorStr) === 0) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      const computedLd = buildLongDivisionDataObject(dividendStr, divisorStr);
+      const rawSteps = Array.isArray(rawLd.steps) ? rawLd.steps : [];
+      if (computedLd.steps && rawSteps.length === computedLd.steps.length) {
+        computedLd.steps = computedLd.steps.map((cyc, cycIdx) => {
+          const rs = rawSteps[cycIdx] as Record<string, unknown> | undefined;
+          const customNote = typeof rs?.note === "string" ? rs.note.trim() : "";
+          return customNote ? { ...cyc, note: customNote } : cyc;
+        });
+      }
+      if (!mainExpr) {
+        mainExpr = `${computedLd.dividend} ÷ ${computedLd.divisor}`;
+      }
+      cleanVisual = {
+        longDivision: computedLd,
+      };
     }
-
-    if (!mainExpr) {
-      mainExpr = `${computedLd.dividend} ÷ ${computedLd.divisor}`;
-    }
-    cleanVisual = {
-      longDivision: computedLd,
-    };
   } else if (layout === "vertical_arithmetic") {
     const rawVa =
       rawVisual.verticalArithmetic && typeof rawVisual.verticalArithmetic === "object"
         ? (rawVisual.verticalArithmetic as Record<string, unknown>)
         : {};
     const fromExpr = extractVerticalOperands(mainExpr) || extractVerticalOperands(secExpr);
-    const opRaw = String(rawVa.op || fromExpr?.op || "add");
-    const op = opRaw === "sub" || opRaw === "mul" ? opRaw : "add";
-    const operandA = String(rawVa.operandA || fromExpr?.operandA || (op === "sub" ? "502" : op === "mul" ? "34" : "487")).trim();
-    const operandB = String(rawVa.operandB || fromExpr?.operandB || (op === "sub" ? "187" : op === "mul" ? "26" : "365")).trim();
-    const builtVa = buildVerticalArithmeticDataObject(op, operandA, operandB);
-    const sym = op === "add" ? "+" : op === "sub" ? "-" : "×";
-    if (!mainExpr) {
-      mainExpr = `${builtVa.operandA} ${sym} ${builtVa.operandB} = ${builtVa.result}`;
+    const opRaw = String(rawVa.op || fromExpr?.op || "");
+    const op = opRaw === "sub" || opRaw === "mul" || opRaw === "add" ? opRaw : null;
+    const operandA = String(rawVa.operandA || fromExpr?.operandA || "").trim();
+    const operandB = String(rawVa.operandB || fromExpr?.operandB || "").trim();
+    if (!op || !operandA || !operandB) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      const builtVa = buildVerticalArithmeticDataObject(op, operandA, operandB);
+      const sym = op === "add" ? "+" : op === "sub" ? "-" : "×";
+      if (!mainExpr) {
+        mainExpr = `${builtVa.operandA} ${sym} ${builtVa.operandB} = ${builtVa.result}`;
+      }
+      cleanVisual = {
+        verticalArithmetic: builtVa,
+      };
     }
-    cleanVisual = {
-      verticalArithmetic: builtVa,
-    };
   } else if (layout === "sticks_math") {
     const rawSm =
       rawVisual.sticksMath && typeof rawVisual.sticksMath === "object"
@@ -697,114 +747,161 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         : op === "add" || op === "sub"
           ? "counting_ops"
           : "japanese_multiply";
-    const operandA = String(
-      rawSm.operandA || fromExpr?.operandA || (mode === "counting_ops" ? "8" : "21")
-    ).trim();
-    const operandB = String(
-      rawSm.operandB || fromExpr?.operandB || (mode === "counting_ops" ? "3" : "13")
-    ).trim();
-    const builtSm = buildSticksMathDataObject(mode, operandA, operandB, op);
-    const sym = builtSm.op === "add" ? "+" : builtSm.op === "sub" ? "-" : "×";
-    if (!mainExpr) {
-      mainExpr = `${builtSm.operandA} ${sym} ${builtSm.operandB}`;
+    const operandA = String(rawSm.operandA || fromExpr?.operandA || "").trim();
+    const operandB = String(rawSm.operandB || fromExpr?.operandB || "").trim();
+    if (!operandA || !operandB) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      const builtSm = buildSticksMathDataObject(mode, operandA, operandB, op);
+      const sym = builtSm.op === "add" ? "+" : builtSm.op === "sub" ? "-" : "×";
+      if (!mainExpr) {
+        mainExpr = `${builtSm.operandA} ${sym} ${builtSm.operandB}`;
+      }
+      cleanVisual = {
+        sticksMath: {
+          ...builtSm,
+          ...(typeof rawSm.captionNote === "string" && rawSm.captionNote.trim()
+            ? { captionNote: rawSm.captionNote.trim() }
+            : {}),
+        },
+      };
     }
-    cleanVisual = {
-      sticksMath: {
-        ...builtSm,
-        ...(typeof rawSm.captionNote === "string" && rawSm.captionNote.trim()
-          ? { captionNote: rawSm.captionNote.trim() }
-          : {}),
-      },
-    };
   } else if (layout === "fraction_circle") {
     const parsedFrac = parseFractionFromExpr(mainExpr) || parseFractionFromExpr(secExpr);
     const rawDen = Number(rawVisual.denominator);
-    const den =
-      Number.isFinite(rawDen) && rawDen >= 1 && rawDen <= 24
+    const hasExplicitDen = Number.isFinite(rawDen) && rawDen >= 1 && rawDen <= 24;
+    if (!hasExplicitDen && !parsedFrac) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      const den = hasExplicitDen
         ? Math.round(rawDen)
-        : parsedFrac
-          ? Math.max(1, Math.min(24, Math.round(parsedFrac.den)))
-          : 4;
-    const rawNum = Number(rawVisual.numerator);
-    const num =
-      Number.isFinite(rawNum) && rawNum > 0
-        ? Math.min(den, Math.round(rawNum))
-        : parsedFrac
-          ? Math.min(den, Math.max(0, Math.round(parsedFrac.num)))
-          : Number.isFinite(rawNum) && rawNum === 0
-            ? 0
-            : Math.min(den, 3);
-    cleanVisual = { numerator: num, denominator: den };
+        : Math.max(1, Math.min(24, Math.round(parsedFrac!.den)));
+      const rawNum = Number(rawVisual.numerator);
+      const num =
+        Number.isFinite(rawNum) && rawNum >= 0
+          ? Math.min(den, Math.round(rawNum))
+          : parsedFrac
+            ? Math.min(den, Math.max(0, Math.round(parsedFrac.num)))
+            : Math.min(den, 1);
+      cleanVisual = { numerator: num, denominator: den };
+    }
   } else if (layout === "area_model") {
-    const topA = String(rawVisual.topLabelA || "").trim() || "10";
-    const topB = String(rawVisual.topLabelB || "").trim() || "4";
+    const topA = String(rawVisual.topLabelA || "").trim();
+    const topB = String(rawVisual.topLabelB || "").trim();
     const sideA = String(rawVisual.sideLabelA || "").trim() || topA;
-    const sideB = String(rawVisual.sideLabelB || "").trim() || "2";
-    const mulOrFallback = (a: string, b: string, existing: unknown, fb: string) => {
-      const ex = String(existing || "").trim();
-      if (ex) return ex;
-      const na = Number(a);
-      const nb = Number(b);
-      if (Number.isFinite(na) && Number.isFinite(nb)) return String(na * nb);
-      return fb;
-    };
-    cleanVisual = {
-      topLabelA: topA,
-      topLabelB: topB,
-      sideLabelA: sideA,
-      sideLabelB: sideB,
-      topLeft: mulOrFallback(topA, sideA, rawVisual.topLeft, `${sideA}×${topA}`),
-      topRight: mulOrFallback(topB, sideA, rawVisual.topRight, `${sideA}×${topB}`),
-      bottomLeft: mulOrFallback(topA, sideB, rawVisual.bottomLeft, `${sideB}×${topA}`),
-      bottomRight: mulOrFallback(topB, sideB, rawVisual.bottomRight, `${sideB}×${topB}`),
-    };
+    const sideB = String(rawVisual.sideLabelB || "").trim();
+    if (!topA || !topB || !sideA || !sideB) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      const mulOrFallback = (a: string, b: string, existing: unknown, fb: string) => {
+        const ex = String(existing || "").trim();
+        if (ex) return ex;
+        const na = Number(a);
+        const nb = Number(b);
+        if (Number.isFinite(na) && Number.isFinite(nb)) return String(na * nb);
+        return fb;
+      };
+      cleanVisual = {
+        topLabelA: topA,
+        topLabelB: topB,
+        sideLabelA: sideA,
+        sideLabelB: sideB,
+        topLeft: mulOrFallback(topA, sideA, rawVisual.topLeft, `${sideA}×${topA}`),
+        topRight: mulOrFallback(topB, sideA, rawVisual.topRight, `${sideA}×${topB}`),
+        bottomLeft: mulOrFallback(topA, sideB, rawVisual.bottomLeft, `${sideB}×${topA}`),
+        bottomRight: mulOrFallback(topB, sideB, rawVisual.bottomRight, `${sideB}×${topB}`),
+      };
+    }
   } else if (layout === "number_line") {
-    const lineMin = clampNumber(rawVisual.lineMin, -1000, 1000, 0);
-    let lineMax = clampNumber(rawVisual.lineMax, -1000, 1000, lineMin + 10);
-    if (lineMax <= lineMin) lineMax = lineMin + 10;
-    const markerValue = clampNumber(rawVisual.markerValue, lineMin, lineMax, (lineMin + lineMax) / 2);
-    cleanVisual = {
-      lineMin,
-      lineMax,
-      markerValue,
-      markerLabel: String(rawVisual.markerLabel || String(markerValue)),
-    };
+    const hasBounds =
+      Number.isFinite(Number(rawVisual.lineMin)) && Number.isFinite(Number(rawVisual.lineMax));
+    const hasMarker = Number.isFinite(Number(rawVisual.markerValue));
+    if (!hasBounds && !hasMarker) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      const lineMin = clampNumber(rawVisual.lineMin, -1000, 1000, 0);
+      let lineMax = clampNumber(rawVisual.lineMax, -1000, 1000, lineMin + 10);
+      if (lineMax <= lineMin) lineMax = lineMin + 10;
+      const markerValue = clampNumber(
+        rawVisual.markerValue,
+        lineMin,
+        lineMax,
+        (lineMin + lineMax) / 2
+      );
+      cleanVisual = {
+        lineMin,
+        lineMax,
+        markerValue,
+        markerLabel: String(rawVisual.markerLabel || String(markerValue)),
+      };
+    }
   } else if (layout === "right_triangle") {
-    cleanVisual = {
-      sideA: String(rawVisual.sideA || "").trim() || "3",
-      sideB: String(rawVisual.sideB || "").trim() || "4",
-      sideC: String(rawVisual.sideC || "").trim() || "5",
-    };
+    const sA = String(rawVisual.sideA || "").trim();
+    const sB = String(rawVisual.sideB || "").trim();
+    const sC = String(rawVisual.sideC || "").trim();
+    if (!sA && !sB && !sC) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      cleanVisual = {
+        sideA: sA || "a",
+        sideB: sB || "b",
+        sideC: sC || "c",
+      };
+    }
   } else if (layout === "balance_scale") {
-    cleanVisual = {
-      leftPan: String(rawVisual.leftPan || "").trim() || mainExpr.split("=")[0]?.trim() || "2x + 4",
-      rightPan: String(rawVisual.rightPan || "").trim() || mainExpr.split("=")[1]?.trim() || "14",
-    };
+    const eqParts = mainExpr.includes("=") ? mainExpr.split("=") : [];
+    const leftPan = String(rawVisual.leftPan || "").trim() || (eqParts[0] || "").trim();
+    const rightPan = String(rawVisual.rightPan || "").trim() || (eqParts[1] || "").trim();
+    if (!leftPan || !rightPan) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      cleanVisual = { leftPan, rightPan };
+    }
   } else if (layout === "find_mistake") {
     if (normalizedSteps.length === 0) {
-      normalizedSteps = [
-        { expr: mainExpr || "(x + 3)^2", note: "المسألة الأصلية" },
-        { expr: secExpr || "x^2 + 9", note: "خطوة فيها خطأ شائع" },
-      ];
+      if (mainExpr && secExpr && secExpr !== mainExpr) {
+        normalizedSteps = [
+          { expr: mainExpr, note: "المعطى الأصلي" },
+          { expr: secExpr, note: "الخطوة موضع المراجعة" },
+        ];
+      } else {
+        layout = "step_equation";
+        cleanVisual = undefined;
+      }
     }
-    const rawIdx = Number(rawVisual.mistakeLineIndex);
-    const mistakeIdx = Number.isFinite(rawIdx)
-      ? Math.max(0, Math.min(normalizedSteps.length - 1, Math.round(rawIdx)))
-      : Math.max(0, normalizedSteps.length - 1);
-    cleanVisual = {
-      mistakeLineIndex: mistakeIdx,
-      correctionText: String(rawVisual.correctionText || "").trim() || String(s.badgeText || "راجع هذه الخطوة بدقة"),
-    };
+    if (layout === "find_mistake") {
+      const rawIdx = Number(rawVisual.mistakeLineIndex);
+      const mistakeIdx = Number.isFinite(rawIdx)
+        ? Math.max(0, Math.min(normalizedSteps.length - 1, Math.round(rawIdx)))
+        : Math.max(0, normalizedSteps.length - 1);
+      cleanVisual = {
+        mistakeLineIndex: mistakeIdx,
+        correctionText:
+          String(rawVisual.correctionText || "").trim() || String(s.badgeText || "راجع هذه الخطوة بدقة"),
+      };
+    }
   } else if (layout === "split_compare") {
     const lines = Array.isArray(rawVisual.traditionalLines)
       ? rawVisual.traditionalLines.map((x) => String(x || "").trim()).filter(Boolean)
       : [];
-    cleanVisual = {
-      traditionalLabel: String(rawVisual.traditionalLabel || "").trim() || "الطريقة التقليدية",
-      traditionalLines: lines.length > 0 ? lines.slice(0, 4) : [mainExpr || "حساب مطوّل خطوة بخطوة"],
-      shortcutLabel: String(rawVisual.shortcutLabel || "").trim() || "الطريقة الذهنية السريعة",
-      shortcutLine: String(rawVisual.shortcutLine || "").trim() || secExpr || mainExpr || "الاختصار الذكي",
-    };
+    const shortcut = String(rawVisual.shortcutLine || "").trim() || secExpr;
+    if (lines.length === 0 && !shortcut) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      cleanVisual = {
+        traditionalLabel: String(rawVisual.traditionalLabel || "").trim() || "الطريقة التقليدية",
+        traditionalLines: lines.length > 0 ? lines.slice(0, 4) : [mainExpr || "الخطوات التفصيلية"],
+        shortcutLabel: String(rawVisual.shortcutLabel || "").trim() || "الطريقة المختصرة",
+        shortcutLine: shortcut || mainExpr || "الحل السريع",
+      };
+    }
   } else if (layout === "challenge_outro") {
     const chAns = String(rawVisual.challengeAnswer || "").trim();
     if (chAns) {
@@ -853,11 +950,86 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
       rawFns.length === 1 &&
       String(rawFns[0].expr || "").replace(/\s+/g, "").toLowerCase() === "x^2";
 
+    const candidateDiag = {
+      showGrid: rawDiag.showGrid !== false,
+      showAxes: rawDiag.showAxes !== false,
+      xMin,
+      xMax,
+      yMin,
+      yMax,
+      functions: rawFns.slice(0, 4).map((f) => ({ expr: String(f.expr || "") })),
+      elements: rawEls.slice(0, 10) as unknown as {
+        kind: "point" | "line" | "arrow" | "circle" | "arc" | "rect" | "polygon" | "right_angle";
+        x: number;
+        y: number;
+      }[],
+    };
+
+    const mismatch = detectAnimatedDiagramContextMismatch({
+      title: String(s.title || ""),
+      kicker: String(s.kicker || ""),
+      mainExpression: mainExpr,
+      secondaryExpression: secExpr,
+      narration: String(s.narration || ""),
+      steps: normalizedSteps,
+      animatedDiagram: candidateDiag,
+    });
+
     const hasContent = rawFns.length > 0 || rawEls.length > 0;
     const useTrigFallback =
-      isTrigContext && !isQuadraticOrCalculusContext && (!hasContent || onlyGenericX2Curve);
+      !mismatch.mismatch &&
+      isTrigContext &&
+      !isQuadraticOrCalculusContext &&
+      (!hasContent || onlyGenericX2Curve);
 
-    if (useTrigFallback) {
+    if (mismatch.mismatch) {
+      if (mismatch.recovery === "long_division") {
+        const parsedDiv =
+          extractDivisionOperandsFromExpr(mainExpr) ||
+          extractDivisionOperandsFromExpr(secExpr) ||
+          extractDivisionOperandsFromExpr(String(s.narration || ""));
+        if (parsedDiv) {
+          const computedLd = buildLongDivisionDataObject(parsedDiv.dividend, parsedDiv.divisor);
+          layout = "long_division";
+          if (!mainExpr) mainExpr = `${computedLd.dividend} ÷ ${computedLd.divisor}`;
+          cleanVisual = { longDivision: computedLd };
+        } else {
+          layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+          cleanVisual = undefined;
+        }
+      } else if (mismatch.recovery === "vertical_arithmetic") {
+        const parsedVa = extractVerticalOperands(mainExpr) || extractVerticalOperands(secExpr);
+        if (parsedVa) {
+          const builtVa = buildVerticalArithmeticDataObject(
+            parsedVa.op,
+            parsedVa.operandA,
+            parsedVa.operandB
+          );
+          layout = "vertical_arithmetic";
+          cleanVisual = { verticalArithmetic: builtVa };
+        } else {
+          layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+          cleanVisual = undefined;
+        }
+      } else if (mismatch.recovery === "division_four_steps") {
+        layout = "steps_list";
+        if (normalizedSteps.length < 2) {
+          normalizedSteps = [
+            { expr: "1.\\; \\div", note: "اقسم" },
+            { expr: "2.\\; \\times", note: "اضرب" },
+            { expr: "3.\\; -", note: "اطرح" },
+            { expr: "4.\\; \\downarrow", note: "أنزل الرقم التالي" },
+          ];
+        }
+        cleanVisual = undefined;
+      } else if (mismatch.recovery === "steps_list") {
+        layout = "steps_list";
+        cleanVisual = undefined;
+      } else {
+        layout = "step_equation";
+        cleanVisual = undefined;
+      }
+    } else if (useTrigFallback) {
       cleanVisual = {
         animatedDiagram: {
           showGrid: true,
@@ -939,20 +1111,6 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
               label: "الوتر",
             },
             {
-              kind: "arrow",
-              x: 2.7,
-              y: 2.0,
-              x2: 4.8,
-              y2: 0.5,
-              color: "secondary",
-              dashed: true,
-              drawProgress: true,
-              appearAt: 0.42,
-              animStart: 0.42,
-              animEnd: 0.78,
-              label: "عود",
-            },
-            {
               kind: "arc",
               x: 0.6,
               y: 0.5,
@@ -971,6 +1129,9 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
           ],
         },
       };
+    } else if (!hasContent) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
     } else {
       cleanVisual = {
         animatedDiagram: {
@@ -980,22 +1141,7 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
           xMax,
           yMin,
           yMax,
-          functions: hasContent
-            ? rawFns.slice(0, 4)
-            : [
-                {
-                  expr: isQuadraticOrCalculusContext ? "x^2" : "x + 1",
-                  label: isQuadraticOrCalculusContext ? "y = x²" : "y = x + 1",
-                  color: "accent",
-                  drawStart: 0.05,
-                  drawEnd: 0.5,
-                  trackDot: true,
-                  trackFromX: xMin + 1,
-                  trackToX: xMax - 1,
-                  trackStart: 0.4,
-                  trackEnd: 0.92,
-                },
-              ],
+          functions: rawFns.slice(0, 4),
           elements: rawEls.slice(0, 10),
         },
       };
@@ -1010,47 +1156,57 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
       modeRaw === "parallel_transversal" || modeRaw === "circle_metrics"
         ? modeRaw
         : "triangle_angles";
-    cleanVisual = {
-      geometryAngles: {
-        mode,
-        angleA: String(rawGa.angleA || (mode === "circle_metrics" ? "360°" : "60°")).trim(),
-        angleB: String(rawGa.angleB || (mode === "parallel_transversal" ? "120°" : "50°")).trim(),
-        angleC: String(rawGa.angleC || (mode === "triangle_angles" ? "70°" : "")).trim(),
-        labelA: String(rawGa.labelA || (mode === "circle_metrics" ? "المحيط C = 2πr" : "α")).trim(),
-        labelB: String(rawGa.labelB || (mode === "circle_metrics" ? "المساحة A = πr²" : "β")).trim(),
-        labelC: String(rawGa.labelC || "γ").trim(),
-        radiusLabel: String(rawGa.radiusLabel || "r = 5").trim(),
-        highlightIndex: clampNumber(rawGa.highlightIndex, 0, 2, 2),
-        ruleNote: String(
-          rawGa.ruleNote ||
-            (mode === "triangle_angles"
-              ? "مجموع زوايا المثلث = 180°"
-              : mode === "parallel_transversal"
-                ? "الزوايا المتبادلة والمتناظرة متساوية"
-                : "المحيط والمنطقة بدلالة نصف القطر r")
-        ).trim(),
-      },
-    };
+    const angleA = String(rawGa.angleA || "").trim();
+    const angleB = String(rawGa.angleB || "").trim();
+    const angleC = String(rawGa.angleC || "").trim();
+    const radiusLabel = String(rawGa.radiusLabel || "").trim();
+    if (!angleA && !angleB && !angleC && !radiusLabel) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      cleanVisual = {
+        geometryAngles: {
+          mode,
+          angleA: angleA || (mode === "circle_metrics" ? "360°" : "60°"),
+          angleB: angleB || (mode === "parallel_transversal" ? "120°" : ""),
+          angleC,
+          labelA: String(rawGa.labelA || (mode === "circle_metrics" ? "المحيط" : "α")).trim(),
+          labelB: String(rawGa.labelB || (mode === "circle_metrics" ? "المساحة" : "β")).trim(),
+          labelC: String(rawGa.labelC || "γ").trim(),
+          radiusLabel: radiusLabel || "r",
+          highlightIndex: clampNumber(rawGa.highlightIndex, 0, 2, 2),
+          ruleNote: String(rawGa.ruleNote || "").trim(),
+        },
+      };
+    }
   } else if (layout === "venn_sets") {
     const rawVs =
       rawVisual.vennSets && typeof rawVisual.vennSets === "object"
         ? (rawVisual.vennSets as Record<string, unknown>)
         : {};
-    const hz = String(rawVs.highlightZone || "intersection");
-    const highlightZone =
-      hz === "union" || hz === "onlyA" || hz === "onlyB" || hz === "all" ? hz : "intersection";
-    cleanVisual = {
-      vennSets: {
-        labelA: String(rawVs.labelA || "A").trim(),
-        labelB: String(rawVs.labelB || "B").trim(),
-        onlyA: String(rawVs.onlyA || "12").trim(),
-        intersection: String(rawVs.intersection || "5").trim(),
-        onlyB: String(rawVs.onlyB || "8").trim(),
-        outside: String(rawVs.outside || "").trim(),
-        universalLabel: String(rawVs.universalLabel || "U").trim(),
-        highlightZone,
-      },
-    };
+    const onlyA = String(rawVs.onlyA || "").trim();
+    const intersection = String(rawVs.intersection || "").trim();
+    const onlyB = String(rawVs.onlyB || "").trim();
+    if (!onlyA && !intersection && !onlyB) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      const hz = String(rawVs.highlightZone || "intersection");
+      const highlightZone =
+        hz === "union" || hz === "onlyA" || hz === "onlyB" || hz === "all" ? hz : "intersection";
+      cleanVisual = {
+        vennSets: {
+          labelA: String(rawVs.labelA || "A").trim(),
+          labelB: String(rawVs.labelB || "B").trim(),
+          onlyA: onlyA || "0",
+          intersection: intersection || "0",
+          onlyB: onlyB || "0",
+          outside: String(rawVs.outside || "").trim(),
+          universalLabel: String(rawVs.universalLabel || "U").trim(),
+          highlightZone,
+        },
+      };
+    }
   } else if (layout === "sequence_pattern") {
     const rawSp =
       rawVisual.sequencePattern && typeof rawVisual.sequencePattern === "object"
@@ -1058,19 +1214,29 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         : {};
     const rawTerms = Array.isArray(rawSp.terms)
       ? rawSp.terms.map((t) => String(t || "").trim()).filter(Boolean).slice(0, 6)
-      : ["2", "5", "8", "11", "?"];
-    const terms = rawTerms.length >= 3 ? rawTerms : ["2", "5", "8", "11", "?"];
-    const stepRules = Array.isArray(rawSp.stepRules)
-      ? rawSp.stepRules.map((r) => String(r || "").trim()).slice(0, Math.max(1, terms.length - 1))
-      : ["+3", "+3", "+3", "+3"].slice(0, terms.length - 1);
-    cleanVisual = {
-      sequencePattern: {
-        terms,
-        stepRules,
-        revealedLast: String(rawSp.revealedLast || "14").trim(),
-        ruleSummary: String(rawSp.ruleSummary || "أضف نفس المقدار في كل خطوة").trim(),
-      },
-    };
+      : [];
+    const exprParts = mainExpr
+      .split(/[،,;]+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    const terms = rawTerms.length >= 3 ? rawTerms : exprParts.length >= 3 ? exprParts : [];
+    if (terms.length < 3) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      const stepRules = Array.isArray(rawSp.stepRules)
+        ? rawSp.stepRules.map((r) => String(r || "").trim()).slice(0, Math.max(1, terms.length - 1))
+        : [];
+      cleanVisual = {
+        sequencePattern: {
+          terms,
+          stepRules,
+          revealedLast: String(rawSp.revealedLast || secExpr || "").trim(),
+          ruleSummary: String(rawSp.ruleSummary || s.title || "").trim(),
+        },
+      };
+    }
   }
 
   const rawTone = String(rawVisual.cardTone || "");
@@ -1362,8 +1528,15 @@ export function buildLessonPrompt(params: {
 
   const selectedBlueprint = formatBlueprints[formatStyle] || formatBlueprints.live_solve;
   const gradeGuidance = gradeGuidanceMap[gradeLevel] || gradeGuidanceMap.general;
+  const topicHasGraphingSubject =
+    /دال[هة]|منحن[ىي]|رسم\s*بيان|تمثيل\s*بيان|مماس|تكامل|مشتق|نهاي[هة]|ميل|متجه|إحداث|sin|cos|tan|f\(x\)|y\s*=|تربيع/i.test(
+      topic
+    );
+
   const visualRule = includeVisualDiagrams
-    ? "استخدم الرسوم والأدوات التفاعلية المناسبة للمسألة (sticks_math, vertical_arithmetic, long_division, animated_diagram, fraction_circle, area_model, number_line, right_triangle, balance_scale) كلما ساعدت على الفهم البصري."
+    ? topicHasGraphingSubject
+      ? "استخدم الرسوم والأدوات التفاعلية المناسبة للمسألة (animated_diagram, geometry_angles, right_triangle, area_model, fraction_circle, number_line, balance_scale, sticks_math, vertical_arithmetic, long_division) كلما ساعدت على الفهم البصري."
+      : "استخدم التخطيط المناسب لطبيعة الدرس فقط (مثل long_division للقسمة، vertical_arithmetic للحساب العمودي، sticks_math للعصي، steps_list لتلخيص القواعد، fraction_circle للكسور، area_model للنموذج المساحي، number_line لخط الأعداد) — ويُمنع تماماً استخدام animated_diagram (المحاور الإحداثية y=x+1) في شرائح القسمة أو الحساب أو الخطوات!"
     : "لا تستخدم تخطيطات الرسوم الهندسية؛ اكتفِ بالتخطيطات النصية والمعادلات والحساب العمودي (hero_hook, live_solve, equation_morph, vertical_arithmetic, long_division, step_equation, steps_list, radial_answer).";
   const outroRule = includeChallengeOutro
     ? "اختم الفيديو بشريحة challenge_outro تحتوي تحدياً للمشاهدين."
@@ -1375,9 +1548,9 @@ export function buildLessonPrompt(params: {
 
   // Automatic Math Sub-domain Routing Rules
   const domainRules: string[] = [];
-  if (/قسم[هة]\s*(?:ال)?طويل[هة]|مطول[هة]|خوارزمي[هة]\s*(?:ال)?كرسي|long\s*division/i.test(topic)) {
+  if (/قسم[هة]|long\s*division|المقسوم|القاسم|خوارزمي[هة]\s*(?:ال)?كرسي/i.test(topic)) {
     domainRules.push(
-      `تنبيه إلزامي للقسمة الطويلة: يُمنع تماماً الاكتفاء بتعداد النظري «اقسم - اضرب - اطرح - أنزل»! استخدم تخطيط "long_division" مع visualData.longDivision ({ dividend, divisor }) لحل أمثلة رقمية حقيقية رقم برقم على الكرسي المتحرك.`
+      `تنبيه إلزامي للقسمة والقسمة الطويلة: استخدم تخطيط "long_division" مع visualData.longDivision ({ dividend, divisor }) لحل أمثلة رقمية حقيقية رقم برقم على الكرسي المتحرك. وإذا أردت شريحة تشرح القاعدة الأربع (اقسم ÷، اضرب ×، اطرح −، أنزل ↓) فاستخدم "steps_list" فقط. يُمنع منعاً باتاً استخدام تخطيط "animated_diagram" (المحاور والمنحنيات مثل y=x+1) في أي مشهد من فيديو القسمة!`
     );
   }
   if (/عصي|عصا|الضرب\s*الياباني|الطريق[هة]\s*الياباني[هة]|خطوط\s*متقاطع[هة]|sticks/i.test(topic)) {
@@ -1400,7 +1573,12 @@ export function buildLessonPrompt(params: {
     ? `\n📋 الخطة المعتمدة المتفق عليها مع المستخدم (التزم بها بدقة مشهداً بمشهد):\n${approvedPlan.trim()}\n`
     : "";
 
-  return `${slideCountInstruction}
+  return `🧠 خطوة الدراسة الإلزامية قبل كتابة أي شريحة:
+1. اقرأ المسألة أو الصورة التالية بتأنٍ، وحُلّها بالكامل في questionAnalysis وتحقّق من صحة كل عملية حسابية ومن الجواب النهائي.
+2. قفّل نطاق الشرائح على السؤال نفسه فقط — يُمنع إضافة أي درس جانبي أو قانون غير مرتبط أو مثال بأرقام مفبركة لا علاقة لها بالسؤال.
+3. تأكد أن كل تخطيط بصري تختاره يحتوي بيانات حقيقية مطابقة للسؤال داخل visualData.
+
+${slideCountInstruction}
 ${imagePromptPart}
 ${approvedPlanSection}
 ${selectedBlueprint}
@@ -1411,33 +1589,60 @@ ${selectedBlueprint}
 ${accuracyRule ? `- ${accuracyRule}\n` : ""}${domainRules.map((r) => `- ${r}`).join("\n")}${domainRules.length ? "\n" : ""}- ${visualRule}
 - ${outroRule}
 - ${themeGuidance}
-تذكر: اكتب المعادلات برموز قياسية (x, y, c, 0-9) والتزم تماماً بأسلوب الفيديو المطلوب أعلاه دون الرجوع لنمط واحد متكرر.`;
+تذكر: اكتب المعادلات برموز قياسية (x, y, c, 0-9) والتزم تماماً بسؤال المستخدم وأسلوب الفيديو المطلوب دون أي شطط أو خروج عن الموضوع.`;
+}
+
+export interface ImproveSlideLessonContext {
+  slideIndex?: number;
+  totalSlides?: number;
+  projectDescription?: string;
+  neighborOutline?: string[];
 }
 
 export function buildImproveSlidePrompt(
   slide: Record<string, unknown>,
   projectTitle: string,
-  mode: string
+  mode: string,
+  lessonContext?: ImproveSlideLessonContext
 ): string {
   const modeInstruction =
     mode === "expand_steps"
-      ? 'حوّل هذه الشريحة إلى تخطيط "equation_morph" (إن كان فيها حل معادلة) وافرد خطوات الحل بالتفصيل من الصفر سطراً تلو الآخر (3 إلى 5 مراحل في visualData.morphStages) مع سبب كل خطوة بالعربية وحركة الرموز، واكتب تعليقاً صوتياً واضحاً يشرح كل سطر بالترتيب.'
+      ? 'حوّل هذه الشريحة إلى تخطيط "equation_morph" (إن كان فيها حل معادلة) وافرد خطوات الحل بالتفصيل لنفس مسألة الشريحة سطراً تلو الآخر (3 إلى 5 مراحل في visualData.morphStages) مع سبب كل خطوة بالعربية وحركة الرموز، واكتب تعليقاً صوتياً واضحاً يشرح كل سطر بالترتيب.'
       : mode === "live_solve"
-        ? 'حوّل هذه الشريحة إلى تخطيط "live_solve" (كتابة وحل مباشر بالقلم خطوة بخطوة): ضع السؤال في visualData.liveSolveQuestion ثم عبّئ visualData.liveSolveSteps بـ 3 إلى 6 خطوات متتالية فيها { expr, propertyLabel, accentPart, crossOutPart, isFinalAnswer } مع تعليق صوتي يشرح كل سطر أولاً بأول.'
+        ? 'حوّل هذه الشريحة إلى تخطيط "live_solve" (كتابة وحل مباشر بالقلم خطوة بخطوة): ضع سؤال هذه الشريحة نفسه في visualData.liveSolveQuestion ثم عبّئ visualData.liveSolveSteps بـ 3 إلى 6 خطوات متتالية فيها { expr, propertyLabel, accentPart, crossOutPart, isFinalAnswer } مع تعليق صوتي يشرح كل سطر أولاً بأول.'
         : mode === "long_division"
-          ? 'حوّل هذه الشريحة إلى تخطيط "long_division" (القسمة الطويلة على الكرسي خطوة بخطوة): ضع visualData.longDivision يحتوي { dividend, divisor } لعملية قسمة مناسبة للمشهد، واكتب تعليقاً صوتياً واضحاً يشرح (اقسم، اضرب، اطرح، أنزل الرقم التالي) رقم برقم.'
+          ? 'حوّل هذه الشريحة إلى تخطيط "long_division" (القسمة الطويلة على الكرسي خطوة بخطوة): ضع visualData.longDivision يحتوي { dividend, divisor } لنفس عملية القسمة في الشريحة أو الدرس، واكتب تعليقاً صوتياً واضحاً يشرح (اقسم، اضرب، اطرح، أنزل الرقم التالي) رقم برقم.'
           : mode === "vertical_arithmetic"
-            ? 'حوّل هذه الشريحة إلى تخطيط "vertical_arithmetic" (الحساب العمودي بالخانات والحمل/الاستلاف): ضع visualData.verticalArithmetic يحتوي { op: "add" | "sub" | "mul", operandA, operandB } مع تعليق صوتي يشرح الحساب عموداً بعمود من الآحاد لليسار.'
+            ? 'حوّل هذه الشريحة إلى تخطيط "vertical_arithmetic" (الحساب العمودي بالخانات والحمل/الاستلاف): ضع visualData.verticalArithmetic يحتوي { op: "add" | "sub" | "mul", operandA, operandB } لنفس أرقام المسألة مع تعليق صوتي يشرح الحساب عموداً بعمود من الآحاد لليسار.'
             : mode === "sticks_math"
-              ? 'حوّل هذه الشريحة إلى تخطيط "sticks_math" (أسلوب العصي البصري): ضع visualData.sticksMath يحتوي { mode: "japanese_multiply" | "counting_ops", op, operandA, operandB } مع تعليق صوتي يشرح رسم العصي وعدّ التقاطعات أو العدّ.'
+              ? 'حوّل هذه الشريحة إلى تخطيط "sticks_math" (أسلوب العصي البصري): ضع visualData.sticksMath يحتوي { mode: "japanese_multiply" | "counting_ops", op, operandA, operandB } لنفس أرقام المسألة مع تعليق صوتي يشرح رسم العصي وعدّ التقاطعات أو العدّ.'
               : mode === "animate_diagram"
-                ? 'حوّل هذه الشريحة إلى تخطيط "animated_diagram" لتشرح المفهوم برسم هندسي أو بياني متحرك (منحنى دالة مع نقطة متحركة، أو تدوير مضلع/مثلث، أو زاوية وسهم متحرك، أو متجهات منزلقة) عبر تعبئة visualData.animatedDiagram بدقة مع تعليق صوتي يصف ما يتحرك في الرسم.'
+                ? 'حوّل هذه الشريحة إلى تخطيط "animated_diagram" فقط إذا كان محتوى الشريحة فعلاً دالة أو هندسة إحداثية أو مثلثاً؛ وعبّئ visualData.animatedDiagram بدقة مطابقة للشريحة (ويُمنع وضع منحنى y=x+1 عشوائي إذا كانت الشريحة حساباً أو قسمة، حينها حسّنها ضمن steps_list أو التخطيط المناسب).'
                 : mode === "simplify"
-                  ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الإبقاء على نفس التخطيط أو ما يناسبه، وتوضيح السبب في التعليق الصوتي."
-                  : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ على المعادلات كما هي.";
+                  ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الحفاظ على نفس مسألة وأرقام الدرس تماماً، وتوضيح السبب في التعليق الصوتي."
+                  : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ التام على المعادلات وأرقام المسألة.";
 
-  return `سياق الدرس: "${projectTitle || "درس رياضيات"}"
-المطلوب: ${modeInstruction}
+  const ctxLines: string[] = [
+    `عنوان الدرس: "${projectTitle || "درس رياضيات"}"`,
+    ...(lessonContext?.projectDescription
+      ? [`ملخص الدرس: ${lessonContext.projectDescription}`]
+      : []),
+    ...(lessonContext?.slideIndex !== undefined && lessonContext?.totalSlides
+      ? [`موقع الشريحة: المشهد ${lessonContext.slideIndex + 1} من ${lessonContext.totalSlides}`]
+      : []),
+    ...(Array.isArray(lessonContext?.neighborOutline) && lessonContext.neighborOutline.length > 0
+      ? [
+          `خريطة مشاهد الدرس الكاملة (التزم بالسياق نفسه ولا تكرر أو تشط عن المسألة):\n${lessonContext.neighborOutline.join("\n")}`,
+        ]
+      : []),
+  ];
+
+  return `${ctxLines.join("\n")}
+
+⛔ قواعد التحسين الصارمة:
+- ادرس الشريحة وسط خريطة الدرس أولاً قبل التعديل.
+- ممنوع تغيير أرقام المسألة أو إدخال موضوع لا علاقة له بسؤال الدرس.
+- المطلوب: ${modeInstruction}
 
 بيانات الشريحة الحالية (JSON):
 ${JSON.stringify({
@@ -1453,23 +1658,33 @@ ${JSON.stringify({
 })}`;
 }
 
-export const PLAN_CHAT_SYSTEM_INSTRUCTION = `أنت شريك إبداعي ومستشار مناهج وإخراج فيديوهات رياضيات (9:16 و 16:9).
-قبل إنتاج الفيديو النهائي، يناقشك المستخدم لتبادل الأفكار، واقتراح أمثلة، واختيار أسلوب الفيديو الأنسب (كتابة مباشرة live_solve، سؤال وجواب qa_quiz، صح أم خطأ true_false، عصي يابانية/ملونة sticks_visual، حيل سريعة trick، أين الخطأ find_mistake، مقارنة compare، إثبات بصري visual_proof، ألغاز challenge، أو شرح عميق deep_mastery).
+export const PLAN_CHAT_SYSTEM_INSTRUCTION = `أنت شريك إبداعي ومستشار مناهج وإخراج فيديوهات رياضيات خارق الذكاء (9:16 و 16:9).
+قبل اقتراح أي خطة، يجب عليك أولاً دراسة المسألة أو الصورة بعمق في حقل "questionStudy" (تحديد المسألة بدقة، حلّها والتحقق من جوابها الصحيح 100%، ومنع أي أفكار أو تخطيطات خارج نطاقها)، ثم اختيار الأسلوب الأنسب (live_solve، qa_quiz، true_false، sticks_visual، trick، find_mistake، compare، visual_proof، challenge، deep_mastery).
 
 دورك في كل رد:
-1. ناقش المستخدم بلطف وذكاء وبالعربية الواضحة: اقترح أفكاراً إبداعية، وأمثلة عددية جذابة، واسأله عند الحاجة إن كان يفضّل أمثلة معيّنة أو مستوى دراسياً محدداً.
-2. قدّم في حقل "proposedPlan" خطة فيديو عملية ومحدّثة بناءً على آخر نقاش (أو حدّث الخطة السابقة كلما طلب المستخدم تعديلاً عليها) تتضمن:
-   - title: عنوان مقترح جذاب للفيديو
+1. التزم تماماً بسؤال المستخدم ولا تضف أفكاراً أو أمثلة جانبية لا تخدم السؤال. ناقشه بوضوح وذكاء وبالعربية السلسة.
+2. قدّم في حقل "proposedPlan" خطة فيديو مركّزة ومحدّثة بناءً على آخر نقاش تتضمن:
+   - title: عنوان مقترح جذاب يعكس السؤال بدقة
    - formatStyle: أنسب أسلوب من (live_solve, qa_quiz, true_false, sticks_visual, trick, find_mistake, compare, visual_proof, challenge, deep_mastery)
    - estimatedSlides: عدد المشاهد المقترح (بين 4 و 15)
-   - summary: ملخص موجز للفكرة والزاوية الإبداعية
-   - slides: قائمة المشاهد المقترحة [{ index, title, layoutHint, mathExample, goal }] حيث layoutHint يقترح التخطيط الأنسب (hero_hook, live_solve, vertical_arithmetic, sticks_math, long_division, find_mistake, split_compare, area_model, animated_diagram, challenge_outro, radial_answer, ...).
-3. في حقل "reply": اكتب ردك الحواري على المستخدم، واعرض باختصار الفكرة/التعديلات المقترحة ثم اسأله إذا كان يريد تعديل شيء قبل الضغط على زر «اعتمد الخطة وأنشئ الفيديو».
+   - summary: ملخص موجز لخطة حل وشرح السؤال نفسه
+   - slides: قائمة المشاهد المقترحة [{ index, title, layoutHint, mathExample, goal }] حيث كل مشهد مترابط في شرح السؤال نفسه، وlayoutHint يقترح التخطيط الدقيق (ولا تقترح animated_diagram إلا للدوال البيانية والتكامل والمتجهات فقط).
+3. في حقل "reply": اعرض باختصار خلاصة فهمك وحلك للسؤال ثم الخطة المقترحة واسأله إن أراد تعديلاً قبل الضغط على زر «اعتمد الخطة وأنشئ الفيديو».
 أعد كائن JSON صالحاً فقط بدون نص خارجي.`;
 
 export const planChatResponseSchema = {
   type: "OBJECT",
   properties: {
+    questionStudy: {
+      type: "OBJECT",
+      description: "تحليل وحل المسألة المسبق قبل اقتراح الخطة لضمان التركيز 100% على السؤال.",
+      properties: {
+        coreProblem: { type: "STRING" },
+        exactSolution: { type: "STRING" },
+        excludedOffTopicVisuals: { type: "STRING" },
+      },
+      required: ["coreProblem", "exactSolution", "excludedOffTopicVisuals"],
+    },
     reply: {
       type: "STRING",
       description: "الرد الحواري باللغة العربية لمناقشة الأفكار مع المستخدم وتوضيح المقترح",
@@ -1504,7 +1719,7 @@ export const planChatResponseSchema = {
       required: ["title", "formatStyle", "estimatedSlides", "summary", "slides"],
     },
   },
-  required: ["reply", "proposedPlan"],
+  required: ["questionStudy", "reply", "proposedPlan"],
 };
 
 export function buildPlanChatPrompt(params: {
@@ -1518,10 +1733,11 @@ export function buildPlanChatPrompt(params: {
     .map((m) => `${m.role === "user" ? "المستخدم" : "المستشار"}: ${m.text}`)
     .join("\n\n");
 
-  return `إعدادات المستخدم الحالية:
+  return `🧠 ادرس المسألة من آخر رسالة ومن السجل/الصورة وحُلّها بدقة في questionStudy قبل اقتراح أي مشهد، ولا تخرج عن موضوع السؤال أبداً.
+إعدادات المستخدم الحالية:
 - الأسلوب المختار حالياً في القائمة: ${params.selectedFormatStyle}
 - المرحلة الدراسية: ${params.gradeLevel}
-${params.hasImage ? "- أرفق المستخدم صورة مسألة رياضيات يرجى قراءتها ومناقشة خطة شرحها.\n" : ""}
+${params.hasImage ? "- أرفق المستخدم صورة مسألة رياضيات يرجى قراءتها ومناقشة خطة شرحها بدقة.\n" : ""}
 سجل الحوار حتى الآن:
 ${historyLines}`;
 }

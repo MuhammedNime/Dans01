@@ -1049,3 +1049,114 @@ export const ANIMATED_DIAGRAM_PRESETS: {
     },
   },
 ];
+
+export type MismatchedDiagramRecovery =
+  | "division_four_steps"
+  | "long_division"
+  | "vertical_arithmetic"
+  | "steps_list"
+  | "step_equation";
+
+export interface AnimatedDiagramMismatchResult {
+  mismatch: boolean;
+  reason?: string;
+  recovery: MismatchedDiagramRecovery;
+}
+
+export function detectAnimatedDiagramContextMismatch(input: {
+  title?: string;
+  kicker?: string;
+  mainExpression?: string;
+  secondaryExpression?: string;
+  narration?: string;
+  steps?: { expr: string; note: string }[];
+  animatedDiagram?: AnimatedDiagramData;
+}): AnimatedDiagramMismatchResult {
+  const ctx = `${input.title || ""} ${input.kicker || ""} ${input.mainExpression || ""} ${input.secondaryExpression || ""} ${input.narration || ""}`;
+  const mainExpr = (input.mainExpression || "").trim();
+  const secExpr = (input.secondaryExpression || "").trim();
+  const exprCombined = `${mainExpr} ${secExpr}`;
+
+  const rawFns = Array.isArray(input.animatedDiagram?.functions)
+    ? input.animatedDiagram!.functions!.filter((f) => Boolean(f && f.expr && f.expr.trim()))
+    : [];
+  const rawEls = Array.isArray(input.animatedDiagram?.elements)
+    ? input.animatedDiagram!.elements!.filter((el) => Boolean(el && el.kind))
+    : [];
+
+  const hasContent = rawFns.length > 0 || rawEls.length > 0;
+
+  const hasGraphingIntent =
+    /y\s*=|f\s*\(\s*x\s*\)|g\s*\(\s*x\s*\)|\b(?:sin|cos|tan|log|ln|exp|lim)\b|∫|\\int|\\lim|منحن[ىي]|تمثيل\s*بيان|رسم\s*بيان|دال[هة]|مستو[ىي]\s*إحداث|إحداثي|ميل\s*(?:ال)?مستقيم|تقاطع\s*مع\s*المحور|مساح[هة]\s*تحت|نهاي[هة]|تقارب|مماس|مشتق|تكامل|متجه|دوران|انعكاس|انتقال|مثلث|دائر[هة]|زاوي[هة]|وتر|مقابل|مجاور|فيثاغورس|θ/i.test(
+      ctx
+    ) ||
+    /(?:x\^2|x²|x\^3|x³|1\/x)/.test(exprCombined);
+
+  const isDivisionSlide =
+    /[÷]|\\div|قسم[هة]|المقسوم|القاسم|الباقي|الكرسي|اقسم|اضرب|اطرح|أنزل\s*(?:ال)?رقم/i.test(ctx);
+
+  const isFourMagicSteps =
+    (/(÷|اقسم)/.test(ctx) && /(×|اضرب)/.test(ctx) && /(-|−|اطرح)/.test(ctx)) ||
+    ((mainExpr.includes("->") || mainExpr.includes("→")) && /[÷×−\-↓]/.test(mainExpr));
+
+  const isArithmeticOnly =
+    !/y\s*=|f\s*\(\s*x\s*\)/i.test(ctx) &&
+    /جمع|طرح|ضرب|حمل|استلاف|إعاد[هة]\s*التجميع|عصي|كسر|بسط|مقام|نسب[هة]\s*مئوي[هة]/i.test(ctx);
+
+  const isGenericCurveOnly =
+    rawEls.length === 0 &&
+    rawFns.length > 0 &&
+    rawFns.every((fn) => {
+      const norm = fn.expr.replace(/\s+/g, "").replace(/^y=/i, "").toLowerCase();
+      if (norm === "x+1" || norm === "0.5*x+1" || norm === "x" || norm === "x^2") {
+        // Check if this expression is actually present in the slide math/narration
+        const exprClean = exprCombined.replace(/\s+/g, "").toLowerCase();
+        return !exprClean.includes(norm) && !(norm === "x^2" && exprClean.includes("x²"));
+      }
+      return false;
+    });
+
+  const decideRecovery = (): MismatchedDiagramRecovery => {
+    if (isFourMagicSteps) return "division_four_steps";
+    if (isDivisionSlide && /(\d{2,5})\s*(?:÷|\/|\\div)\s*(\d{1,3})/.test(exprCombined)) {
+      return "long_division";
+    }
+    if (
+      isArithmeticOnly &&
+      /\b\d+\s*[+\-−×*]\s*\d+\b/.test(exprCombined)
+    ) {
+      return "vertical_arithmetic";
+    }
+    if (Array.isArray(input.steps) && input.steps.length >= 2) {
+      return "steps_list";
+    }
+    return isDivisionSlide ? "division_four_steps" : "step_equation";
+  };
+
+  if (!hasContent && !hasGraphingIntent) {
+    return {
+      mismatch: true,
+      reason: "لا يحتوي هذا المشهد على رسم بياني أو دالة مرتبطة بمحتوى الدرس.",
+      recovery: decideRecovery(),
+    };
+  }
+
+  if ((isDivisionSlide || isArithmeticOnly) && !hasGraphingIntent && (rawEls.length === 0 || isGenericCurveOnly)) {
+    return {
+      mismatch: true,
+      reason: "يظهر رسم بياني (محاور ديكارتية) لا يطابق موضوع القسمة أو الحساب في هذا المشهد.",
+      recovery: decideRecovery(),
+    };
+  }
+
+  if (!hasGraphingIntent && isGenericCurveOnly) {
+    return {
+      mismatch: true,
+      reason: "المنحنى الافتراضي المرسوم لا يطابق المعادلة أو الشرح في هذا المشهد.",
+      recovery: decideRecovery(),
+    };
+  }
+
+  return { mismatch: false, recovery: "step_equation" };
+}
+

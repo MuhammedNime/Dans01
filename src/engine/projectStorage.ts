@@ -9,6 +9,7 @@ const DRAFT_KEY = "active_draft";
 const LEGACY_LOCALSTORAGE_KEY = "math_shorts_studio_projects_v1";
 const DRAFT_LOCALSTORAGE_KEY = "math_shorts_studio_autodraft_v1";
 const BRAND_KIT_LOCALSTORAGE_KEY = "math_shorts_studio_brand_kit_v1";
+const STUDIO_PREFS_LOCALSTORAGE_KEY = "math_shorts_studio_prefs_v1";
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -274,6 +275,7 @@ export function parseImportedProjectJson(rawText: string, fallbackBrand: MathPro
       candidate.aspectRatio === "16:9" || candidate.aspectRatio === "1:1" || candidate.aspectRatio === "9:16"
         ? candidate.aspectRatio
         : "9:16",
+    exportQuality: candidate.exportQuality === "720p" ? "720p" : "1080p",
     hashtags: typeof candidate.hashtags === "string" ? candidate.hashtags : "",
     description: typeof candidate.description === "string" ? candidate.description : "",
     createdAt: typeof candidate.createdAt === "string" ? candidate.createdAt : new Date().toISOString(),
@@ -349,5 +351,24 @@ export function clearChannelBrandKit(): void {
     localStorage.removeItem(BRAND_KIT_LOCALSTORAGE_KEY);
   } catch {
     // ignore
+  }
+}
+
+export function saveStudioPrefsLocal<T extends Record<string, unknown>>(prefs: T): void {
+  try {
+    localStorage.setItem(STUDIO_PREFS_LOCALSTORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadStudioPrefsLocal<T extends Record<string, unknown>>(): T | null {
+  try {
+    const raw = localStorage.getItem(STUDIO_PREFS_LOCALSTORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as T) : null;
+  } catch {
+    return null;
   }
 }

@@ -102,6 +102,8 @@ interface SlideEditorProps {
   onAutoFixAllSlides?: () => void;
   onUnifyTheme?: (theme: SlideTheme) => void;
   onBalancePacing?: () => void;
+  onExtendLesson?: (extraCount: number) => void;
+  isExtendingLesson?: boolean;
 }
 
 const LAYOUT_OPTIONS: { value: SlideLayout; label: string }[] = [
@@ -178,6 +180,8 @@ export function SlideEditor({
   onAutoFixAllSlides,
   onUnifyTheme,
   onBalancePacing,
+  onExtendLesson,
+  isExtendingLesson,
 }: SlideEditorProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showCalloutEditor, setShowCalloutEditor] = useState(false);
@@ -399,6 +403,19 @@ export function SlideEditor({
           <Plus className="w-3.5 h-3.5" />
           <span>جديد</span>
         </button>
+
+        {onExtendLesson && (
+          <button
+            type="button"
+            disabled={isExtendingLesson}
+            onClick={() => onExtendLesson(4)}
+            title="تمديد الدرس تلقائياً بإضافة مشاهد شرح وأمثلة متصلة"
+            className="min-h-[46px] px-3 rounded-xl border border-sky-200 bg-sky-50 text-xs font-bold text-[#0284C7] hover:bg-sky-100 disabled:opacity-50 transition-colors flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{isExtendingLesson ? "جارٍ التمديد..." : "تمديد (+4 مشاهد)"}</span>
+          </button>
+        )}
       </div>
 
       {/* Active Slide Header & Undo / Redo / Duplicate / Reorder Controls */}
@@ -3255,9 +3272,9 @@ export function SlideEditor({
           </span>
           <input
             type="range"
-            min={2}
-            max={16}
-            step={0.2}
+            min={1.5}
+            max={60}
+            step={0.5}
             disabled={Boolean(slide.audioDurationSec)}
             value={slide.audioDurationSec || slide.durationSec}
             onChange={(e) => onUpdateSlide(activeSlideIndex, { durationSec: Number(e.target.value) })}

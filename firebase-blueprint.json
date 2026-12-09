@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user profile tied to verified email address",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address (PII restricted to owner)",
+          "maxLength": 256
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the studio creator",
+          "maxLength": 120
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Avatar photo URL",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "SavedMathProject": {
+      "title": "SavedMathProject",
+      "description": "Full math video studio project saved under the user account",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Project document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Project title",
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "description": "Video description",
+          "maxLength": 4000
+        },
+        "hashtags": {
+          "type": "string",
+          "description": "Video hashtags",
+          "maxLength": 500
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["9:16", "16:9", "1:1"],
+          "maxLength": 10
+        },
+        "exportQuality": {
+          "type": "string",
+          "enum": ["1080p", "720p"],
+          "maxLength": 10
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "slides": {
+          "type": "array",
+          "description": "Ordered array of slide definitions (without oversized inline base64 blobs)"
+        },
+        "brand": {
+          "type": "object",
+          "description": "Channel brand, voice, overlay, logo, and theme settings"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": ["id", "ownerId", "title", "hashtags", "description", "slides", "brand", "createdAt", "updatedAt"]
+    },
+    "ProjectMediaAsset": {
+      "title": "ProjectMediaAsset",
+      "description": "Per-slide audio clip, custom music, or brand asset stored under a saved project",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["slide_audio", "custom_music", "avatar"],
+          "maxLength": 30
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "dataBase64": {
+          "type": "string",
+          "maxLength": 750000
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "projectId", "kind", "mimeType", "dataBase64", "createdAt", "updatedAt"]
+    },
+    "UserStudioSetting": {
+      "title": "UserStudioSetting",
+      "description": "Synced studio preferences, channel brand kit, or active auto-draft",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["brand_kit", "active_draft", "studio_prefs"],
+          "maxLength": 32
+        },
+        "payload": {
+          "type": "object",
+          "description": "Structured map containing the brand kit, active draft, or studio preferences"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "kind", "payload", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Owner-isolated user profile document linked to verified email"
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/SavedMathProject" },
+      "description": "User's saved math video projects and slides"
+    },
+    "/users/{userId}/projects/{projectId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/ProjectMediaAsset" },
+      "description": "Subcollection storing audio clips and binary assets per project"
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserStudioSetting" },
+      "description": "User's synced channel brand kit, studio preferences, and active workspace draft"
+    }
+  }
+}

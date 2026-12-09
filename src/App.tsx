@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import {
   Camera,
   CheckCircle2,
+  Cloud,
   Copy,
   Download,
   Eye,
@@ -9,6 +11,7 @@ import {
   FileText,
   ImagePlus,
   Layers,
+  LogIn,
   Menu,
   MessageSquare,
   Music,
@@ -20,6 +23,20 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { auth, googleProvider } from "./firebase";
+import {
+  buildActiveDraftCloudPayload,
+  buildBrandKitCloudPayload,
+  deleteProjectFromCloud,
+  hydrateProjectMediaFromCloud,
+  loadCloudProjects,
+  loadUserSettingFromCloud,
+  parseCloudBrandKit,
+  saveProjectToCloud,
+  saveUserSettingToCloud,
+  upsertUserProfile,
+  type StudioPreferencesPayload,
+} from "./engine/cloudSync";
 import { BrandLogoStudio } from "./components/BrandLogoStudio";
 import { SlideEditor, type SlideImproveMode } from "./components/SlideEditor";
 import { type PreviewSeekSignal, StagePreview } from "./components/StagePreview";
@@ -35,7 +52,8 @@ import {
   isStandaloneClientAiMode,
   planLessonChatDirect,
 } from "./engine/geminiDirect";
-import { autoFixAllSlides } from "./engine/mathValidator";
+import { detectAnimatedDiagramContextMismatch } from "./engine/animatedDiagram";
+import { autoFixAllSlides, autoFixSlide } from "./engine/mathValidator";
 import { saveOrDownloadBlob, saveOrDownloadDataUrl } from "./engine/nativeExport";
 import {
   deleteProjectFromDb,
@@ -43,10 +61,12 @@ import {
   loadAutoDraft,
   loadChannelBrandKit,
   loadSavedProjects,
+  loadStudioPrefsLocal,
   parseImportedProjectJson,
   saveAutoDraft,
   saveChannelBrandKit,
   saveProjectToDb,
+  saveStudioPrefsLocal,
 } from "./engine/projectStorage";
 import { balanceLessonPacing, clampNarrationSpeed } from "./engine/slideTiming";
 import { buildPublishingPack, downloadProjectSrt } from "./engine/subtitleExporter";
@@ -95,17 +115,78 @@ export default function App() {
   const draftReadyRef = useRef(false);
   const isInitialMountSaveSkipRef = useRef(true);
 
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [isExtendingLesson, setIsExtendingLesson] = useState(false);
+
+  const cloudBootstrapUidRef = useRef<string | null>(null);
+  const lastCloudDraftHashRef = useRef<string>("");
+  const lastCloudPrefsHashRef = useRef<string>("");
+  const hydratedMediaIdsRef = useRef<Set<string>>(new Set());
+  const latestProjectRef = useRef<MathProject>(INITIAL_PROJECT);
+  const latestSavedProjectsRef = useRef<MathProject[]>([]);
+  const localDraftTimestampRef = useRef<number>(0);
+
+  useEffect(() => {
+    latestProjectRef.current = project;
+  }, [project]);
+
+  useEffect(() => {
+    latestSavedProjectsRef.current = savedProjects;
+  }, [savedProjects]);
+
   useEffect(() => {
     let active = true;
+    const localPrefs = loadStudioPrefsLocal<Partial<StudioPreferencesPayload>>();
+    if (localPrefs) {
+      if (typeof localPrefs.topicInput === "string") setTopicInput(localPrefs.topicInput);
+      if (typeof localPrefs.slideCountMode === "string") setSlideCountMode(localPrefs.slideCountMode);
+      if (typeof localPrefs.customSlideCount === "number") {
+        setCustomSlideCount(Math.max(3, Math.min(120, localPrefs.customSlideCount)));
+      }
+      if (typeof localPrefs.styleMode === "string") setStyleMode(localPrefs.styleMode);
+      if (typeof localPrefs.formatStyle === "string") setFormatStyle(localPrefs.formatStyle);
+      if (typeof localPrefs.gradeLevel === "string") setGradeLevel(localPrefs.gradeLevel);
+      if (typeof localPrefs.accuracyMode === "string") setAccuracyMode(localPrefs.accuracyMode);
+      if (typeof localPrefs.includeVisualDiagrams === "boolean") {
+        setIncludeVisualDiagrams(localPrefs.includeVisualDiagrams);
+      }
+      if (typeof localPrefs.includeChallengeOutro === "boolean") {
+        setIncludeChallengeOutro(localPrefs.includeChallengeOutro);
+      }
+      if (typeof localPrefs.seriesCount === "number") {
+        setSeriesCount(Math.max(2, Math.min(8, localPrefs.seriesCount)));
+      }
+    }
+
     Promise.all([loadSavedProjects(), loadAutoDraft()]).then(([list, draft]) => {
       if (!active) return;
       setSavedProjects(list);
+      latestSavedProjectsRef.current = list;
       const savedKit = loadChannelBrandKit();
       setHasSavedBrandKit(Boolean(savedKit));
       if (draft?.project && draft.project.slides.length > 0) {
+        localDraftTimestampRef.current = draft.updatedAt || 0;
         const dp = draft.project;
-        setProject({
+        const healedSlides = dp.slides.map((s) =>
+          s.layout === "animated_diagram" &&
+          detectAnimatedDiagramContextMismatch({
+            title: s.title,
+            kicker: s.kicker,
+            mainExpression: s.mainExpression,
+            secondaryExpression: s.secondaryExpression,
+            narration: s.narration,
+            steps: s.steps,
+            animatedDiagram: s.visualData?.animatedDiagram,
+          }).mismatch
+            ? autoFixSlide(s)
+            : s
+        );
+        const restoredProject: MathProject = {
           ...dp,
+          slides: healedSlides,
           brand: {
             ...INITIAL_PROJECT.brand,
             ...dp.brand,
@@ -119,13 +200,17 @@ export default function App() {
             },
             logoSettings: dp.brand?.logoSettings || INITIAL_PROJECT.brand.logoSettings,
           },
-        });
+        };
+        setProject(restoredProject);
+        latestProjectRef.current = restoredProject;
         if (dp.id !== INITIAL_PROJECT.id || dp.title !== INITIAL_PROJECT.title) {
           setNoticeMsg(`تمت استعادة آخر مسودة تلقائياً: «${dp.title}».`);
         }
       } else if (savedKit?.brand) {
         setProject((prev) => ({
           ...prev,
+          aspectRatio: localPrefs?.aspectRatio || prev.aspectRatio,
+          exportQuality: localPrefs?.exportQuality || prev.exportQuality,
           brand: {
             ...prev.brand,
             ...savedKit.brand,
@@ -157,11 +242,28 @@ export default function App() {
       isInitialMountSaveSkipRef.current = false;
       return;
     }
-    const timer = window.setTimeout(() => {
+    const localTimer = window.setTimeout(() => {
       saveAutoDraft(project).catch(() => {});
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [project]);
+    }, 1000);
+
+    let cloudTimer: number | undefined;
+    if (authReady && cloudUser && cloudUser.emailVerified) {
+      cloudTimer = window.setTimeout(() => {
+        const draftPayload = buildActiveDraftCloudPayload(project);
+        const hash = JSON.stringify(draftPayload);
+        if (hash === lastCloudDraftHashRef.current) return;
+        lastCloudDraftHashRef.current = hash;
+        saveUserSettingToCloud(cloudUser.uid, "active_draft", draftPayload)
+          .then(() => setLastSyncedAt(new Date().toISOString()))
+          .catch(() => {});
+      }, 2400);
+    }
+
+    return () => {
+      window.clearTimeout(localTimer);
+      if (cloudTimer) window.clearTimeout(cloudTimer);
+    };
+  }, [project, authReady, cloudUser]);
 
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>("generate");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -183,7 +285,7 @@ export default function App() {
   const [styleMode, setStyleMode] = useState<StyleMode>("alternating");
   const [formatStyle, setFormatStyle] = useState<VideoFormatStyle>("live_solve");
   const [gradeLevel, setGradeLevel] = useState<GradeLevel>("general");
-  const [accuracyMode, setAccuracyMode] = useState<MathAccuracyMode>("standard");
+  const [accuracyMode, setAccuracyMode] = useState<MathAccuracyMode>("deep");
   const [includeVisualDiagrams, setIncludeVisualDiagrams] = useState(true);
   const [includeChallengeOutro, setIncludeChallengeOutro] = useState(true);
   const [isGeneratingLesson, setIsGeneratingLesson] = useState(false);
@@ -274,9 +376,290 @@ export default function App() {
     setActiveSlideIndex((idx) => Math.max(0, Math.min(idx, nextSnapshot.length - 1)));
   };
 
+  useEffect(() => {
+    const prefs: StudioPreferencesPayload = {
+      topicInput: topicInput.slice(0, 1200),
+      slideCountMode,
+      customSlideCount,
+      styleMode,
+      formatStyle,
+      gradeLevel,
+      accuracyMode,
+      includeVisualDiagrams,
+      includeChallengeOutro,
+      seriesCount,
+      aspectRatio: activeAspectRatio,
+      exportQuality: activeExportQuality,
+    };
+    saveStudioPrefsLocal(prefs as unknown as Record<string, unknown>);
+
+    if (!draftReadyRef.current || !authReady || !cloudUser || !cloudUser.emailVerified) return;
+    const hash = JSON.stringify(prefs);
+    if (hash === lastCloudPrefsHashRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      lastCloudPrefsHashRef.current = hash;
+      saveUserSettingToCloud(
+        cloudUser.uid,
+        "studio_prefs",
+        prefs as unknown as Record<string, unknown>
+      )
+        .then(() => setLastSyncedAt(new Date().toISOString()))
+        .catch(() => {});
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [
+    topicInput,
+    slideCountMode,
+    customSlideCount,
+    styleMode,
+    formatStyle,
+    gradeLevel,
+    accuracyMode,
+    includeVisualDiagrams,
+    includeChallengeOutro,
+    seriesCount,
+    activeAspectRatio,
+    activeExportQuality,
+    authReady,
+    cloudUser,
+  ]);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setCloudUser(user);
+      setAuthReady(true);
+
+      if (!user) {
+        cloudBootstrapUidRef.current = null;
+        return;
+      }
+      if (!user.emailVerified || cloudBootstrapUidRef.current === user.uid) return;
+      cloudBootstrapUidRef.current = user.uid;
+      setIsSyncingCloud(true);
+
+      try {
+        await upsertUserProfile(user);
+        const [cloudProjects, cloudKitDoc, cloudPrefsDoc, cloudDraftDoc] = await Promise.all([
+          loadCloudProjects(user.uid),
+          loadUserSettingFromCloud<Record<string, unknown>>(user.uid, "brand_kit"),
+          loadUserSettingFromCloud<Record<string, unknown>>(user.uid, "studio_prefs"),
+          loadUserSettingFromCloud<Record<string, unknown>>(user.uid, "active_draft"),
+        ]);
+
+        // Merge local saved projects with cloud saved projects (preserving local audio cache)
+        const localList = latestSavedProjectsRef.current.length > 0
+          ? latestSavedProjectsRef.current
+          : await loadSavedProjects();
+        const localById = new Map(localList.map((p) => [p.id, p]));
+        const mergedById = new Map<string, MathProject>();
+
+        for (const cp of cloudProjects) {
+          const localMatch = localById.get(cp.id);
+          if (localMatch) {
+            const localAudioById = new Map(
+              localMatch.slides.map((ls) => [ls.id, ls])
+            );
+            const mergedSlides = cp.slides.map((cs) => {
+              const ls = localAudioById.get(cs.id);
+              if (!ls?.audioBase64 || cs.audioBase64) return cs;
+              return {
+                ...cs,
+                audioBase64: ls.audioBase64,
+                audioMimeType: ls.audioMimeType || cs.audioMimeType,
+                audioSource: ls.audioSource || cs.audioSource,
+                audioDurationSec: ls.audioDurationSec || cs.audioDurationSec,
+              };
+            });
+            const mergedProj: MathProject = {
+              ...cp,
+              slides: mergedSlides,
+              brand: {
+                ...cp.brand,
+                avatarDataUrl: cp.brand?.avatarDataUrl || localMatch.brand?.avatarDataUrl,
+                audioSettings: {
+                  ...cp.brand?.audioSettings,
+                  customMusicBase64:
+                    cp.brand?.audioSettings?.customMusicBase64 ||
+                    localMatch.brand?.audioSettings?.customMusicBase64,
+                },
+              },
+            };
+            mergedById.set(cp.id, mergedProj);
+          } else {
+            mergedById.set(cp.id, cp);
+          }
+        }
+
+        // Upload local-only projects created before sign-in so nothing is lost
+        const cloudIds = new Set(cloudProjects.map((cp) => cp.id));
+        for (const lp of localList) {
+          if (!cloudIds.has(lp.id)) {
+            mergedById.set(lp.id, lp);
+            await saveProjectToCloud(user.uid, lp).catch(() => {});
+          }
+        }
+
+        const mergedList = Array.from(mergedById.values()).sort((a, b) =>
+          (b.createdAt || "").localeCompare(a.createdAt || "")
+        );
+        setSavedProjects(mergedList);
+        for (const mp of mergedList) {
+          await saveProjectToDb(mp).catch(() => {});
+        }
+
+        // Sync Brand Kit
+        const localKit = loadChannelBrandKit();
+        const cloudKit = cloudKitDoc?.payload ? parseCloudBrandKit(cloudKitDoc.payload) : null;
+        if (cloudKit) {
+          saveChannelBrandKit(cloudKit.brand, cloudKit.defaultTheme);
+          setHasSavedBrandKit(true);
+        } else if (localKit) {
+          await saveUserSettingToCloud(
+            user.uid,
+            "brand_kit",
+            buildBrandKitCloudPayload(localKit.brand, localKit.defaultTheme)
+          ).catch(() => {});
+        }
+
+        // Sync Studio Prefs
+        if (cloudPrefsDoc?.payload) {
+          const cp = cloudPrefsDoc.payload as Partial<StudioPreferencesPayload>;
+          if (typeof cp.topicInput === "string") setTopicInput(cp.topicInput);
+          if (typeof cp.slideCountMode === "string") setSlideCountMode(cp.slideCountMode);
+          if (typeof cp.customSlideCount === "number") {
+            setCustomSlideCount(Math.max(3, Math.min(120, cp.customSlideCount)));
+          }
+          if (typeof cp.styleMode === "string") setStyleMode(cp.styleMode);
+          if (typeof cp.formatStyle === "string") setFormatStyle(cp.formatStyle);
+          if (typeof cp.gradeLevel === "string") setGradeLevel(cp.gradeLevel);
+          if (typeof cp.accuracyMode === "string") setAccuracyMode(cp.accuracyMode);
+          if (typeof cp.includeVisualDiagrams === "boolean") {
+            setIncludeVisualDiagrams(cp.includeVisualDiagrams);
+          }
+          if (typeof cp.includeChallengeOutro === "boolean") {
+            setIncludeChallengeOutro(cp.includeChallengeOutro);
+          }
+          if (typeof cp.seriesCount === "number") {
+            setSeriesCount(Math.max(2, Math.min(8, cp.seriesCount)));
+          }
+          saveStudioPrefsLocal(cloudPrefsDoc.payload);
+        }
+
+        // Sync Active Draft if cloud draft is newer or current workspace is still default
+        const cloudDraftObj = cloudDraftDoc?.payload?.project as MathProject | undefined;
+        const cloudDraftUpdatedMs = Number(cloudDraftDoc?.payload?.updatedAtMs || 0);
+        const currentProj = latestProjectRef.current;
+        const isCurrentDefault =
+          currentProj.id === INITIAL_PROJECT.id && currentProj.title === INITIAL_PROJECT.title;
+        if (
+          cloudDraftObj &&
+          Array.isArray(cloudDraftObj.slides) &&
+          cloudDraftObj.slides.length > 0 &&
+          (isCurrentDefault || cloudDraftUpdatedMs > localDraftTimestampRef.current + 3000)
+        ) {
+          const restored: MathProject = {
+            ...cloudDraftObj,
+            brand: {
+              ...INITIAL_PROJECT.brand,
+              ...(cloudDraftObj.brand || {}),
+              audioSettings: {
+                ...INITIAL_PROJECT.brand.audioSettings,
+                ...(cloudDraftObj.brand?.audioSettings || {}),
+              },
+              overlaySettings: {
+                ...INITIAL_PROJECT.brand.overlaySettings,
+                ...(cloudDraftObj.brand?.overlaySettings || {}),
+              },
+              logoSettings: cloudDraftObj.brand?.logoSettings || INITIAL_PROJECT.brand.logoSettings,
+            },
+          };
+          setProject(restored);
+          await saveAutoDraft(restored).catch(() => {});
+        } else if (!isCurrentDefault) {
+          await saveUserSettingToCloud(
+            user.uid,
+            "active_draft",
+            buildActiveDraftCloudPayload(currentProj)
+          ).catch(() => {});
+        }
+
+        setLastSyncedAt(new Date().toISOString());
+        setNoticeMsg(`تم ربط حسابك (${user.email}) ومزامنة مشاريعك وإعداداتك بنجاح.`);
+      } catch (err) {
+        console.error("Cloud bootstrap sync error:", err);
+        setErrorMsg("تعذّرت مزامنة السحابة بالكامل. سيتم الحفظ محلياً وإعادة المحاولة.");
+      } finally {
+        setIsSyncingCloud(false);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  const handleSignInGoogle = async () => {
+    setErrorMsg(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("popup-closed-by-user")) return;
+      setErrorMsg("تعذّر تسجيل الدخول بحساب Google. تأكد من السماح بالنوافذ المنبثقة وحاول مجدداً.");
+    }
+  };
+
+  const handleSignOutGoogle = async () => {
+    try {
+      await signOut(auth);
+      cloudBootstrapUidRef.current = null;
+      setLastSyncedAt(null);
+      setNoticeMsg("تم تسجيل الخروج من الحساب السحابي.");
+    } catch {
+      setErrorMsg("تعذّر تسجيل الخروج.");
+    }
+  };
+
+  const handleSyncAllToCloud = async () => {
+    if (!cloudUser || !cloudUser.emailVerified) {
+      await handleSignInGoogle();
+      return;
+    }
+    setErrorMsg(null);
+    setIsSyncingCloud(true);
+    try {
+      await upsertUserProfile(cloudUser);
+      await saveProjectToCloud(cloudUser.uid, project);
+      for (const sp of savedProjects) {
+        if (sp.id !== project.id) {
+          await saveProjectToCloud(cloudUser.uid, sp);
+        }
+      }
+      const currentTheme = project.slides[activeSlideIndex]?.theme || project.slides[0]?.theme;
+      await saveUserSettingToCloud(
+        cloudUser.uid,
+        "brand_kit",
+        buildBrandKitCloudPayload(project.brand, currentTheme)
+      );
+      await saveUserSettingToCloud(
+        cloudUser.uid,
+        "active_draft",
+        buildActiveDraftCloudPayload(project)
+      );
+      setLastSyncedAt(new Date().toISOString());
+      setNoticeMsg(`تم حفظ ومزامنة جميع المشاريع والهوية والمسودة بحسابك (${cloudUser.email}).`);
+    } catch {
+      setErrorMsg("تعذّرت مزامنة بعض العناصر مع السحابة. حاول مجدداً.");
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  };
+
   const handleDeleteSavedProject = async (id: string) => {
     setSavedProjects((prev) => prev.filter((x) => x.id !== id));
     await deleteProjectFromDb(id);
+    if (cloudUser && cloudUser.emailVerified) {
+      await deleteProjectFromCloud(cloudUser.uid, id).catch(() => {});
+      setLastSyncedAt(new Date().toISOString());
+    }
   };
 
   const handleProblemImageUpload = (file: File | undefined) => {
@@ -399,7 +782,7 @@ export default function App() {
       (slideCountMode === "auto"
         ? "auto"
         : slideCountMode === "custom"
-          ? Math.max(3, Math.min(80, Number(customSlideCount) || 30))
+          ? Math.max(3, Math.min(120, Number(customSlideCount) || 30))
           : Number(slideCountMode) || 10);
 
     try {
@@ -433,7 +816,14 @@ export default function App() {
       setThumbSlideIndex(0);
       setThumbPreviewUrl(null);
       setExportedUrl(null);
-      setNoticeMsg(`تم توليد ${payload.slides.length} مشهداً بعنوان «${nextTitle}».`);
+      setSavedProjects((prev) => [nextProject, ...prev.filter((p) => p.id !== nextProject.id)]);
+      saveProjectToDb(nextProject).catch(() => {});
+      if (cloudUser && cloudUser.emailVerified) {
+        saveProjectToCloud(cloudUser.uid, nextProject)
+          .then(() => setLastSyncedAt(new Date().toISOString()))
+          .catch(() => {});
+      }
+      setNoticeMsg(`تم توليد وحفظ ${payload.slides.length} مشهداً بعنوان «${nextTitle}».`);
       setActiveScreen(window.innerWidth < 1024 ? "preview" : "editor");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "حدث خطأ أثناء التوليد.");
@@ -555,13 +945,13 @@ export default function App() {
       setErrorMsg("اكتب موضوع السلسلة أولاً لتوليد الحلقات المترابطة.");
       return;
     }
-    const count = Math.max(3, Math.min(5, seriesCount));
+    const count = Math.max(2, Math.min(8, seriesCount));
     const perEpisodeSlides =
       slideCountMode === "auto"
-        ? 8
+        ? 10
         : slideCountMode === "custom"
-          ? Math.max(4, Math.min(20, Number(customSlideCount) || 8))
-          : Math.max(4, Math.min(15, Number(slideCountMode) || 8));
+          ? Math.max(4, Math.min(30, Number(customSlideCount) || 10))
+          : Math.max(4, Math.min(30, Number(slideCountMode) || 10));
 
     setErrorMsg(null);
     setNoticeMsg(null);
@@ -590,6 +980,10 @@ export default function App() {
         };
         generatedProjects.push(epProject);
         await saveProjectToDb(epProject);
+        if (cloudUser && cloudUser.emailVerified) {
+          await saveProjectToCloud(cloudUser.uid, epProject).catch(() => {});
+          setLastSyncedAt(new Date().toISOString());
+        }
         setSavedProjects((prev) => [epProject, ...prev.filter((p) => p.id !== epProject.id)]);
       }
 
@@ -602,7 +996,7 @@ export default function App() {
         setThumbPreviewUrl(null);
         setExportedUrl(null);
         setNoticeMsg(
-          `تم توليد وحفظ سلسلة من ${generatedProjects.length} حلقات مترابطة في مكتبتك المحلية (بإمكانك التنقل بينها من القائمة الجانبية).`
+          `تم توليد وحفظ سلسلة من ${generatedProjects.length} حلقات مترابطة في مكتبتك${cloudUser ? " والسحابة" : " المحلية"} (بإمكانك التنقل بينها من القائمة الجانبية).`
         );
         setActiveScreen(window.innerWidth < 1024 ? "preview" : "editor");
       }
@@ -618,9 +1012,68 @@ export default function App() {
     }
   };
 
+  const handleExtendLesson = async (extraCount = 4) => {
+    if (isExtendingLesson || isGeneratingLesson) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsExtendingLesson(true);
+    try {
+      const outline = project.slides
+        .map(
+          (s, idx) =>
+            `(${idx + 1}) ${s.title || s.kicker}: ${s.mainExpression || ""}${s.secondaryExpression ? ` => ${s.secondaryExpression}` : ""}`
+        )
+        .join(" | ")
+        .slice(0, 1200);
+      const extendTopic = `تمديد مباشر ومتصل للدرس الحالي «${project.title}» بإضافة ${extraCount} مشاهد جديدة تبدأ مباشرة بعد المشهد الأخير بدون تكرار المقدمة. المشاهد الحالية: ${outline}`;
+      const extendPlan = [
+        `المطلوب: توليد ${extraCount} مشاهد تكميلية تمتد بسلاسة بعد آخر مشهد (${project.slides[project.slides.length - 1]?.title || ""})`,
+        `أكمل الشرح بمثال تطبيقي أعمق أو حالة خاصة مرتبطة بنفس الموضوع ثم تحقق سريع أو تمرين إضافي.`,
+        `لا تُكرّر العنوان الافتتاحي أو الخطوات السابقة؛ اجعل المشاهد امتداداً مباشراً للدرس.`,
+      ].join("\n");
+
+      const payload = await requestLessonGeneration(
+        extendTopic,
+        formatStyle,
+        Math.max(3, Math.min(12, extraCount)),
+        null,
+        extendPlan
+      );
+
+      if (payload.slides.length === 0) {
+        throw new Error("لم يتم استلام مشاهد إضافية للتمديد.");
+      }
+
+      const startIdx = project.slides.length;
+      const stampedExtras: MathSlide[] = payload.slides.map((s, i) => ({
+        ...s,
+        id: `slide-ext-${Date.now()}-${i}`,
+      }));
+
+      applySlidesWithHistory((prevSlides) => [...prevSlides, ...stampedExtras], false);
+      setActiveSlideIndex(startIdx);
+      setExportedUrl(null);
+      setNoticeMsg(`تم تمديد الدرس بإضافة ${stampedExtras.length} مشاهد متصلة بنجاح.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر تمديد الدرس.");
+    } finally {
+      setIsExtendingLesson(false);
+    }
+  };
+
   const handleImproveSlide = async (idx: number, mode: SlideImproveMode) => {
     const targetSlide = project.slides[idx];
     if (!targetSlide) return;
+
+    const lessonContext = {
+      slideIndex: idx,
+      totalSlides: project.slides.length,
+      projectDescription: project.description || "",
+      neighborOutline: project.slides.map(
+        (s, sIdx) =>
+          `مشهد ${sIdx + 1} [${s.layout}]: ${s.title || ""}${s.mainExpression ? ` (${s.mainExpression})` : ""}`
+      ),
+    };
 
     setErrorMsg(null);
     setNoticeMsg(null);
@@ -632,6 +1085,7 @@ export default function App() {
           slide: targetSlide,
           projectTitle: project.title,
           mode,
+          lessonContext,
         });
       } else {
         const res = await fetch("/api/improve-slide", {
@@ -641,6 +1095,7 @@ export default function App() {
             slide: targetSlide,
             projectTitle: project.title,
             mode,
+            lessonContext,
           }),
         });
         const rawText = await res.text();
@@ -1049,7 +1504,24 @@ export default function App() {
         : [project, ...savedProjects];
     setSavedProjects(updated);
     await saveProjectToDb(project);
-    setNoticeMsg("تم حفظ المشروع بالكامل (مع الصوت والشعار) في مكتبتك المحلية.");
+    if (cloudUser && cloudUser.emailVerified) {
+      setIsSyncingCloud(true);
+      try {
+        const res = await saveProjectToCloud(cloudUser.uid, project);
+        setLastSyncedAt(new Date().toISOString());
+        setNoticeMsg(
+          res.skippedOversizedCount > 0
+            ? `تم حفظ المشروع في حسابك (${cloudUser.email}) ومكتبتك المحلية (تم تخطي ${res.skippedOversizedCount} ملف صوتي كبير جداً للسحابة).`
+            : `تم حفظ المشروع بالكامل (مع الصوت والشعار) في حسابك (${cloudUser.email}) ومكتبتك المحلية.`
+        );
+      } catch {
+        setNoticeMsg("تم الحفظ محلياً، وتعذّر الوصول للسحابة مؤقتاً.");
+      } finally {
+        setIsSyncingCloud(false);
+      }
+    } else {
+      setNoticeMsg("تم حفظ المشروع بالكامل في مكتبتك المحلية (سجّل بحساب Google لمزامنته بالسحابة).");
+    }
   };
 
   const handleAvatarUpload = (file: File | undefined) => {
@@ -1085,7 +1557,18 @@ export default function App() {
     const saved = saveChannelBrandKit(project.brand, currentTheme);
     if (saved) {
       setHasSavedBrandKit(true);
-      setNoticeMsg("تم حفظ شعار القناة وألوانها والصوت كهوية دائمة للمشاريع القادمة.");
+      if (cloudUser && cloudUser.emailVerified) {
+        saveUserSettingToCloud(
+          cloudUser.uid,
+          "brand_kit",
+          buildBrandKitCloudPayload(project.brand, currentTheme)
+        )
+          .then(() => setLastSyncedAt(new Date().toISOString()))
+          .catch(() => {});
+        setNoticeMsg(`تم حفظ هوية القناة وألوانها والصوت في حسابك (${cloudUser.email}) وللمشاريع القادمة.`);
+      } else {
+        setNoticeMsg("تم حفظ شعار القناة وألوانها والصوت كهوية دائمة للمشاريع القادمة.");
+      }
     } else {
       setErrorMsg("تعذّر حفظ هوية القناة في الذاكرة المحلية.");
     }
@@ -1288,6 +1771,30 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            {authReady && (
+              cloudUser ? (
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarOpen(true)}
+                  title={`مسجل بحساب ${cloudUser.email || ""}`}
+                  className="min-h-[38px] lg:min-h-[40px] flex items-center gap-1.5 px-2.5 sm:px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 max-w-[165px]"
+                >
+                  <Cloud className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span dir="ltr" className="truncate">
+                    {isSyncingCloud ? "مزامنة..." : (cloudUser.email || "محفوظ")}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSignInGoogle}
+                  className="min-h-[38px] lg:min-h-[40px] flex items-center gap-1.5 px-2.5 sm:px-3 rounded-xl border border-sky-200 bg-sky-50 text-[#0284C7] text-xs font-bold hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>حفظ بالإيميل</span>
+                </button>
+              )
+            )}
             <button
               type="button"
               onClick={handleExportVideo}
@@ -1316,8 +1823,23 @@ export default function App() {
           setNoticeMsg(`تم فتح القالب «${preset.title}».`);
         }}
         onLoadSaved={(sp) => {
-          setProject({
+          const healedSlides = sp.slides.map((s) =>
+            s.layout === "animated_diagram" &&
+            detectAnimatedDiagramContextMismatch({
+              title: s.title,
+              kicker: s.kicker,
+              mainExpression: s.mainExpression,
+              secondaryExpression: s.secondaryExpression,
+              narration: s.narration,
+              steps: s.steps,
+              animatedDiagram: s.visualData?.animatedDiagram,
+            }).mismatch
+              ? autoFixSlide(s)
+              : s
+          );
+          const loadedProject: MathProject = {
             ...sp,
+            slides: healedSlides,
             brand: {
               ...project.brand,
               ...sp.brand,
@@ -1326,12 +1848,32 @@ export default function App() {
               notationMode: sp.brand?.notationMode || project.brand.notationMode,
               logoSettings: sp.brand?.logoSettings || project.brand.logoSettings,
             },
-          });
+          };
+          setProject(loadedProject);
           resetHistory();
           setActiveSlideIndex(0);
           setExportedUrl(null);
           setActiveScreen("editor");
           setNoticeMsg(`تم تحميل المشروع «${sp.title}».`);
+
+          const needsCloudMedia =
+            cloudUser &&
+            cloudUser.emailVerified &&
+            !hydratedMediaIdsRef.current.has(sp.id) &&
+            (loadedProject.slides.some((s) => !s.audioBase64) || !loadedProject.brand.audioSettings?.customMusicBase64);
+
+          if (needsCloudMedia && cloudUser) {
+            hydratedMediaIdsRef.current.add(sp.id);
+            hydrateProjectMediaFromCloud(cloudUser.uid, loadedProject)
+              .then((hydrated) => {
+                setProject((curr) => (curr.id === hydrated.id ? hydrated : curr));
+                setSavedProjects((prev) =>
+                  prev.map((item) => (item.id === hydrated.id ? hydrated : item))
+                );
+                saveProjectToDb(hydrated).catch(() => {});
+              })
+              .catch(() => {});
+          }
         }}
         onDeleteSaved={handleDeleteSavedProject}
         onSaveCurrent={handleSaveToLibrary}
@@ -1349,6 +1891,21 @@ export default function App() {
         onLoadBrandKit={handleLoadBrandKit}
         onBalancePacing={handleBalancePacing}
         onCopyPublishingPack={handleCopyPublishingPack}
+        cloudUser={
+          cloudUser
+            ? {
+                email: cloudUser.email,
+                displayName: cloudUser.displayName,
+                photoURL: cloudUser.photoURL,
+              }
+            : null
+        }
+        authReady={authReady}
+        isSyncingCloud={isSyncingCloud}
+        lastSyncedAt={lastSyncedAt}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOutGoogle={handleSignOutGoogle}
+        onSyncAllToCloud={handleSyncAllToCloud}
       />
 
       {/* Main Content Area */}
@@ -1801,6 +2358,7 @@ export default function App() {
                         <option value="30">30 مشهداً</option>
                         <option value="40">40 مشهداً</option>
                         <option value="50">50 مشهداً</option>
+                        <option value="80">80 مشهداً</option>
                         <option value="custom">عدد مخصص...</option>
                       </select>
                     </div>
@@ -1844,15 +2402,15 @@ export default function App() {
                   {slideCountMode === "custom" && (
                     <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
                       <label htmlFor="custom-slide-count" className="font-semibold text-slate-700">
-                        اكتب عدد المشاهد المطلوب (من 3 إلى 80):
+                        اكتب عدد المشاهد المطلوب (من 3 إلى 120):
                       </label>
                       <input
                         id="custom-slide-count"
                         type="number"
                         min={3}
-                        max={80}
+                        max={120}
                         value={customSlideCount}
-                        onChange={(e) => setCustomSlideCount(Math.max(3, Math.min(80, Number(e.target.value) || 3)))}
+                        onChange={(e) => setCustomSlideCount(Math.max(3, Math.min(120, Number(e.target.value) || 3)))}
                         className="w-24 min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-center font-mono-num font-bold"
                       />
                     </div>
@@ -1904,9 +2462,12 @@ export default function App() {
                         aria-label="عدد حلقات السلسلة"
                         className="min-h-[38px] px-2 text-xs font-bold rounded-lg bg-white border border-slate-200 font-mono-num"
                       >
+                        <option value={2}>حلقتان</option>
                         <option value={3}>3 حلقات</option>
                         <option value={4}>4 حلقات</option>
                         <option value={5}>5 حلقات</option>
+                        <option value={6}>6 حلقات</option>
+                        <option value={8}>8 حلقات</option>
                       </select>
                       <button
                         type="button"
@@ -2023,6 +2584,8 @@ export default function App() {
                   onAutoFixAllSlides={handleAutoFixAllSlides}
                   onUnifyTheme={handleUnifyTheme}
                   onBalancePacing={handleBalancePacing}
+                  onExtendLesson={handleExtendLesson}
+                  isExtendingLesson={isExtendingLesson}
                 />
               </div>
             )}

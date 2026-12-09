@@ -1,5 +1,19 @@
 import { useRef, useState } from "react";
-import { BookOpen, Copy, Download, Mic, Palette, Save, Trash2, Upload, X } from "lucide-react";
+import {
+  BookOpen,
+  Cloud,
+  Copy,
+  Download,
+  LogIn,
+  LogOut,
+  Mic,
+  Palette,
+  RefreshCw,
+  Save,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { CUSTOM_THEME_PRESETS } from "../engine/themePalette";
 import { EXTRA_PRESETS } from "../presets";
 import type { MathProject, NotationMode, TemplateCategory, VoiceName } from "../types";
@@ -29,6 +43,13 @@ interface StudioSidebarProps {
   onLoadBrandKit?: () => void;
   onBalancePacing?: () => void;
   onCopyPublishingPack?: () => void;
+  cloudUser?: { email: string | null; displayName: string | null; photoURL: string | null } | null;
+  authReady?: boolean;
+  isSyncingCloud?: boolean;
+  lastSyncedAt?: string | null;
+  onSignInGoogle?: () => void;
+  onSignOutGoogle?: () => void;
+  onSyncAllToCloud?: () => void;
 }
 
 const CATEGORY_TABS: { value: CategoryFilter; label: string }[] = [
@@ -68,6 +89,13 @@ export function StudioSidebar({
   onLoadBrandKit,
   onBalancePacing,
   onCopyPublishingPack,
+  cloudUser,
+  authReady,
+  isSyncingCloud,
+  lastSyncedAt,
+  onSignInGoogle,
+  onSignOutGoogle,
+  onSyncAllToCloud,
 }: StudioSidebarProps) {
   const [section, setSection] = useState<SidebarSection>("presets");
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
@@ -130,6 +158,81 @@ export function StudioSidebar({
             رموز (س، ١)
           </button>
         </div>
+
+        {/* Cloud Account & Email Sync Card */}
+        {authReady && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 flex flex-col gap-2">
+            {cloudUser ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-7 h-7 rounded-full bg-[#0F172A] text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                      {(cloudUser.displayName || cloudUser.email || "U").slice(0, 1).toUpperCase()}
+                    </div>
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-[11px] font-bold text-slate-900 truncate">
+                        {cloudUser.displayName || "حساب Google"}
+                      </span>
+                      <span dir="ltr" className="text-[10px] text-slate-500 truncate text-right">
+                        {cloudUser.email}
+                      </span>
+                    </div>
+                  </div>
+                  {onSignOutGoogle && (
+                    <button
+                      type="button"
+                      onClick={onSignOutGoogle}
+                      title="تسجيل الخروج"
+                      aria-label="تسجيل الخروج"
+                      className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600 shrink-0"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold text-emerald-700 flex items-center gap-1 truncate">
+                    <Cloud className="w-3 h-3 shrink-0" />
+                    <span>
+                      {isSyncingCloud
+                        ? "جارٍ الحفظ بالسحابة..."
+                        : lastSyncedAt
+                          ? `محفوظ بالإيميل (${new Date(lastSyncedAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })})`
+                          : "الحفظ التلقائي بالإيميل مفعّل"}
+                    </span>
+                  </span>
+                  {onSyncAllToCloud && (
+                    <button
+                      type="button"
+                      disabled={isSyncingCloud}
+                      onClick={onSyncAllToCloud}
+                      className="min-h-[28px] px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50 flex items-center gap-1 shrink-0"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isSyncingCloud ? "animate-spin" : ""}`} />
+                      <span>مزامنة الكل</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-700 leading-snug">
+                  اربط بريدك الإلكتروني لحفظ كل المشاريع والصوت والهوية بالسحابة تلقائياً
+                </span>
+                {onSignInGoogle && (
+                  <button
+                    type="button"
+                    onClick={onSignInGoogle}
+                    className="w-full min-h-[36px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0284C7] text-white text-xs font-bold hover:bg-sky-700 transition-colors"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>تسجيل الدخول بحساب Google</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Sidebar Section Tabs */}

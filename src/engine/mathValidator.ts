@@ -1,17 +1,20 @@
-import { ANIMATED_DIAGRAM_PRESETS, evaluateMathExpr } from "./animatedDiagram";
+import {
+  detectAnimatedDiagramContextMismatch,
+  evaluateMathExpr,
+} from "./animatedDiagram.ts";
 import {
   buildLongDivisionDataObject,
   extractDivisionOperandsFromExpr,
-} from "./longDivisionTimeline";
+} from "./longDivisionTimeline.ts";
 import {
   buildSticksMathDataObject,
   extractSticksOperandsFromExpr,
-} from "./sticksMathTimeline";
+} from "./sticksMathTimeline.ts";
 import {
   buildVerticalArithmeticDataObject,
   extractVerticalOperands,
-} from "./verticalArithmeticTimeline";
-import type { MathSlide } from "../types";
+} from "./verticalArithmeticTimeline.ts";
+import type { MathSlide } from "../types.ts";
 
 export interface SlideValidationIssue {
   severity: "warn" | "error";
@@ -463,7 +466,22 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
 
   if (slide.layout === "animated_diagram") {
     const diag = vd.animatedDiagram;
-    if (!diag) {
+    const mismatch = detectAnimatedDiagramContextMismatch({
+      title: slide.title,
+      kicker: slide.kicker,
+      mainExpression: slide.mainExpression,
+      secondaryExpression: slide.secondaryExpression,
+      narration: slide.narration,
+      steps: slide.steps,
+      animatedDiagram: diag,
+    });
+    if (mismatch.mismatch) {
+      issues.push({
+        severity: "error",
+        message: `${mismatch.reason || "الرسم البياني لا يطابق موضوع المشهد."} اضغط «إصلاح» لتحويله للتخطيط المناسب.`,
+        fixable: true,
+      });
+    } else if (!diag) {
       issues.push({
         severity: "error",
         message: "بيانات الرسم المتحرك مفقودة.",
@@ -557,99 +575,186 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
     if (parsed) {
       vd.numerator = Math.max(0, Math.min(24, parsed.n));
       vd.denominator = Math.max(1, Math.min(24, parsed.d));
-    } else {
-      const den = Math.max(1, Math.min(24, Math.round(vd.denominator || 4)));
+    } else if (Number.isFinite(vd.denominator) && Number(vd.denominator) >= 1) {
+      const den = Math.max(1, Math.min(24, Math.round(vd.denominator!)));
       const num = Math.max(0, Math.min(den, Math.round(vd.numerator ?? 1)));
       vd.denominator = den;
       vd.numerator = num;
+    } else {
+      delete vd.numerator;
+      delete vd.denominator;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
     }
   }
 
   if (slide.layout === "right_triangle") {
-    const sideA = vd.sideA?.trim() || "3";
-    const sideB = vd.sideB?.trim() || "4";
+    const sideA = vd.sideA?.trim() || "";
+    const sideB = vd.sideB?.trim() || "";
+    let sideC = vd.sideC?.trim() || "";
+    if (!sideA && !sideB && !sideC) {
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     const a = parsePlainNumber(sideA);
     const b = parsePlainNumber(sideB);
-    let sideC = vd.sideC?.trim() || "?";
     if (a !== null && b !== null && a > 0 && b > 0) {
       const c = parsePlainNumber(sideC);
       if (c === null || Math.abs(a * a + b * b - c * c) > 0.15) {
         sideC = String(Math.round(Math.hypot(a, b) * 100) / 100);
       }
     }
-    vd.sideA = sideA;
-    vd.sideB = sideB;
-    vd.sideC = sideC;
+    vd.sideA = sideA || "a";
+    vd.sideB = sideB || "b";
+    vd.sideC = sideC || "c";
   }
 
   if (slide.layout === "equation_morph") {
     if (!vd.morphStages || vd.morphStages.length < 2) {
-      vd.morphStages = [
-        {
-          expr: slide.mainExpression || "x + 3 = 8",
-          movingToken: "+3",
-          toToken: "-3",
-          motionType: "flip_sign",
-          note: "ننقل للطرف الآخر",
-        },
-        {
-          expr: slide.secondaryExpression || "x = 5",
-          note: slide.badgeText || "النتيجة النهائية",
-        },
-      ];
+      if (slide.mainExpression && slide.secondaryExpression && slide.secondaryExpression !== slide.mainExpression) {
+        vd.morphStages = [
+          {
+            expr: slide.mainExpression,
+            movingToken: slide.accentPart || "",
+            toToken: "",
+            motionType: "cross_equals",
+            note: slide.title || "نطبّق الخطوة التالية",
+          },
+          {
+            expr: slide.secondaryExpression,
+            note: slide.badgeText || "النتيجة النهائية",
+          },
+        ];
+      } else {
+        delete vd.morphStages;
+        return {
+          ...slide,
+          layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+          visualData: vd,
+        };
+      }
     }
   }
 
   if (slide.layout === "live_solve") {
     if (!vd.liveSolveQuestion?.trim()) {
-      vd.liveSolveQuestion = slide.mainExpression || slide.title || "حل المعادلة";
+      vd.liveSolveQuestion = slide.mainExpression || slide.title || "";
     }
     if (!vd.liveSolveSteps || vd.liveSolveSteps.length < 2) {
-      vd.liveSolveSteps = [
-        {
-          expr: slide.mainExpression || "2x + 4 = 14",
-          propertyLabel: "كتابة المعطى",
-          accentPart: slide.accentPart || "",
-          crossOutPart: slide.crossOutPart || "",
-        },
-        {
-          expr: slide.secondaryExpression || "x = 5",
-          propertyLabel: slide.badgeText || "الوصول للنتيجة النهائية",
-          isFinalAnswer: true,
-        },
-      ];
+      if (slide.steps && slide.steps.length >= 2) {
+        vd.liveSolveSteps = slide.steps.map((st, idx, arr) => ({
+          expr: st.expr,
+          propertyLabel: st.note,
+          note: st.note,
+          isFinalAnswer: idx === arr.length - 1,
+        }));
+      } else if (
+        slide.mainExpression &&
+        slide.secondaryExpression &&
+        slide.secondaryExpression !== slide.mainExpression
+      ) {
+        vd.liveSolveSteps = [
+          {
+            expr: slide.mainExpression,
+            propertyLabel: slide.title || "المعطى",
+            accentPart: slide.accentPart || "",
+            crossOutPart: slide.crossOutPart || "",
+          },
+          {
+            expr: slide.secondaryExpression,
+            propertyLabel: slide.badgeText || "الناتج النهائي",
+            isFinalAnswer: true,
+          },
+        ];
+      } else {
+        delete vd.liveSolveQuestion;
+        delete vd.liveSolveSteps;
+        return { ...slide, layout: "step_equation", visualData: vd };
+      }
     }
   }
 
   if (slide.layout === "long_division") {
-    const fromExpr = extractDivisionOperandsFromExpr(slide.mainExpression);
-    const dividend = vd.longDivision?.dividend?.trim() || fromExpr?.dividend || "852";
-    const divisor = vd.longDivision?.divisor?.trim() || fromExpr?.divisor || "4";
+    const fromExpr =
+      extractDivisionOperandsFromExpr(slide.mainExpression || "") ||
+      extractDivisionOperandsFromExpr(slide.secondaryExpression || "") ||
+      extractDivisionOperandsFromExpr(slide.narration || "");
+    const dividend = vd.longDivision?.dividend?.trim() || fromExpr?.dividend || "";
+    const divisor = vd.longDivision?.divisor?.trim() || fromExpr?.divisor || "";
+    if (!dividend || !divisor || Number(divisor) === 0) {
+      delete vd.longDivision;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     vd.longDivision = buildLongDivisionDataObject(dividend, divisor);
   }
 
   if (slide.layout === "vertical_arithmetic") {
-    const fromExpr = extractVerticalOperands(slide.mainExpression);
-    const op = vd.verticalArithmetic?.op || fromExpr?.op || "add";
-    const opA = vd.verticalArithmetic?.operandA?.trim() || fromExpr?.operandA || (op === "sub" ? "502" : "487");
-    const opB = vd.verticalArithmetic?.operandB?.trim() || fromExpr?.operandB || (op === "sub" ? "187" : "365");
+    const fromExpr =
+      extractVerticalOperands(slide.mainExpression || "") ||
+      extractVerticalOperands(slide.secondaryExpression || "");
+    const op = vd.verticalArithmetic?.op || fromExpr?.op;
+    const opA = vd.verticalArithmetic?.operandA?.trim() || fromExpr?.operandA || "";
+    const opB = vd.verticalArithmetic?.operandB?.trim() || fromExpr?.operandB || "";
+    if (!op || !opA || !opB) {
+      delete vd.verticalArithmetic;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     vd.verticalArithmetic = buildVerticalArithmeticDataObject(op, opA, opB);
   }
 
   if (slide.layout === "sticks_math") {
-    const fromExpr = extractSticksOperandsFromExpr(slide.mainExpression);
+    const fromExpr =
+      extractSticksOperandsFromExpr(slide.mainExpression || "") ||
+      extractSticksOperandsFromExpr(slide.secondaryExpression || "");
     const op = vd.sticksMath?.op || fromExpr?.op || "mul";
     const mode = vd.sticksMath?.mode || (op === "add" || op === "sub" ? "counting_ops" : "japanese_multiply");
-    const opA = vd.sticksMath?.operandA?.trim() || fromExpr?.operandA || (mode === "counting_ops" ? "8" : "21");
-    const opB = vd.sticksMath?.operandB?.trim() || fromExpr?.operandB || (mode === "counting_ops" ? "3" : "13");
+    const opA = vd.sticksMath?.operandA?.trim() || fromExpr?.operandA || "";
+    const opB = vd.sticksMath?.operandB?.trim() || fromExpr?.operandB || "";
+    if (!opA || !opB) {
+      delete vd.sticksMath;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     vd.sticksMath = buildSticksMathDataObject(mode, opA, opB, op);
   }
 
   if (slide.layout === "area_model") {
-    const tA = vd.topLabelA?.trim() || "10";
-    const tB = vd.topLabelB?.trim() || "4";
-    const sA = vd.sideLabelA?.trim() || "10";
-    const sB = vd.sideLabelB?.trim() || "2";
+    const tA = vd.topLabelA?.trim() || "";
+    const tB = vd.topLabelB?.trim() || "";
+    const sA = vd.sideLabelA?.trim() || tA;
+    const sB = vd.sideLabelB?.trim() || "";
+    if (!tA || !tB || !sA || !sB) {
+      delete vd.topLabelA;
+      delete vd.topLabelB;
+      delete vd.sideLabelA;
+      delete vd.sideLabelB;
+      delete vd.topLeft;
+      delete vd.topRight;
+      delete vd.bottomLeft;
+      delete vd.bottomRight;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     const nTA = parsePlainNumber(tA);
     const nTB = parsePlainNumber(tB);
     const nSA = parsePlainNumber(sA);
@@ -677,9 +782,17 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
   }
 
   if (slide.layout === "number_line") {
+    const hasBounds = Number.isFinite(vd.lineMin) && Number.isFinite(vd.lineMax);
+    const marker = Number.isFinite(vd.markerValue) ? Number(vd.markerValue) : undefined;
+    if (!hasBounds && marker === undefined) {
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     let minV = Number.isFinite(vd.lineMin) ? Number(vd.lineMin) : 0;
     let maxV = Number.isFinite(vd.lineMax) ? Number(vd.lineMax) : 10;
-    const marker = Number.isFinite(vd.markerValue) ? Number(vd.markerValue) : undefined;
     if (!isValidBoundPair(minV, maxV)) {
       if (marker !== undefined) {
         minV = Math.floor(marker - 3);
@@ -701,33 +814,120 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
   }
 
   if (slide.layout === "split_compare") {
+    const shortcut = vd.shortcutLine?.trim() || slide.secondaryExpression?.trim() || "";
+    const hasLines = Boolean(vd.traditionalLines && vd.traditionalLines.length > 0);
+    if (!hasLines && !shortcut) {
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     vd.traditionalLabel = vd.traditionalLabel?.trim() || "الطريقة التقليدية";
-    vd.shortcutLabel = vd.shortcutLabel?.trim() || "الطريقة الذهنية السريعة";
-    vd.traditionalLines =
-      vd.traditionalLines && vd.traditionalLines.length > 0
-        ? vd.traditionalLines
-        : ["الخطوة الأولى...", "الخطوة الثانية..."];
-    vd.shortcutLine = vd.shortcutLine?.trim() || slide.mainExpression || "الحل السريع";
+    vd.shortcutLabel = vd.shortcutLabel?.trim() || "الطريقة المختصرة";
+    vd.traditionalLines = hasLines
+      ? vd.traditionalLines
+      : [slide.mainExpression || "الخطوات التفصيلية"];
+    vd.shortcutLine = shortcut || slide.mainExpression || "الحل السريع";
   }
 
   if (slide.layout === "find_mistake") {
-    const steps =
-      slide.steps && slide.steps.length >= 2
-        ? slide.steps
-        : [
-            { expr: slide.mainExpression || "2(x + 3)", note: "المعطى" },
-            { expr: "2x + 3", note: "فك القوس" },
-          ];
-    const safeIdx = Math.max(0, Math.min(steps.length - 1, vd.mistakeLineIndex ?? 1));
+    if (!slide.steps || slide.steps.length < 2) {
+      if (
+        slide.mainExpression &&
+        slide.secondaryExpression &&
+        slide.secondaryExpression !== slide.mainExpression
+      ) {
+        const steps = [
+          { expr: slide.mainExpression, note: "المعطى" },
+          { expr: slide.secondaryExpression, note: "الخطوة موضع المراجعة" },
+        ];
+        vd.mistakeLineIndex = 1;
+        vd.correctionText = vd.correctionText?.trim() || "راجع هذه الخطوة بدقة";
+        return { ...slide, steps, visualData: vd };
+      }
+      return { ...slide, layout: "step_equation", visualData: vd };
+    }
+    const safeIdx = Math.max(0, Math.min(slide.steps.length - 1, vd.mistakeLineIndex ?? 1));
     vd.mistakeLineIndex = safeIdx;
     vd.correctionText = vd.correctionText?.trim() || "يجب تطبيق العملية على جميع الحدود";
-    return { ...slide, steps, visualData: vd };
+    return { ...slide, visualData: vd };
   }
 
   if (slide.layout === "animated_diagram") {
-    const base = vd.animatedDiagram
-      ? { ...vd.animatedDiagram }
-      : JSON.parse(JSON.stringify(ANIMATED_DIAGRAM_PRESETS[0].data));
+    const mismatch = detectAnimatedDiagramContextMismatch({
+      title: slide.title,
+      kicker: slide.kicker,
+      mainExpression: slide.mainExpression,
+      secondaryExpression: slide.secondaryExpression,
+      narration: slide.narration,
+      steps: slide.steps,
+      animatedDiagram: vd.animatedDiagram,
+    });
+    if (mismatch.mismatch) {
+      delete vd.animatedDiagram;
+      if (mismatch.recovery === "long_division") {
+        const fromExpr =
+          extractDivisionOperandsFromExpr(slide.mainExpression) ||
+          extractDivisionOperandsFromExpr(slide.secondaryExpression) ||
+          extractDivisionOperandsFromExpr(slide.narration);
+        if (fromExpr) {
+          vd.longDivision = buildLongDivisionDataObject(fromExpr.dividend, fromExpr.divisor);
+          return { ...slide, layout: "long_division", visualData: vd };
+        }
+        return {
+          ...slide,
+          layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+          visualData: vd,
+        };
+      }
+      if (mismatch.recovery === "vertical_arithmetic") {
+        const fromExpr =
+          extractVerticalOperands(slide.mainExpression) ||
+          extractVerticalOperands(slide.secondaryExpression);
+        if (fromExpr) {
+          vd.verticalArithmetic = buildVerticalArithmeticDataObject(
+            fromExpr.op,
+            fromExpr.operandA,
+            fromExpr.operandB
+          );
+          return { ...slide, layout: "vertical_arithmetic", visualData: vd };
+        }
+        return {
+          ...slide,
+          layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+          visualData: vd,
+        };
+      }
+      if (mismatch.recovery === "division_four_steps") {
+        const nextSteps =
+          slide.steps && slide.steps.length >= 2
+            ? slide.steps
+            : [
+                { expr: "1.\\; \\div", note: "اقسم" },
+                { expr: "2.\\; \\times", note: "اضرب" },
+                { expr: "3.\\; -", note: "اطرح" },
+                { expr: "4.\\; \\downarrow", note: "أنزل الرقم التالي" },
+              ];
+        return { ...slide, layout: "steps_list", steps: nextSteps, visualData: vd };
+      }
+      if (mismatch.recovery === "steps_list") {
+        return { ...slide, layout: "steps_list", visualData: vd };
+      }
+      return { ...slide, layout: "step_equation", visualData: vd };
+    }
+
+    const base = vd.animatedDiagram ? { ...vd.animatedDiagram } : null;
+    const hasFunctions = Boolean(base?.functions && base.functions.length > 0);
+    const hasElements = Boolean(base?.elements && base.elements.length > 0);
+    if (!base || (!hasFunctions && !hasElements)) {
+      delete vd.animatedDiagram;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     if (!isValidBoundPair(base.xMin, base.xMax)) {
       base.xMin = -4;
       base.xMax = 4;
@@ -740,17 +940,15 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
   }
 
   if (slide.layout === "geometry_angles") {
-    const ga = vd.geometryAngles ? { ...vd.geometryAngles } : {
-      mode: "triangle_angles" as const,
-      angleA: "65°",
-      angleB: "45°",
-      angleC: "70°",
-      labelA: "α",
-      labelB: "β",
-      labelC: "γ",
-      highlightIndex: 2,
-      ruleNote: "مجموع زوايا المثلث = 180°",
-    };
+    const ga = vd.geometryAngles ? { ...vd.geometryAngles } : null;
+    if (!ga || (!ga.angleA?.trim() && !ga.angleB?.trim() && !ga.angleC?.trim() && !ga.radiusLabel?.trim())) {
+      delete vd.geometryAngles;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     if (ga.mode === "triangle_angles") {
       const parseDeg = (raw?: string) => parsePlainNumber((raw || "").replace(/[°\s]/g, ""));
       const a = parseDeg(ga.angleA);
@@ -766,15 +964,24 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
   }
 
   if (slide.layout === "venn_sets") {
+    const vs = vd.vennSets;
+    if (!vs || (!vs.onlyA?.trim() && !vs.intersection?.trim() && !vs.onlyB?.trim())) {
+      delete vd.vennSets;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     vd.vennSets = {
-      labelA: vd.vennSets?.labelA?.trim() || "المجموعة A",
-      labelB: vd.vennSets?.labelB?.trim() || "المجموعة B",
-      onlyA: vd.vennSets?.onlyA?.trim() || "12",
-      intersection: vd.vennSets?.intersection?.trim() || "5",
-      onlyB: vd.vennSets?.onlyB?.trim() || "8",
-      outside: vd.vennSets?.outside?.trim() || "",
-      universalLabel: vd.vennSets?.universalLabel?.trim() || "U",
-      highlightZone: vd.vennSets?.highlightZone || "intersection",
+      labelA: vs.labelA?.trim() || "A",
+      labelB: vs.labelB?.trim() || "B",
+      onlyA: vs.onlyA?.trim() || "0",
+      intersection: vs.intersection?.trim() || "0",
+      onlyB: vs.onlyB?.trim() || "0",
+      outside: vs.outside?.trim() || "",
+      universalLabel: vs.universalLabel?.trim() || "U",
+      highlightZone: vs.highlightZone || "intersection",
     };
   }
 
@@ -789,15 +996,23 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
         ? existingTerms
         : exprParts.length >= 3
           ? exprParts.slice(0, 6)
-          : ["2", "5", "8", "11", "?"];
+          : [];
+    if (terms.length < 3) {
+      delete vd.sequencePattern;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     vd.sequencePattern = {
       terms,
       stepRules:
         vd.sequencePattern?.stepRules && vd.sequencePattern.stepRules.length > 0
           ? vd.sequencePattern.stepRules
-          : Array.from({ length: Math.max(1, terms.length - 1) }, () => "+3"),
-      revealedLast: vd.sequencePattern?.revealedLast?.trim() || "14",
-      ruleSummary: vd.sequencePattern?.ruleSummary?.trim() || "نمط منتظم خطوة بخطوة",
+          : [],
+      revealedLast: vd.sequencePattern?.revealedLast?.trim() || slide.secondaryExpression || "",
+      ruleSummary: vd.sequencePattern?.ruleSummary?.trim() || slide.title || "",
     };
   }
 

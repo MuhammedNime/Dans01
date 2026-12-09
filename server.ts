@@ -9,6 +9,7 @@ import {
   buildImproveSlidePrompt,
   buildLessonPrompt,
   buildPlanChatPrompt,
+  type ImproveSlideLessonContext,
   isRotatableKeyErrorText,
   isTransientErrorText,
   LESSON_SYSTEM_INSTRUCTION,
@@ -21,6 +22,8 @@ import {
   slideItemSchema,
   splitTextForTtsChunks,
 } from "./src/engine/lessonSchema.ts";
+import { autoFixAllSlides, autoFixSlide } from "./src/engine/mathValidator.ts";
+import type { MathSlide } from "./src/types.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -94,7 +97,9 @@ async function runWithServerKeyRotation<T>(
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
       markServerKeyFailure(key, msg);
-      if (!isRotatableKeyErrorText(msg)) {
+      // Do not burn multiple full-timeout cycles rotating keys on DEADLINE_EXCEEDED;
+      // bubble immediately so model fallback can run right away.
+      if (msg.includes("DEADLINE_EXCEEDED") || !isRotatableKeyErrorText(msg)) {
         throw err;
       }
     }
@@ -247,7 +252,7 @@ async function startServer() {
         rawSlideCountParam === 0 ||
         rawSlideCountParam === "unlimited";
       const slideCountRaw = Number(rawSlideCountParam) || 10;
-      const slideCount = isAutoSlideCount ? 0 : Math.min(80, Math.max(3, slideCountRaw));
+      const slideCount = isAutoSlideCount ? 0 : Math.min(120, Math.max(3, slideCountRaw));
       const aspectRatio = ["9:16", "16:9", "1:1"].includes(String(req.body?.aspectRatio))
         ? String(req.body.aspectRatio)
         : "9:16";
@@ -299,8 +304,8 @@ async function startServer() {
 
       const isLargeLesson = isAutoSlideCount || slideCount > 15;
       const isDeep = accuracyMode === "deep";
-      const primaryTimeoutMs = isLargeLesson || isDeep ? 70000 : hasImage ? 38000 : 32000;
-      const fallbackTimeoutMs = isLargeLesson || isDeep ? 80000 : 50000;
+      const primaryTimeoutMs = isLargeLesson ? 52000 : isDeep ? 42000 : hasImage ? 36000 : 30000;
+      const fallbackTimeoutMs = isLargeLesson ? 55000 : 38000;
 
       const invokeLessonModel = async (
         model: string,
@@ -312,20 +317,32 @@ async function startServer() {
           const startedAt = Date.now();
           const ai = createServerAiClient(apiKey);
           const executeCall = async (withSchema: boolean) => {
-            const callPromise = ai.models.generateContent({
-              model,
-              contents: contentsPayload,
-              config: {
-                systemInstruction: LESSON_SYSTEM_INSTRUCTION,
-                responseMimeType: "application/json",
-                ...(withSchema ? { responseSchema: lessonResponseSchema as Record<string, unknown> } : {}),
-                ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
-              },
-            });
-            const timeoutPromise = new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
-            );
-            return Promise.race([callPromise, timeoutPromise]);
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            try {
+              const callPromise = ai.models.generateContent({
+                model,
+                contents: contentsPayload,
+                config: {
+                  abortSignal: controller.signal,
+                  systemInstruction: LESSON_SYSTEM_INSTRUCTION,
+                  responseMimeType: "application/json",
+                  ...(withSchema ? { responseSchema: lessonResponseSchema as Record<string, unknown> } : {}),
+                  ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+                },
+              });
+              const timeoutPromise = new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
+              );
+              return await Promise.race([callPromise, timeoutPromise]);
+            } catch (err) {
+              if (controller.signal.aborted) {
+                throw new Error("DEADLINE_EXCEEDED: Model request timed out");
+              }
+              throw err;
+            } finally {
+              clearTimeout(timer);
+            }
           };
 
           try {
@@ -379,7 +396,10 @@ async function startServer() {
       }
 
       const { parsed, rawSlides } = generated;
-      const slides = rawSlides.map((s: Record<string, unknown>, idx: number) => normalizeSlidePayload(s, idx));
+      const normalizedSlides = rawSlides
+        .map((s: Record<string, unknown>, idx: number) => normalizeSlidePayload(s, idx))
+        .filter((s) => Boolean(s.title || s.mainExpression || s.narration || s.steps.length > 0));
+      const slides = autoFixAllSlides(normalizedSlides as unknown as MathSlide[]);
 
       if (slides.length === 0) {
         return res.status(502).json({ error: "لم يُرجع النموذج أي مشاهد صالحة. يرجى المحاولة مجدداً." });
@@ -402,6 +422,22 @@ async function startServer() {
       const slide = req.body?.slide && typeof req.body.slide === "object" ? (req.body.slide as Record<string, unknown>) : null;
       const projectTitle = typeof req.body?.projectTitle === "string" ? req.body.projectTitle.trim().slice(0, 200) : "";
       const mode = typeof req.body?.mode === "string" ? req.body.mode : "expand_steps";
+      const rawCtx = req.body?.lessonContext && typeof req.body.lessonContext === "object"
+        ? (req.body.lessonContext as Record<string, unknown>)
+        : undefined;
+      const lessonContext: ImproveSlideLessonContext | undefined = rawCtx
+        ? {
+            slideIndex: typeof rawCtx.slideIndex === "number" ? rawCtx.slideIndex : undefined,
+            totalSlides: typeof rawCtx.totalSlides === "number" ? rawCtx.totalSlides : undefined,
+            projectDescription:
+              typeof rawCtx.projectDescription === "string"
+                ? rawCtx.projectDescription.trim().slice(0, 400)
+                : undefined,
+            neighborOutline: Array.isArray(rawCtx.neighborOutline)
+              ? rawCtx.neighborOutline.slice(0, 25).map((x) => String(x || "").slice(0, 180))
+              : undefined,
+          }
+        : undefined;
 
       if (!slide) {
         return res.status(400).json({ error: "بيانات المشهد مطلوبة للتحسين." });
@@ -412,9 +448,9 @@ async function startServer() {
         });
       }
 
-      const prompt = buildImproveSlidePrompt(slide, projectTitle, mode);
+      const prompt = buildImproveSlidePrompt(slide, projectTitle, mode, lessonContext);
 
-      const invokeImprove = async (model: string, useLowThinking: boolean, timeoutMs: number) =>
+      const invokeImprove = async (model: string, thinkingLevel: ThinkingLevel | null, timeoutMs: number) =>
         runWithServerKeyRotation("ai", async (apiKey) => {
           const ai = createServerAiClient(apiKey);
           const executeImprove = async (withSchema: boolean) => {
@@ -425,7 +461,7 @@ async function startServer() {
                 systemInstruction: `${LESSON_SYSTEM_INSTRUCTION}\nأعد كائن JSON لشريحة واحدة فقط (slide object) وليس مصفوفة.`,
                 responseMimeType: "application/json",
                 ...(withSchema ? { responseSchema: slideItemSchema as Record<string, unknown> } : {}),
-                ...(useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+                ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
               },
             });
             const timeoutPromise = new Promise<never>((_, reject) =>
@@ -452,20 +488,21 @@ async function startServer() {
 
       let improvedRaw: Record<string, unknown>;
       try {
-        improvedRaw = await invokeImprove("gemini-4-hydrogen", true, 22000);
+        improvedRaw = await invokeImprove("gemini-4-hydrogen", ThinkingLevel.MEDIUM, 28000);
       } catch (primaryErr) {
         const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
         const canFallback = isTransientErrorText(msg) || msg.includes("EMPTY_MODEL_RESPONSE");
         if (!canFallback) throw primaryErr;
-        improvedRaw = await invokeImprove("gemini-3.1-flash-lite", false, 35000);
+        improvedRaw = await invokeImprove("gemini-3.1-flash-lite", null, 30000);
       }
 
       const normalized = normalizeSlidePayload(
         improvedRaw,
-        0,
+        typeof lessonContext?.slideIndex === "number" ? lessonContext.slideIndex : 0,
         typeof slide.id === "string" ? slide.id : undefined
       );
-      return res.json({ slide: normalized });
+      const verified = autoFixSlide(normalized as unknown as MathSlide);
+      return res.json({ slide: verified });
     } catch (err) {
       const info = getErrorInfo(err);
       return res.status(info.status).json({ error: info.message });
@@ -573,12 +610,12 @@ async function startServer() {
 
       let parsed: Record<string, unknown>;
       try {
-        parsed = await invokePlanChat("gemini-4-hydrogen", ThinkingLevel.LOW, 25000);
+        parsed = await invokePlanChat("gemini-4-hydrogen", ThinkingLevel.MEDIUM, 30000);
       } catch (primaryErr) {
         const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
         const canFallback = isTransientErrorText(msg) || msg.includes("EMPTY_MODEL_RESPONSE");
         if (!canFallback) throw primaryErr;
-        parsed = await invokePlanChat("gemini-3.1-flash-lite", null, 35000);
+        parsed = await invokePlanChat("gemini-3.1-flash-lite", null, 30000);
       }
 
       return res.json({

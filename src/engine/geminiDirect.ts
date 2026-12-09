@@ -4,6 +4,7 @@ import {
   buildImproveSlidePrompt,
   buildLessonPrompt,
   buildPlanChatPrompt,
+  type ImproveSlideLessonContext,
   isRotatableKeyErrorText,
   isTransientErrorText,
   LESSON_SYSTEM_INSTRUCTION,
@@ -16,6 +17,7 @@ import {
   slideItemSchema,
   splitTextForTtsChunks,
 } from "./lessonSchema";
+import { autoFixAllSlides, autoFixSlide } from "./mathValidator";
 
 export type ApiKeyRole = "ai" | "vision" | "tts";
 
@@ -100,7 +102,7 @@ async function runWithKeyRotation<T>(role: ApiKeyRole, fn: (apiKey: string) => P
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
       markKeyFailure(key, msg);
-      if (!isRotatableKeyErrorText(msg)) {
+      if (msg.includes("DEADLINE_EXCEEDED") || !isRotatableKeyErrorText(msg)) {
         throw err;
       }
     }
@@ -318,7 +320,7 @@ export async function generateLessonDirect(params: {
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
   const role: ApiKeyRole = hasImage ? "vision" : "ai";
   const isAutoSlideCount = params.slideCount === "auto" || params.slideCount === 0;
-  const numericCount = isAutoSlideCount ? 0 : Math.min(80, Math.max(3, Number(params.slideCount) || 10));
+  const numericCount = isAutoSlideCount ? 0 : Math.min(120, Math.max(3, Number(params.slideCount) || 10));
   const isDeep = params.accuracyMode === "deep";
 
   const prompt = buildLessonPrompt({
@@ -344,10 +346,10 @@ export async function generateLessonDirect(params: {
     : [{ text: prompt }];
 
   const isLarge = isAutoSlideCount || numericCount > 15;
-  const primaryTimeoutMs = isLarge || isDeep ? 70000 : hasImage ? 38000 : 32000;
-  const fallbackTimeoutMs = isLarge || isDeep ? 80000 : 50000;
+  const primaryTimeoutMs = isLarge ? 52000 : isDeep ? 42000 : hasImage ? 36000 : 30000;
+  const fallbackTimeoutMs = isLarge ? 55000 : 38000;
 
-  const invoke = async (model: string, thinkingLevel: "LOW" | "MEDIUM" | null, timeoutMs: number) =>
+  const invoke = async (model: string, thinkingLevel: "LOW" | "MEDIUM" | "HIGH" | null, timeoutMs: number) =>
     runWithKeyRotation(role, async (apiKey) => {
       const execute = async (withSchema: boolean) =>
         callGeminiRest(
@@ -404,9 +406,10 @@ export async function generateLessonDirect(params: {
       generated = await invoke("gemini-3.1-flash-lite", null, fallbackTimeoutMs);
     }
 
-    const slides = generated.rawSlides.map((s, idx) =>
-      normalizeSlidePayload(s, idx)
-    ) as unknown as MathSlide[];
+    const normalizedSlides = generated.rawSlides
+      .map((s, idx) => normalizeSlidePayload(s, idx))
+      .filter((s) => Boolean(s.title || s.mainExpression || s.narration || s.steps.length > 0));
+    const slides = autoFixAllSlides(normalizedSlides as unknown as MathSlide[]);
 
     return {
       title: String(generated.parsed.title || params.topic || "درس رياضيات"),
@@ -423,14 +426,16 @@ export async function improveSlideDirect(params: {
   slide: MathSlide;
   projectTitle: string;
   mode: string;
+  lessonContext?: ImproveSlideLessonContext;
 }): Promise<MathSlide> {
   const prompt = buildImproveSlidePrompt(
     params.slide as unknown as Record<string, unknown>,
     params.projectTitle,
-    params.mode
+    params.mode,
+    params.lessonContext
   );
 
-  const invoke = async (model: string, useLowThinking: boolean, timeoutMs: number) =>
+  const invoke = async (model: string, thinkingLevel: "LOW" | "MEDIUM" | "HIGH" | null, timeoutMs: number) =>
     runWithKeyRotation("ai", async (apiKey) => {
       const execute = async (withSchema: boolean) =>
         callGeminiRest(
@@ -448,7 +453,7 @@ export async function improveSlideDirect(params: {
             generationConfig: {
               responseMimeType: "application/json",
               ...(withSchema ? { responseSchema: slideItemSchema } : {}),
-              ...(useLowThinking ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
             },
           },
           timeoutMs
@@ -472,15 +477,20 @@ export async function improveSlideDirect(params: {
   try {
     let improvedRaw: Record<string, unknown>;
     try {
-      improvedRaw = await invoke("gemini-4-hydrogen", true, 16000);
+      improvedRaw = await invoke("gemini-4-hydrogen", "MEDIUM", 28000);
     } catch (primaryErr) {
       const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
       if (!isTransientErrorText(msg) && !msg.includes("EMPTY_MODEL_RESPONSE") && !msg.includes("429")) {
         throw primaryErr;
       }
-      improvedRaw = await invoke("gemini-3.1-flash-lite", false, 35000);
+      improvedRaw = await invoke("gemini-3.1-flash-lite", null, 30000);
     }
-    return normalizeSlidePayload(improvedRaw, 0, params.slide.id) as unknown as MathSlide;
+    const normalized = normalizeSlidePayload(
+      improvedRaw,
+      typeof params.lessonContext?.slideIndex === "number" ? params.lessonContext.slideIndex : 0,
+      params.slide.id
+    );
+    return autoFixSlide(normalized as unknown as MathSlide);
   } catch (err) {
     throw formatUserError(err);
   }
@@ -516,7 +526,7 @@ export async function planLessonChatDirect(params: {
       ]
     : [{ text: prompt }];
 
-  const invoke = async (model: string, useLowThinking: boolean, timeoutMs: number) =>
+  const invoke = async (model: string, thinkingLevel: "LOW" | "MEDIUM" | "HIGH" | null, timeoutMs: number) =>
     runWithKeyRotation(role, async (apiKey) => {
       const execute = async (withSchema: boolean) =>
         callGeminiRest(
@@ -528,7 +538,7 @@ export async function planLessonChatDirect(params: {
             generationConfig: {
               responseMimeType: "application/json",
               ...(withSchema ? { responseSchema: planChatResponseSchema } : {}),
-              ...(useLowThinking ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
             },
           },
           timeoutMs
@@ -553,13 +563,13 @@ export async function planLessonChatDirect(params: {
   try {
     let parsed: Record<string, unknown>;
     try {
-      parsed = await invoke("gemini-4-hydrogen", true, 24000);
+      parsed = await invoke("gemini-4-hydrogen", "MEDIUM", 30000);
     } catch (primaryErr) {
       const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
       if (!isTransientErrorText(msg) && !msg.includes("EMPTY_MODEL_RESPONSE") && !msg.includes("429")) {
         throw primaryErr;
       }
-      parsed = await invoke("gemini-3.1-flash-lite", false, 35000);
+      parsed = await invoke("gemini-3.1-flash-lite", null, 30000);
     }
     return {
       reply: String(parsed.reply || "إليك مقترح الخطة بناءً على نقاشنا:"),
