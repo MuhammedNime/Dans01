@@ -1,16 +1,16 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace "com.mathshorts.studio"
+    namespace "com.mathreels.pro"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.mathshorts.studio"
+        applicationId "com.mathreels.pro"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         def rawVersionCode = System.getenv("APP_VERSION_CODE")?.trim()
         def rawVersionName = System.getenv("APP_VERSION_NAME")?.trim()
-        versionCode (rawVersionCode ? rawVersionCode.toInteger() : 1)
-        versionName (rawVersionName ?: "1.0.0")
+        versionCode (rawVersionCode ? rawVersionCode.toInteger() + 100 : 200)
+        versionName (rawVersionName ?: "2.0.0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

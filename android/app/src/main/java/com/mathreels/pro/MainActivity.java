@@ -1,4 +1,4 @@
-package com.mathshorts.studio;
+package com.mathreels.pro;
 
 import com.getcapacitor.BridgeActivity;
 

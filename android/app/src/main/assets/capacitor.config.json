@@ -1,6 +1,6 @@
 {
-	"appId": "com.mathshorts.studio",
-	"appName": "استوديو رياضيات شورتس",
+	"appId": "com.mathreels.pro",
+	"appName": "ماث ريلز برو",
 	"webDir": "dist",
 	"server": {
 		"androidScheme": "https"
