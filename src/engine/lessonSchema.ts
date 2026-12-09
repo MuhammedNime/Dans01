@@ -3,7 +3,7 @@ import {
   ALLOWED_HOOK_STYLES,
   isOrbitalRingCompatible,
   resolveHookStyle,
-} from "./hookVariants";
+} from "./hookVariants.ts";
 
 export const ALLOWED_VOICES = new Set(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]);
 
