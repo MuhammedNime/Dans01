@@ -562,6 +562,36 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
     }
   }
 
+  if (slide.layout === "term_breakdown") {
+    const tb = vd.termBreakdown;
+    if (!tb || !tb.leftTerm?.trim() || !tb.rightTerm?.trim() || !tb.factoredExpr?.trim()) {
+      issues.push({
+        severity: "error",
+        message: "تخطيط تفكيك الحدود يحتاج إلى الحدين الأيسر والأيمن وصيغة التحليل.",
+        fixable: true,
+      });
+    }
+  }
+
+  if (slide.layout === "quadratic_cross") {
+    const qc = vd.quadraticCross;
+    if (
+      !qc ||
+      !qc.expression?.trim() ||
+      !qc.topLeft?.trim() ||
+      !qc.bottomLeft?.trim() ||
+      !qc.topRight?.trim() ||
+      !qc.bottomRight?.trim() ||
+      !qc.factoredExpr?.trim()
+    ) {
+      issues.push({
+        severity: "error",
+        message: "تخطيط المقص التربيعي يحتاج إلى العبارة وأطراف التحليل الأربعة والقوسين النهائيين.",
+        fixable: true,
+      });
+    }
+  }
+
   return issues;
 }
 
@@ -1013,6 +1043,77 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
           : [],
       revealedLast: vd.sequencePattern?.revealedLast?.trim() || slide.secondaryExpression || "",
       ruleSummary: vd.sequencePattern?.ruleSummary?.trim() || slide.title || "",
+    };
+  }
+
+  if (slide.layout === "term_breakdown") {
+    const cur = vd.termBreakdown;
+    let leftTerm = cur?.leftTerm?.trim() || "";
+    let operator = cur?.operator?.trim() || "−";
+    let rightTerm = cur?.rightTerm?.trim() || "";
+    if ((!leftTerm || !rightTerm) && slide.mainExpression) {
+      const m = slide.mainExpression.match(/^(.+?)\s*([−\-+])\s*(.+)$/);
+      if (m) {
+        leftTerm = leftTerm || m[1].trim();
+        operator = m[2] === "-" ? "−" : m[2];
+        rightTerm = rightTerm || m[3].trim();
+      }
+    }
+    const factoredExpr = cur?.factoredExpr?.trim() || slide.secondaryExpression?.trim() || "";
+    if (!leftTerm || !rightTerm || !factoredExpr) {
+      delete vd.termBreakdown;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
+    vd.termBreakdown = {
+      leftTerm,
+      operator,
+      rightTerm,
+      leftRootLabel: cur?.leftRootLabel?.trim() || leftTerm,
+      rightRootLabel: cur?.rightRootLabel?.trim() || rightTerm,
+      leftSubNote: cur?.leftSubNote?.trim() || "",
+      rightSubNote: cur?.rightSubNote?.trim() || "",
+      factoredExpr,
+      finalValue: cur?.finalValue?.trim() || "",
+      mnemonicNote: cur?.mnemonicNote?.trim() || "",
+    };
+  }
+
+  if (slide.layout === "quadratic_cross") {
+    const cur = vd.quadraticCross;
+    if (
+      !cur ||
+      !cur.expression?.trim() ||
+      !cur.topLeft?.trim() ||
+      !cur.bottomLeft?.trim() ||
+      !cur.topRight?.trim() ||
+      !cur.bottomRight?.trim() ||
+      !cur.factoredExpr?.trim()
+    ) {
+      delete vd.quadraticCross;
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
+    vd.quadraticCross = {
+      mode: cur.mode === "slide_divide" ? "slide_divide" : "scissors",
+      expression: cur.expression.trim(),
+      topLeft: cur.topLeft.trim(),
+      bottomLeft: cur.bottomLeft.trim(),
+      topRight: cur.topRight.trim(),
+      bottomRight: cur.bottomRight.trim(),
+      middleCheck: cur.middleCheck?.trim() || "",
+      factoredExpr: cur.factoredExpr.trim(),
+      ...(cur.mnemonicSteps && cur.mnemonicSteps.length > 0
+        ? { mnemonicSteps: cur.mnemonicSteps }
+        : cur.mode === "slide_divide"
+          ? { mnemonicSteps: ["علّق", "اضرب", "حلّل", "اقسم"] }
+          : {}),
     };
   }
 

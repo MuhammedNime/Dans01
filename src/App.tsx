@@ -15,8 +15,10 @@ import {
   Menu,
   MessageSquare,
   Music,
+  Palette,
   Play,
   Send,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -40,7 +42,7 @@ import {
 import { BrandLogoStudio } from "./components/BrandLogoStudio";
 import { SlideEditor, type SlideImproveMode } from "./components/SlideEditor";
 import { type PreviewSeekSignal, StagePreview } from "./components/StagePreview";
-import { StudioSidebar } from "./components/StudioSidebar";
+import { type SidebarSection, StudioSidebar } from "./components/StudioSidebar";
 import { ASPECT_RATIO_OPTIONS, EXPORT_QUALITY_OPTIONS, resolveAspectRatio } from "./engine/aspectRatio";
 import { MUSIC_PRESET_OPTIONS, playSfxDing } from "./engine/audioEngine";
 import { blobToAudioPayload } from "./engine/audioFileUtils";
@@ -72,12 +74,22 @@ import {
 import { balanceLessonPacing, clampNarrationSpeed } from "./engine/slideTiming";
 import { buildPublishingPack, downloadProjectSrt } from "./engine/subtitleExporter";
 import { generateSlideThumbnail } from "./engine/thumbnailGenerator";
+import {
+  BACKGROUND_PATTERN_OPTIONS,
+  CAPTION_STYLE_OPTIONS,
+  FONT_PRESET_OPTIONS,
+  PROGRESS_STYLE_OPTIONS,
+  TRANSITION_OPTIONS,
+  generateUniqueVisualLook,
+  type VisualDirectionHint,
+} from "./engine/visualDirector";
 import { decodeWavDuration, exportProjectVideo } from "./engine/videoExporter";
 import { EXTRA_PRESETS, FORMAT_STYLE_OPTIONS, INITIAL_PROJECT, PRESET_TOPICS } from "./presets";
 import type {
   AudioSettings,
   CaptionHighlightStyle,
   CaptionPosition,
+  ChannelBrand,
   ExportQuality,
   GradeLevel,
   MathAccuracyMode,
@@ -97,7 +109,7 @@ import type {
 } from "./types";
 
 type ActiveScreen = "generate" | "editor" | "preview" | "export";
-type StyleMode = "alternating" | "light" | "dark" | "navy" | "chalkboard";
+type StyleMode = "smart_unique" | "alternating" | "light" | "dark" | "navy" | "chalkboard" | "paper";
 
 interface ProblemImagePayload {
   base64: string;
@@ -272,6 +284,8 @@ export default function App() {
 
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>("generate");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [sidebarRequestedSection, setSidebarRequestedSection] = useState<SidebarSection | null>(null);
+  const [sidebarSectionNonce, setSidebarSectionNonce] = useState(0);
   const [showMobileMiniPreview, setShowMobileMiniPreview] = useState(true);
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
 
@@ -287,10 +301,20 @@ export default function App() {
   const problemImageInputRef = useRef<HTMLInputElement | null>(null);
   const [slideCountMode, setSlideCountMode] = useState<string>("10");
   const [customSlideCount, setCustomSlideCount] = useState<number>(35);
-  const [styleMode, setStyleMode] = useState<StyleMode>("alternating");
+  const [styleMode, setStyleMode] = useState<StyleMode>("smart_unique");
   const [formatStyle, setFormatStyle] = useState<VideoFormatStyle>("live_solve");
   const [mathDomain, setMathDomain] = useState<MathDomain>("auto");
   const [gradeLevel, setGradeLevel] = useState<GradeLevel>("general");
+
+  const handleUpdateBrand = (patch: Partial<ChannelBrand>) => {
+    setProject((prev) => ({ ...prev, brand: { ...prev.brand, ...patch } }));
+  };
+
+  const openVisualLabSidebar = () => {
+    setSidebarRequestedSection("brand");
+    setSidebarSectionNonce((n) => n + 1);
+    setIsSidebarOpen(true);
+  };
   const [accuracyMode, setAccuracyMode] = useState<MathAccuracyMode>("deep");
   const [includeVisualDiagrams, setIncludeVisualDiagrams] = useState(true);
   const [includeChallengeOutro, setIncludeChallengeOutro] = useState(true);
@@ -710,7 +734,13 @@ export default function App() {
     attachedImage?: ProblemImagePayload | null,
     approvedPlanText?: string,
     chosenDomain?: MathDomain
-  ): Promise<{ slides: MathSlide[]; title: string; hashtags: string; description: string }> => {
+  ): Promise<{
+    slides: MathSlide[];
+    title: string;
+    hashtags: string;
+    description: string;
+    visualDirection?: VisualDirectionHint;
+  }> => {
     const activeDomain = resolveMathDomain(chosenDomain ?? mathDomain);
     if (isStandaloneClientAiMode()) {
       return await generateLessonDirect({
@@ -772,6 +802,7 @@ export default function App() {
       title: String(data.title || ""),
       hashtags: String(data.hashtags || ""),
       description: String(data.description || ""),
+      visualDirection: (data.visualDirection as VisualDirectionHint | undefined) || undefined,
     };
   };
 
@@ -817,6 +848,25 @@ export default function App() {
       }
 
       const nextTitle = String(payload.title || query || "حل المسألة من الصورة");
+      const visualBundle =
+        styleMode === "smart_unique"
+          ? generateUniqueVisualLook(project.brand, payload.visualDirection)
+          : null;
+      const nextBrand: ChannelBrand = visualBundle
+        ? {
+            ...project.brand,
+            customTheme: visualBundle.customTheme,
+            visualStyle: visualBundle.visualStyle,
+            overlaySettings: {
+              ...project.brand.overlaySettings,
+              ...visualBundle.overlayPatch,
+            },
+          }
+        : project.brand;
+      const styledSlides = visualBundle
+        ? payload.slides.map((s) => ({ ...s, theme: visualBundle.suggestedSlideTheme }))
+        : payload.slides;
+
       const nextProject: MathProject = {
         id: `proj-${Date.now()}`,
         title: nextTitle,
@@ -825,8 +875,8 @@ export default function App() {
         hashtags: payload.hashtags,
         description: payload.description,
         createdAt: new Date().toISOString(),
-        brand: project.brand,
-        slides: payload.slides,
+        brand: nextBrand,
+        slides: styledSlides,
       };
       setProject(nextProject);
       resetHistory();
@@ -841,7 +891,11 @@ export default function App() {
           .then(() => setLastSyncedAt(new Date().toISOString()))
           .catch(() => {});
       }
-      setNoticeMsg(`تم توليد وحفظ ${payload.slides.length} مشهداً بعنوان «${nextTitle}».`);
+      setNoticeMsg(
+        visualBundle
+          ? `تم توليد ${payload.slides.length} مشهداً بمظهر فريد (${visualBundle.labelSummary}).`
+          : `تم توليد وحفظ ${payload.slides.length} مشهداً بعنوان «${nextTitle}».`
+      );
       setActiveScreen(window.innerWidth < 1024 ? "preview" : "editor");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "حدث خطأ أثناء التوليد.");
@@ -979,6 +1033,7 @@ export default function App() {
     setSeriesProgress({ current: 1, total: count });
 
     const generatedProjects: MathProject[] = [];
+    let rollingBrand: ChannelBrand = project.brand;
     try {
       for (let ep = 1; ep <= count; ep++) {
         setSeriesProgress({ current: ep, total: count });
@@ -987,6 +1042,25 @@ export default function App() {
         if (payload.slides.length === 0) {
           throw new Error(`تعذّر توليد الحلقة ${ep}.`);
         }
+        const epVisual =
+          styleMode === "smart_unique"
+            ? generateUniqueVisualLook(rollingBrand, payload.visualDirection)
+            : null;
+        if (epVisual) {
+          rollingBrand = {
+            ...rollingBrand,
+            customTheme: epVisual.customTheme,
+            visualStyle: epVisual.visualStyle,
+            overlaySettings: {
+              ...rollingBrand.overlaySettings,
+              ...epVisual.overlayPatch,
+            },
+          };
+        }
+        const epSlides = epVisual
+          ? payload.slides.map((s) => ({ ...s, theme: epVisual.suggestedSlideTheme }))
+          : payload.slides;
+
         const epProject: MathProject = {
           id: `proj-${Date.now()}-ep${ep}`,
           title: payload.title || `${query} (${ep}/${count})`,
@@ -995,8 +1069,8 @@ export default function App() {
           hashtags: payload.hashtags,
           description: payload.description,
           createdAt: new Date(Date.now() + ep).toISOString(),
-          brand: project.brand,
-          slides: payload.slides,
+          brand: rollingBrand,
+          slides: epSlides,
         };
         generatedProjects.push(epProject);
         await saveProjectToDb(epProject);
@@ -1734,7 +1808,10 @@ export default function App() {
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              onClick={() => setIsSidebarOpen(true)}
+              onClick={() => {
+                setSidebarRequestedSection(null);
+                setIsSidebarOpen(true);
+              }}
               aria-label="فتح القائمة الجانبية"
               className="min-h-[44px] min-w-[44px] -mr-1.5 flex items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
             >
@@ -1898,9 +1975,9 @@ export default function App() {
         }}
         onDeleteSaved={handleDeleteSavedProject}
         onSaveCurrent={handleSaveToLibrary}
-        onUpdateBrand={(patch) =>
-          setProject((prev) => ({ ...prev, brand: { ...prev.brand, ...patch } }))
-        }
+        onUpdateBrand={handleUpdateBrand}
+        requestedSection={sidebarRequestedSection}
+        sectionNonce={sidebarSectionNonce}
         onUpdateProjectMeta={(patch) => setProject((prev) => ({ ...prev, ...patch }))}
         onAvatarUpload={handleAvatarUpload}
         onCopyYoutubeMeta={copyYoutubeMeta}
@@ -2376,17 +2453,19 @@ export default function App() {
                     </div>
 
                     <div className="flex flex-col gap-1 min-w-0">
-                      <label className="text-xs font-semibold text-slate-600">الألوان</label>
+                      <label className="text-xs font-semibold text-slate-600">الألوان والمظهر</label>
                       <select
                         value={styleMode}
                         onChange={(e) => setStyleMode(e.target.value as StyleMode)}
                         className="w-full min-w-0 min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
                       >
+                        <option value="smart_unique">تنويع ذكي تلقائي (ستايل فريد لكل فيديو)</option>
                         <option value="alternating">متناوب (فاتح + داكن)</option>
                         <option value="light">فاتح بالكامل</option>
                         <option value="dark">داكن بالكامل</option>
                         <option value="navy">كحلي بالكامل</option>
                         <option value="chalkboard">سبورة خضراء بالكامل</option>
+                        <option value="paper">ورقي إبداعي (ستايل الريلز المتكامل)</option>
                       </select>
                     </div>
 
@@ -2410,6 +2489,55 @@ export default function App() {
                         <option value="80">80 مشهداً</option>
                         <option value="custom">عدد مخصص...</option>
                       </select>
+                    </div>
+                  </div>
+
+                  {/* Quick Visual Diversity Lab Bar (Anti-Repetition Controls) */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Palette className="w-3.5 h-3.5 text-[#DC2626]" />
+                        <span>تخصيص المظهر ومنع التكرار</span>
+                      </span>
+                      <span className="text-[11px] text-slate-500 truncate">
+                        الخلفية:{" "}
+                        {BACKGROUND_PATTERN_OPTIONS.find(
+                          (b) => b.id === (project.brand.visualStyle?.backgroundPattern || "auto")
+                        )?.label || "تلقائي"}{" "}
+                        · الخط:{" "}
+                        {FONT_PRESET_OPTIONS.find(
+                          (f) => f.id === (project.brand.visualStyle?.fontPreset || "cairo")
+                        )?.previewName || "القاهرة"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const bundle = generateUniqueVisualLook(project.brand);
+                          handleUpdateBrand({
+                            customTheme: bundle.customTheme,
+                            visualStyle: bundle.visualStyle,
+                            overlaySettings: {
+                              ...project.brand.overlaySettings,
+                              ...bundle.overlayPatch,
+                            },
+                          });
+                          setNoticeMsg(`تم تطبيق مظهر فريد: ${bundle.labelSummary}`);
+                        }}
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 transition-colors flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Shuffle className="w-3.5 h-3.5 text-amber-400" />
+                        <span>مظهر فريد 🎲</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openVisualLabSidebar}
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 text-[11px] font-bold hover:bg-slate-100 transition-colors flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Palette className="w-3.5 h-3.5" />
+                        <span>الخلفيات والخطوط 🎨</span>
+                      </button>
                     </div>
                   </div>
 
@@ -2626,6 +2754,7 @@ export default function App() {
                       compact
                       seekSignal={seekSignal}
                       onOpenFullPreview={() => setActiveScreen("preview")}
+                      onUpdateBrand={handleUpdateBrand}
                     />
                   )}
                 </div>
@@ -2694,6 +2823,7 @@ export default function App() {
                     showMergePanel={false}
                     seekSignal={seekSignal}
                     onDragLogo={handleDragLogo}
+                    onUpdateBrand={handleUpdateBrand}
                   />
                 </div>
               </div>
@@ -3003,6 +3133,30 @@ export default function App() {
                     </label>
                   </div>
 
+                  {overlaySettings.showProgressBar && (
+                    <div className="flex flex-col gap-1.5 pt-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        شكل شريط التقدم
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                        {PROGRESS_STYLE_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleUpdateOverlaySettings({ progressBarStyle: opt.id })}
+                            className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap ${
+                              (overlaySettings.progressBarStyle || "continuous") === opt.id
+                                ? "bg-[#0F172A] text-white border-[#0F172A]"
+                                : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-col gap-1.5 pt-1">
                     <label className="text-xs font-semibold text-slate-700">
                       موضع العنوان والعداد العلوي
@@ -3042,10 +3196,11 @@ export default function App() {
                       }
                       className="w-full min-h-[40px] px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white"
                     >
-                      <option value="none">بدون انتقال (قطع مباشر)</option>
-                      <option value="fade">تلاشي ناعم (Fade)</option>
-                      <option value="slide_up">انزلاق للأعلى (Slide Up)</option>
-                      <option value="zoom">تكبير سلس (Zoom)</option>
+                      {TRANSITION_OPTIONS.map((tr) => (
+                        <option key={tr.id} value={tr.id}>
+                          {tr.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -3078,8 +3233,11 @@ export default function App() {
                           }
                           className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold"
                         >
-                          <option value="pill">خلفية بارزة (Pill)</option>
-                          <option value="text">نص ملوّن فقط</option>
+                          {CAPTION_STYLE_OPTIONS.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.label}
+                            </option>
+                          ))}
                         </select>
                       </div>
                       <div className="flex flex-col justify-center gap-1">
@@ -3279,6 +3437,7 @@ export default function App() {
                 showMergePanel={activeScreen !== "export"}
                 seekSignal={seekSignal}
                 onDragLogo={handleDragLogo}
+                onUpdateBrand={handleUpdateBrand}
               />
             </div>
           )}

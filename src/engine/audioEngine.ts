@@ -221,6 +221,20 @@ export function scheduleSlideSfx(
       at(0.58, (w) => playSfxPop(ctx, dest, w, 0.1));
     }
     at(Math.min(safeDur - 0.22, 1.05), (w) => playSfxDing(ctx, dest, w, 0.15));
+  } else if (layout === "term_breakdown") {
+    at(0.22, (w) => playSfxTick(ctx, dest, w, 0.08));
+    at(0.42, (w) => playSfxPop(ctx, dest, w, 0.095));
+    if (safeDur > 1.4) {
+      at(0.75, (w) => playSfxWhoosh(ctx, dest, w, 0.065));
+    }
+    at(Math.min(safeDur - 0.22, safeDur * 0.74), (w) => playSfxDing(ctx, dest, w, 0.16));
+  } else if (layout === "quadratic_cross") {
+    [0.24, 0.48, 0.72].forEach((offset) => {
+      if (offset < safeDur - 0.3) {
+        at(offset, (w) => playSfxTick(ctx, dest, w, 0.08));
+      }
+    });
+    at(Math.min(safeDur - 0.22, safeDur * 0.78), (w) => playSfxDing(ctx, dest, w, 0.16));
   } else if (layout === "number_line" || layout === "fraction_circle" || layout === "balance_scale") {
     at(Math.min(safeDur - 0.22, 0.95), (w) => playSfxDing(ctx, dest, w, 0.13));
   }

@@ -56,6 +56,7 @@ import type {
   MathSlide,
   MorphMotionType,
   MorphStage,
+  QuadraticCrossMode,
   SlideCallout,
   SlideLayout,
   SlideTheme,
@@ -72,6 +73,8 @@ export type SlideImproveMode =
   | "long_division"
   | "vertical_arithmetic"
   | "sticks_math"
+  | "term_breakdown"
+  | "quadratic_cross"
   | "simplify"
   | "rewrite_narration";
 
@@ -124,6 +127,8 @@ const LAYOUT_OPTIONS: { value: SlideLayout; label: string }[] = [
   { value: "geometry_angles", label: "الهندسة والزوايا والدائرة" },
   { value: "venn_sets", label: "أشكال فن والمجموعات (Venn)" },
   { value: "sequence_pattern", label: "المتتاليات والأنماط العددية" },
+  { value: "term_breakdown", label: "تفكيك الحدود والفرق بين مربعين" },
+  { value: "quadratic_cross", label: "تحليل العبارة التربيعية (مقص / علّق·اضرب·حلّل·اقسم)" },
   { value: "balance_scale", label: "ميزان المعادلات" },
   { value: "find_mistake", label: "أين الخطأ؟ (تفاعلي)" },
   { value: "split_compare", label: "مقارنة: التقليدي vs الذكي" },
@@ -144,6 +149,7 @@ const THEME_OPTIONS: { value: SlideTheme; label: string }[] = [
   { value: "dark", label: "داكن" },
   { value: "navy", label: "كحلي" },
   { value: "chalkboard", label: "سبورة" },
+  { value: "paper", label: "ورقي" },
 ];
 
 const CALLOUT_STYLE_OPTIONS: { value: CalloutStyle; label: string }[] = [
@@ -541,6 +547,22 @@ export function SlideEditor({
           <button
             type="button"
             disabled={isImprovingSlide}
+            onClick={() => onImproveSlide(activeSlideIndex, "term_breakdown")}
+            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-orange-700 hover:bg-orange-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            تحويل لتفكيك الحدود
+          </button>
+          <button
+            type="button"
+            disabled={isImprovingSlide}
+            onClick={() => onImproveSlide(activeSlideIndex, "quadratic_cross")}
+            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            تحويل لمقص/تحليل تربيعي
+          </button>
+          <button
+            type="button"
+            disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "animate_diagram")}
             className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 disabled:opacity-50 whitespace-nowrap"
           >
@@ -818,6 +840,51 @@ export function SlideEditor({
                   },
                 });
               } else if (
+                nextLayout === "term_breakdown" &&
+                !slide.visualData?.termBreakdown
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 5.8),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    termBreakdown: {
+                      leftTerm: "9x^2",
+                      operator: "−",
+                      rightTerm: "25",
+                      leftRootLabel: "3x × 3x",
+                      rightRootLabel: "5 × 5",
+                      leftSubNote: "√(9x²) = 3x",
+                      rightSubNote: "√25 = 5",
+                      factoredExpr: "(3x - 5)(3x + 5)",
+                      finalValue: "",
+                      mnemonicNote: "فرق مربعين: (الجذر الأول − الثاني)(الجذر الأول + الثاني)",
+                    },
+                  },
+                });
+              } else if (
+                nextLayout === "quadratic_cross" &&
+                !slide.visualData?.quadraticCross
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 6.2),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    quadraticCross: {
+                      mode: "scissors",
+                      expression: slide.mainExpression || "2x^2 + 7x + 3",
+                      topLeft: "2x",
+                      bottomLeft: "x",
+                      topRight: "+1",
+                      bottomRight: "+3",
+                      middleCheck: "6x + x = 7x ✓",
+                      factoredExpr: slide.secondaryExpression || "(2x + 1)(x + 3)",
+                      mnemonicSteps: ["علّق", "اضرب", "حلّل", "اقسم"],
+                    },
+                  },
+                });
+              } else if (
                 nextLayout === "animated_diagram" &&
                 !slide.visualData?.animatedDiagram
               ) {
@@ -856,7 +923,7 @@ export function SlideEditor({
               </button>
             )}
           </div>
-          <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl min-h-[42px]">
+          <div className="grid grid-cols-5 gap-1 p-1 bg-slate-100 rounded-xl min-h-[42px]">
             {THEME_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
@@ -891,7 +958,9 @@ export function SlideEditor({
           slide.layout !== "live_solve" &&
           slide.layout !== "long_division" &&
           slide.layout !== "vertical_arithmetic" &&
-          slide.layout !== "sticks_math" && (
+          slide.layout !== "sticks_math" &&
+          slide.layout !== "term_breakdown" &&
+          slide.layout !== "quadratic_cross" && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-semibold text-slate-600">
@@ -3052,6 +3121,297 @@ export function SlideEditor({
                 />
               </label>
             </div>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "term_breakdown" && (() => {
+        const tb = slide.visualData?.termBreakdown || {
+          leftTerm: "9x^2",
+          operator: "−",
+          rightTerm: "25",
+          leftRootLabel: "3x × 3x",
+          rightRootLabel: "5 × 5",
+          leftSubNote: "√(9x²) = 3x",
+          rightSubNote: "√25 = 5",
+          factoredExpr: "(3x - 5)(3x + 5)",
+          finalValue: "",
+          mnemonicNote: "فرق مربعين: (الجذر الأول − الثاني)(الجذر الأول + الثاني)",
+        };
+        const setTb = (patch: Partial<NonNullable<SlideVisualData["termBreakdown"]>>) => {
+          const nextTb = { ...tb, ...patch };
+          onUpdateSlide(activeSlideIndex, {
+            mainExpression: `${nextTb.leftTerm} ${nextTb.operator} ${nextTb.rightTerm}`,
+            secondaryExpression: nextTb.finalValue || nextTb.factoredExpr,
+            visualData: { ...(slide.visualData || {}), termBreakdown: nextTb },
+          });
+        };
+        return (
+          <div className="p-3 bg-slate-50 rounded-xl flex flex-col gap-3 border border-slate-200/70">
+            <span className="text-xs font-bold text-slate-800">بيانات تفكيك الحدود والفرق بين مربعين</span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">الحد الأول (الأيسر)</span>
+                <input
+                  type="text"
+                  value={tb.leftTerm}
+                  onChange={(e) => setTb({ leftTerm: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">الإشارة الوسطى (داخل الدائرة)</span>
+                <input
+                  type="text"
+                  value={tb.operator}
+                  onChange={(e) => setTb({ operator: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num text-center"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">الحد الثاني (الأيمن)</span>
+                <input
+                  type="text"
+                  value={tb.rightTerm}
+                  onChange={(e) => setTb({ rightTerm: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">تفكيك الجذر الأول</span>
+                <input
+                  type="text"
+                  value={tb.leftRootLabel}
+                  onChange={(e) => setTb({ leftRootLabel: e.target.value })}
+                  placeholder="مثال: 3x × 3x"
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">تفكيك الجذر الثاني</span>
+                <input
+                  type="text"
+                  value={tb.rightRootLabel}
+                  onChange={(e) => setTb({ rightRootLabel: e.target.value })}
+                  placeholder="مثال: 5 × 5"
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">توضيح الجذر الأول (اختياري)</span>
+                <input
+                  type="text"
+                  value={tb.leftSubNote || ""}
+                  onChange={(e) => setTb({ leftSubNote: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">توضيح الجذر الثاني (اختياري)</span>
+                <input
+                  type="text"
+                  value={tb.rightSubNote || ""}
+                  onChange={(e) => setTb({ rightSubNote: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">القوسان / صيغة التحليل</span>
+                <input
+                  type="text"
+                  value={tb.factoredExpr}
+                  onChange={(e) => setTb({ factoredExpr: e.target.value })}
+                  placeholder="مثال: (3x - 5)(3x + 5)"
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">الناتج الذهني النهائي (اختياري)</span>
+                <input
+                  type="text"
+                  value={tb.finalValue || ""}
+                  onChange={(e) => setTb({ finalValue: e.target.value })}
+                  placeholder="مثال: 4 × 200 = 800"
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            </div>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="font-semibold text-slate-600">ملخص القاعدة السفلية (اختياري)</span>
+              <input
+                type="text"
+                value={tb.mnemonicNote || ""}
+                onChange={(e) => setTb({ mnemonicNote: e.target.value })}
+                className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white"
+              />
+            </label>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "quadratic_cross" && (() => {
+        const qc = slide.visualData?.quadraticCross || {
+          mode: "scissors" as QuadraticCrossMode,
+          expression: "2x^2 + 7x + 3",
+          topLeft: "2x",
+          bottomLeft: "x",
+          topRight: "+1",
+          bottomRight: "+3",
+          middleCheck: "6x + x = 7x ✓",
+          factoredExpr: "(2x + 1)(x + 3)",
+          mnemonicSteps: ["علّق", "اضرب", "حلّل", "اقسم"],
+        };
+        const setQc = (patch: Partial<NonNullable<SlideVisualData["quadraticCross"]>>) => {
+          const nextQc = { ...qc, ...patch };
+          onUpdateSlide(activeSlideIndex, {
+            mainExpression: nextQc.expression,
+            secondaryExpression: nextQc.factoredExpr,
+            visualData: { ...(slide.visualData || {}), quadraticCross: nextQc },
+          });
+        };
+        return (
+          <div className="p-3 bg-slate-50 rounded-xl flex flex-col gap-3 border border-slate-200/70">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">بيانات تحليل العبارة التربيعية</span>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/70 rounded-xl text-xs">
+                <button
+                  type="button"
+                  onClick={() => setQc({ mode: "scissors" })}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition-colors ${
+                    (qc.mode || "scissors") === "scissors"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600"
+                  }`}
+                >
+                  طريقة المقص (X)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQc({
+                      mode: "slide_divide",
+                      mnemonicSteps:
+                        qc.mnemonicSteps && qc.mnemonicSteps.length > 0
+                          ? qc.mnemonicSteps
+                          : ["علّق", "اضرب", "حلّل", "اقسم"],
+                    })
+                  }
+                  className={`px-2.5 py-1 rounded-lg font-bold transition-colors ${
+                    qc.mode === "slide_divide"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600"
+                  }`}
+                >
+                  بدون مقص (علّق·اضرب·حلّل·اقسم)
+                </button>
+              </div>
+            </div>
+
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="font-semibold text-slate-600">العبارة التربيعية الأصلية</span>
+              <input
+                type="text"
+                value={qc.expression}
+                onChange={(e) => setQc({ expression: e.target.value })}
+                className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">
+                  {qc.mode === "slide_divide" ? "الخطوة 1 (اضرب a×c)" : "أعلى اليسار"}
+                </span>
+                <input
+                  type="text"
+                  value={qc.topLeft}
+                  onChange={(e) => setQc({ topLeft: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">
+                  {qc.mode === "slide_divide" ? "الخطوة 2 (حلّل قوسين)" : "أعلى اليمين"}
+                </span>
+                <input
+                  type="text"
+                  value={qc.topRight}
+                  onChange={(e) => setQc({ topRight: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">
+                  {qc.mode === "slide_divide" ? "الخطوة 3 (اقسم على a)" : "أسفل اليسار"}
+                </span>
+                <input
+                  type="text"
+                  value={qc.bottomLeft}
+                  onChange={(e) => setQc({ bottomLeft: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">
+                  {qc.mode === "slide_divide" ? "الخطوة 4 (ارفع المقام)" : "أسفل اليمين"}
+                </span>
+                <input
+                  type="text"
+                  value={qc.bottomRight}
+                  onChange={(e) => setQc({ bottomRight: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">التحقق من الحد الأوسط</span>
+                <input
+                  type="text"
+                  value={qc.middleCheck || ""}
+                  onChange={(e) => setQc({ middleCheck: e.target.value })}
+                  placeholder="مثال: 6x + x = 7x ✓"
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">القوسان النهائيان (الناتج)</span>
+                <input
+                  type="text"
+                  value={qc.factoredExpr}
+                  onChange={(e) => setQc({ factoredExpr: e.target.value })}
+                  placeholder="مثال: (2x + 1)(x + 3)"
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            </div>
+
+            {qc.mode === "slide_divide" && (
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="font-semibold text-slate-600">كلمات التذكير الأربع (افصل بفاصلة)</span>
+                <input
+                  type="text"
+                  value={(qc.mnemonicSteps || ["علّق", "اضرب", "حلّل", "اقسم"]).join(", ")}
+                  onChange={(e) =>
+                    setQc({
+                      mnemonicSteps: e.target.value
+                        .split(/[،,]/)
+                        .map((v) => v.trim())
+                        .filter(Boolean)
+                        .slice(0, 4),
+                    })
+                  }
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+            )}
           </div>
         );
       })()}

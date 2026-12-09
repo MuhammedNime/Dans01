@@ -11,12 +11,14 @@ import {
   lessonResponseSchema,
   normalizeNarrationForTts,
   normalizeSlidePayload,
+  normalizeVisualDirection,
   parseApiKeyList,
   PLAN_CHAT_SYSTEM_INSTRUCTION,
   planChatResponseSchema,
   slideItemSchema,
   splitTextForTtsChunks,
 } from "./lessonSchema";
+import type { VisualDirectionHint } from "./visualDirector";
 import { autoFixAllSlides, autoFixSlide } from "./mathValidator";
 import { enforceLessonDomainGuardrails, resolveMathDomain } from "./mathDomains";
 
@@ -318,7 +320,13 @@ export async function generateLessonDirect(params: {
   accuracyMode?: string;
   approvedPlan?: string;
   mathDomain?: string;
-}): Promise<{ title: string; hashtags: string; description: string; slides: MathSlide[] }> {
+}): Promise<{
+  title: string;
+  hashtags: string;
+  description: string;
+  slides: MathSlide[];
+  visualDirection?: VisualDirectionHint;
+}> {
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
   const role: ApiKeyRole = hasImage ? "vision" : "ai";
   const isAutoSlideCount = params.slideCount === "auto" || params.slideCount === 0;
@@ -421,6 +429,7 @@ export async function generateLessonDirect(params: {
       hashtags: String(generated.parsed.hashtags || "#رياضيات #تعليم #maths #shorts"),
       description: String(generated.parsed.description || ""),
       slides,
+      visualDirection: normalizeVisualDirection(generated.parsed.visualDirection),
     };
   } catch (err) {
     throw formatUserError(err);

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Cloud,
@@ -10,16 +10,36 @@ import {
   Palette,
   RefreshCw,
   Save,
+  Shuffle,
+  Sparkles,
   Trash2,
+  Type,
   Upload,
   X,
 } from "lucide-react";
-import { CUSTOM_THEME_PRESETS } from "../engine/themePalette";
+import { CUSTOM_THEME_PRESETS, generateRandomHarmonyPalette } from "../engine/themePalette";
+import {
+  BACKGROUND_PATTERN_OPTIONS,
+  CAPTION_STYLE_OPTIONS,
+  CARD_STYLE_OPTIONS,
+  FONT_PRESET_OPTIONS,
+  PROGRESS_STYLE_OPTIONS,
+  TRANSITION_OPTIONS,
+  generateUniqueVisualLook,
+} from "../engine/visualDirector";
 import { EXTRA_PRESETS } from "../presets";
-import type { MathProject, NotationMode, TemplateCategory, VoiceName } from "../types";
+import type {
+  CaptionHighlightStyle,
+  MathProject,
+  NotationMode,
+  ProgressBarStyle,
+  SlideTransitionType,
+  TemplateCategory,
+  VoiceName,
+} from "../types";
 import { BrandLogoStudio } from "./BrandLogoStudio";
 
-type SidebarSection = "presets" | "saved" | "brand";
+export type SidebarSection = "presets" | "saved" | "brand";
 type CategoryFilter = "all" | TemplateCategory;
 
 interface StudioSidebarProps {
@@ -50,6 +70,8 @@ interface StudioSidebarProps {
   onSignInGoogle?: () => void;
   onSignOutGoogle?: () => void;
   onSyncAllToCloud?: () => void;
+  requestedSection?: SidebarSection | null;
+  sectionNonce?: number;
 }
 
 const CATEGORY_TABS: { value: CategoryFilter; label: string }[] = [
@@ -126,10 +148,19 @@ export function StudioSidebar({
   onSignInGoogle,
   onSignOutGoogle,
   onSyncAllToCloud,
+  requestedSection,
+  sectionNonce,
 }: StudioSidebarProps) {
   const [section, setSection] = useState<SidebarSection>("presets");
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
+  const [lastLookSummary, setLastLookSummary] = useState<string | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (isOpen && requestedSection) {
+      setSection(requestedSection);
+    }
+  }, [isOpen, requestedSection, sectionNonce]);
 
   const filteredPresets =
     categoryFilter === "all"
@@ -433,11 +464,63 @@ export function StudioSidebar({
               onAvatarUpload={onAvatarUpload}
             />
 
-            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2.5">
+            <div className="border-t border-slate-100 pt-3 flex flex-col gap-3">
+              {/* Visual Diversity Lab Header + 1-Click Randomizer */}
+              <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-slate-900 to-slate-800 p-3 text-white flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>مختبر المظهر (منع تكرار يوتيوب)</span>
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-300 leading-relaxed">
+                  بدّل الألوان والخلفيات والخطوط والبطاقات بضغطة واحدة ليظهر كل فيديو بهوية بصرية جديدة تماماً.
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const bundle = generateUniqueVisualLook(project.brand);
+                      onUpdateBrand({
+                        customTheme: bundle.customTheme,
+                        visualStyle: bundle.visualStyle,
+                        overlaySettings: {
+                          ...project.brand.overlaySettings,
+                          ...bundle.overlayPatch,
+                        },
+                      });
+                      setLastLookSummary(bundle.labelSummary);
+                    }}
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-[11px] font-bold hover:bg-amber-300 transition-colors flex items-center justify-center gap-1"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    <span>مظهر فريد الآن 🎲</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const harmony = generateRandomHarmonyPalette();
+                      onUpdateBrand({ customTheme: harmony });
+                      setLastLookSummary(`باليت متناسق (${harmony.bg})`);
+                    }}
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/10 text-white border border-white/20 text-[11px] font-semibold hover:bg-white/20 transition-colors flex items-center justify-center gap-1"
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>خلطة ألوان 🎨</span>
+                  </button>
+                </div>
+                {lastLookSummary && (
+                  <div className="text-[10px] text-amber-200 font-semibold truncate">
+                    المظهر الحالي: {lastLookSummary}
+                  </div>
+                )}
+              </div>
+
+              {/* 16 Palettes + Custom Color Toggle */}
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                   <Palette className="w-3.5 h-3.5" />
-                  <span>ألوان مخصصة للفيديو (اختياري)</span>
+                  <span>باليتات الألوان الجاهزة (16 لوحة)</span>
                 </label>
                 <input
                   type="checkbox"
@@ -454,20 +537,37 @@ export function StudioSidebar({
               </div>
 
               <div className="grid grid-cols-2 gap-1.5">
-                {CUSTOM_THEME_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => onUpdateBrand({ customTheme: { ...preset.palette, enabled: true } })}
-                    className="min-h-[34px] px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center gap-2 text-right"
-                  >
-                    <span
-                      className="w-4 h-4 rounded-full border border-black/15 shrink-0"
-                      style={{ backgroundColor: preset.palette.bg }}
-                    />
-                    <span className="text-[11px] font-semibold text-slate-700 truncate">{preset.label}</span>
-                  </button>
-                ))}
+                {CUSTOM_THEME_PRESETS.map((preset) => {
+                  const isActive =
+                    Boolean(project.brand.customTheme?.enabled) &&
+                    project.brand.customTheme?.paletteId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onUpdateBrand({ customTheme: { ...preset.palette, enabled: true } })}
+                      className={`min-h-[34px] px-2 py-1 rounded-lg border flex items-center gap-1.5 text-right transition-colors ${
+                        isActive
+                          ? "border-slate-900 bg-slate-100"
+                          : "border-slate-200 hover:bg-slate-50"
+                      }`}
+                    >
+                      <span className="flex items-center -space-x-1 shrink-0">
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-black/15"
+                          style={{ backgroundColor: preset.palette.bg }}
+                        />
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-white/80"
+                          style={{ backgroundColor: preset.palette.accent }}
+                        />
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-700 truncate">
+                        {preset.label}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
               {project.brand.customTheme?.enabled && (
@@ -529,6 +629,213 @@ export function StudioSidebar({
                   </label>
                 </div>
               )}
+
+              {/* 10 Background Patterns */}
+              <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700">
+                    نمط خلفية الفيديو (10 خلفيات)
+                  </span>
+                  <span className="text-[10px] font-mono-num text-slate-400">
+                    {Math.round((project.brand.visualStyle?.patternOpacity ?? 1) * 100)}%
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {BACKGROUND_PATTERN_OPTIONS.map((pat) => {
+                    const selected = (project.brand.visualStyle?.backgroundPattern || "auto") === pat.id;
+                    return (
+                      <button
+                        key={pat.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...project.brand.visualStyle,
+                              backgroundPattern: pat.id,
+                            },
+                          })
+                        }
+                        className={`min-h-[42px] px-2.5 py-1.5 rounded-lg border text-right transition-colors flex flex-col justify-center ${
+                          selected
+                            ? "border-slate-900 bg-slate-900 text-white"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span className="text-[11px] font-bold leading-tight truncate">{pat.label}</span>
+                        <span
+                          className={`text-[9px] truncate ${
+                            selected ? "text-slate-300" : "text-slate-400"
+                          }`}
+                        >
+                          {pat.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <label className="flex items-center gap-2 text-[11px] text-slate-600 pt-0.5">
+                  <span className="whitespace-nowrap">وضوح الخلفية</span>
+                  <input
+                    type="range"
+                    min={0.4}
+                    max={1.6}
+                    step={0.1}
+                    value={project.brand.visualStyle?.patternOpacity ?? 1}
+                    onChange={(e) =>
+                      onUpdateBrand({
+                        visualStyle: {
+                          ...project.brand.visualStyle,
+                          patternOpacity: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="flex-1 accent-[#0F172A] h-1.5"
+                  />
+                </label>
+              </div>
+
+              {/* 6 Arabic Fonts */}
+              <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+                <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                  <Type className="w-3.5 h-3.5" />
+                  <span>الخط العربي للعناوين والشرح (6 خطوط)</span>
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {FONT_PRESET_OPTIONS.map((f) => {
+                    const selected = (project.brand.visualStyle?.fontPreset || "cairo") === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...project.brand.visualStyle,
+                              fontPreset: f.id,
+                            },
+                          })
+                        }
+                        style={{ fontFamily: f.displayCss }}
+                        className={`min-h-[42px] px-2.5 py-1.5 rounded-lg border text-right transition-colors flex flex-col justify-center ${
+                          selected
+                            ? "border-slate-900 bg-slate-900 text-white"
+                            : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span className="text-xs font-bold leading-tight">{f.previewName}</span>
+                        <span
+                          className={`text-[9px] truncate ${
+                            selected ? "text-slate-300" : "text-slate-500"
+                          }`}
+                        >
+                          {f.label.split("—")[1]?.trim() || f.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 6 Card Frame Styles */}
+              <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+                <span className="text-xs font-semibold text-slate-700">إطار البطاقات والمسرح</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {CARD_STYLE_OPTIONS.map((cs) => {
+                    const selected = (project.brand.visualStyle?.cardStyle || "auto") === cs.id;
+                    return (
+                      <button
+                        key={cs.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...project.brand.visualStyle,
+                              cardStyle: cs.id,
+                            },
+                          })
+                        }
+                        className={`min-h-[34px] px-2 py-1 rounded-lg border text-[10px] font-bold transition-colors ${
+                          selected
+                            ? "border-slate-900 bg-slate-900 text-white"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        {cs.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Transitions, Caption Style & Progress Style */}
+              <div className="border-t border-slate-100 pt-3 grid grid-cols-1 gap-2">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[11px] font-semibold text-slate-600">حركة الانتقال بين المشاهد</label>
+                  <select
+                    value={project.brand.overlaySettings?.transition || "none"}
+                    onChange={(e) =>
+                      onUpdateBrand({
+                        overlaySettings: {
+                          ...project.brand.overlaySettings,
+                          transition: e.target.value as SlideTransitionType,
+                        },
+                      })
+                    }
+                    className="w-full min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white"
+                  >
+                    {TRANSITION_OPTIONS.map((tr) => (
+                      <option key={tr.id} value={tr.id}>
+                        {tr.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-semibold text-slate-600">تمييز الكلمة الناطقة</label>
+                    <select
+                      value={project.brand.overlaySettings?.captionHighlightStyle || "pill"}
+                      onChange={(e) =>
+                        onUpdateBrand({
+                          overlaySettings: {
+                            ...project.brand.overlaySettings,
+                            captionHighlightStyle: e.target.value as CaptionHighlightStyle,
+                          },
+                        })
+                      }
+                      className="w-full min-h-[36px] px-2 py-1 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white"
+                    >
+                      {CAPTION_STYLE_OPTIONS.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-semibold text-slate-600">شريط التقدم</label>
+                    <select
+                      value={project.brand.overlaySettings?.progressBarStyle || "continuous"}
+                      onChange={(e) =>
+                        onUpdateBrand({
+                          overlaySettings: {
+                            ...project.brand.overlaySettings,
+                            progressBarStyle: e.target.value as ProgressBarStyle,
+                          },
+                        })
+                      }
+                      className="w-full min-h-[36px] px-2 py-1 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white"
+                    >
+                      {PROGRESS_STYLE_OPTIONS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">

@@ -20,11 +20,13 @@ export type SlideLayout =
   | "geometry_angles"
   | "venn_sets"
   | "sequence_pattern"
+  | "term_breakdown"
+  | "quadratic_cross"
   | "challenge_outro";
 
-export type SlideTheme = "light" | "dark" | "navy" | "chalkboard";
+export type SlideTheme = "light" | "dark" | "navy" | "chalkboard" | "paper";
 
-export type SlideTransitionType = "none" | "fade" | "slide_up" | "zoom";
+export type SlideTransitionType = "none" | "fade" | "slide_up" | "zoom" | "slide_right" | "flip_pop";
 
 export type VoiceName = "Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr";
 
@@ -152,6 +154,33 @@ export interface SequencePatternData {
   ruleSummary?: string;
 }
 
+export interface TermBreakdownData {
+  leftTerm: string;
+  operator: string;
+  rightTerm: string;
+  leftRootLabel: string;
+  rightRootLabel: string;
+  leftSubNote?: string;
+  rightSubNote?: string;
+  factoredExpr: string;
+  finalValue?: string;
+  mnemonicNote?: string;
+}
+
+export type QuadraticCrossMode = "scissors" | "slide_divide";
+
+export interface QuadraticCrossData {
+  mode?: QuadraticCrossMode;
+  expression: string;
+  topLeft: string;
+  bottomLeft: string;
+  topRight: string;
+  bottomRight: string;
+  middleCheck?: string;
+  factoredExpr: string;
+  mnemonicSteps?: string[];
+}
+
 export interface VideoPlanSlideHint {
   index: number;
   title: string;
@@ -238,6 +267,8 @@ export interface SlideVisualData {
   geometryAngles?: GeometryAnglesData;
   vennSets?: VennSetsData;
   sequencePattern?: SequencePatternData;
+  termBreakdown?: TermBreakdownData;
+  quadraticCross?: QuadraticCrossData;
   animatedDiagram?: AnimatedDiagramData;
 }
 
@@ -366,8 +397,39 @@ export interface AudioSettings {
 }
 
 export type CaptionPosition = "bottom" | "middle" | "top";
-export type CaptionHighlightStyle = "pill" | "text";
+export type CaptionHighlightStyle = "pill" | "text" | "underline" | "glow";
 export type SlideHeaderAlign = "right" | "center" | "left";
+
+export type ProgressBarStyle = "continuous" | "segments" | "top_line";
+
+export type BackgroundPattern =
+  | "auto"
+  | "grid"
+  | "dots"
+  | "notebook"
+  | "isometric"
+  | "math_watermark"
+  | "concentric"
+  | "diagonal"
+  | "aurora_mesh"
+  | "clean";
+
+export type FontStylePreset = "cairo" | "tajawal" | "almarai" | "changa" | "readex" | "amiri";
+
+export type CardStylePreset =
+  | "auto"
+  | "rounded"
+  | "sharp_editorial"
+  | "paper_stack"
+  | "neon_glow"
+  | "glass";
+
+export interface BrandVisualStyle {
+  backgroundPattern?: BackgroundPattern;
+  fontPreset?: FontStylePreset;
+  cardStyle?: CardStylePreset;
+  patternOpacity?: number; // 0.4 to 1.6 multiplier
+}
 
 export interface OverlaySettings {
   showHeader: boolean;
@@ -377,6 +439,7 @@ export interface OverlaySettings {
   slideHeaderAlign?: SlideHeaderAlign;
   showCaptions: boolean;
   showProgressBar: boolean;
+  progressBarStyle?: ProgressBarStyle;
   transition?: SlideTransitionType;
   captionPosition?: CaptionPosition;
   captionScale?: number; // 0.8 to 1.3
@@ -427,6 +490,7 @@ export interface LogoSettings {
 
 export interface CustomThemePalette {
   enabled: boolean;
+  paletteId?: string;
   bg: string;
   ink: string;
   accent: string;
@@ -443,6 +507,7 @@ export interface ChannelBrand {
   overlaySettings: OverlaySettings;
   logoSettings?: LogoSettings;
   customTheme?: CustomThemePalette;
+  visualStyle?: BrandVisualStyle;
 }
 
 export interface ChannelBrandKit {

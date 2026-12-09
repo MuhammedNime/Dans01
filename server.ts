@@ -16,6 +16,7 @@ import {
   lessonResponseSchema,
   normalizeNarrationForTts,
   normalizeSlidePayload,
+  normalizeVisualDirection,
   parseApiKeyList,
   PLAN_CHAT_SYSTEM_INSTRUCTION,
   planChatResponseSchema,
@@ -414,6 +415,7 @@ async function startServer() {
         hashtags: String(parsed.hashtags || "#رياضيات #تعليم #maths #shorts"),
         description: String(parsed.description || ""),
         slides,
+        visualDirection: normalizeVisualDirection(parsed.visualDirection),
       });
     } catch (err) {
       const info = getErrorInfo(err);

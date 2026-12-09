@@ -32,7 +32,7 @@ export interface StudioPreferencesPayload {
   topicInput: string;
   slideCountMode: string;
   customSlideCount: number;
-  styleMode: "alternating" | "light" | "dark" | "navy" | "chalkboard";
+  styleMode: "smart_unique" | "alternating" | "light" | "dark" | "navy" | "chalkboard" | "paper";
   formatStyle: VideoFormatStyle;
   mathDomain?: MathDomain;
   gradeLevel: GradeLevel;

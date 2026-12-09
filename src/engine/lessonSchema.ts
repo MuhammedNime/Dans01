@@ -18,9 +18,53 @@ import {
   extractVerticalOperands,
 } from "./verticalArithmeticTimeline.ts";
 import { getMathDomainSpec, resolveMathDomain } from "./mathDomains.ts";
+import type { VisualDirectionHint } from "./visualDirector.ts";
 import type { MathDomain } from "../types.ts";
 
 export const ALLOWED_VOICES = new Set(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]);
+
+const ALLOWED_VD_PATTERNS = new Set([
+  "grid",
+  "dots",
+  "notebook",
+  "isometric",
+  "math_watermark",
+  "concentric",
+  "diagonal",
+  "aurora_mesh",
+  "clean",
+]);
+const ALLOWED_VD_FONTS = new Set(["cairo", "tajawal", "almarai", "changa", "readex", "amiri"]);
+const ALLOWED_VD_CARDS = new Set(["rounded", "sharp_editorial", "paper_stack", "neon_glow", "glass"]);
+const ALLOWED_VD_TRANSITIONS = new Set(["none", "fade", "slide_up", "slide_right", "zoom", "flip_pop"]);
+const ALLOWED_VD_CAPTIONS = new Set(["pill", "text", "underline", "glow"]);
+const ALLOWED_VD_PROGRESS = new Set(["continuous", "segments", "top_line"]);
+
+export function normalizeVisualDirection(raw: unknown): VisualDirectionHint | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: VisualDirectionHint = {};
+  if (typeof r.paletteId === "string" && r.paletteId.trim()) out.paletteId = r.paletteId.trim();
+  if (typeof r.backgroundPattern === "string" && ALLOWED_VD_PATTERNS.has(r.backgroundPattern)) {
+    out.backgroundPattern = r.backgroundPattern as VisualDirectionHint["backgroundPattern"];
+  }
+  if (typeof r.fontPreset === "string" && ALLOWED_VD_FONTS.has(r.fontPreset)) {
+    out.fontPreset = r.fontPreset as VisualDirectionHint["fontPreset"];
+  }
+  if (typeof r.cardStyle === "string" && ALLOWED_VD_CARDS.has(r.cardStyle)) {
+    out.cardStyle = r.cardStyle as VisualDirectionHint["cardStyle"];
+  }
+  if (typeof r.progressBarStyle === "string" && ALLOWED_VD_PROGRESS.has(r.progressBarStyle)) {
+    out.progressBarStyle = r.progressBarStyle as VisualDirectionHint["progressBarStyle"];
+  }
+  if (typeof r.transition === "string" && ALLOWED_VD_TRANSITIONS.has(r.transition)) {
+    out.transition = r.transition as VisualDirectionHint["transition"];
+  }
+  if (typeof r.captionHighlightStyle === "string" && ALLOWED_VD_CAPTIONS.has(r.captionHighlightStyle)) {
+    out.captionHighlightStyle = r.captionHighlightStyle as VisualDirectionHint["captionHighlightStyle"];
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 export const ALLOWED_LAYOUTS = new Set([
   "hero_hook",
@@ -45,6 +89,8 @@ export const ALLOWED_LAYOUTS = new Set([
   "geometry_angles",
   "venn_sets",
   "sequence_pattern",
+  "term_breakdown",
+  "quadratic_cross",
 ]);
 
 export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات خارق الذكاء تصمم فيديوهات تعليمية احترافية (9:16 و 16:9 و 1:1) بأعلى دقة رياضية وبصرية.
@@ -65,6 +111,8 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - الدوال والهندسة والمنحنيات والتكامل والمثلثات: استخدم "animated_diagram" حصراً للدوال والمعادلات البيانية (y = f(x)) والمماس والتكامل والمتجهات، أو "geometry_angles" (زوايا المثلث 180°، المستقيمات المتوازية والقاطع، الدائرة ونصف القطر/المحيط) أو "right_triangle" أو "area_model" أو "fraction_circle" أو "number_line" أو "balance_scale" حسب الموضوع بدقة.
    - المجموعات والتقاطع والاحتمالات والمنطق: استخدم "venn_sets" مع visualData.vennSets لعرض دائرتي فن والتقاطع والاتحاد.
    - المتتاليات العددية والأنماط والذكاء الرياضي: استخدم "sequence_pattern" مع visualData.sequencePattern لعرض حدود المتتالية وأقواس القاعدة بين الحدود.
+   - تحليل الفرق بين مربعين وتفكيك الحدود (مثل 9x² − 25 أو 102² − 98²): استخدم "term_breakdown" مع visualData.termBreakdown لعرض اللوحة الداكنة بالأعلى، وتحديد الحدين بدائرة على الإشارة، وأسهم التفرع للأسفل مع تفكيك الجذور والقوسين النهائيين.
+   - تحليل العبارة التربيعية ax² + bx + c: استخدم "quadratic_cross" مع visualData.quadraticCross، إما بطريقة المقص (mode: "scissors") لعرض أضلاع المقص والضرب التبادلي والتحقق من الحد الأوسط، أو بالطريقة الذكية بدون مقص (mode: "slide_divide" مع خطوات علّق · اضرب · حلّل · اقسم).
 3. التزام بالهيكلة المحددة لأسلوب الفيديو (Format Blueprint):
    - إذا طُلب "سؤال وجواب سريع (qa_quiz)": اعتمد إيقاعاً تفاعلياً حيوياً يتكوّن من سلسلة جولات حول موضوع السؤال نفسه (سؤال ومؤقت في challenge_outro أو stepQuizMode، يتلوه الكشف الفوري عن الإجابة والتعليل في radial_answer / live_solve).
    - إذا طُلب "صح أم خطأ (true_false)": افتح بادّعاء رياضي مرتبط بسؤال الدرس، ثم اختبره بالأرقام أو الرسم، ثم احسم (صح أم خطأ) مع التصحيح عبر find_mistake أو step_equation.
@@ -84,13 +132,16 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - "geometry_angles": visualData.geometryAngles: { mode: "triangle_angles" | "parallel_transversal" | "circle_metrics", angleA, angleB, angleC, labelA, labelB, labelC, radiusLabel, ruleNote }.
    - "venn_sets": visualData.vennSets: { labelA, labelB, onlyA, intersection, onlyB, outside, highlightZone: "intersection" | "union" | "onlyA" | "onlyB" | "all" }.
    - "sequence_pattern": visualData.sequencePattern: { terms, stepRules, revealedLast, ruleSummary }.
+   - "term_breakdown": visualData.termBreakdown: { leftTerm, operator, rightTerm, leftRootLabel, rightRootLabel, leftSubNote, rightSubNote, factoredExpr, finalValue, mnemonicNote }.
+   - "quadratic_cross": visualData.quadraticCross: { mode: "scissors" | "slide_divide", expression, topLeft, bottomLeft, topRight, bottomRight, middleCheck, factoredExpr, mnemonicSteps }.
    - "fraction_circle": visualData.numerator و visualData.denominator (1..24).
    - "area_model": جميع الحقول الثمانية (topLabelA, topLabelB, sideLabelA, sideLabelB, topLeft, topRight, bottomLeft, bottomRight).
    - "right_triangle": sideA, sideB, sideC قيماً مختصرة مطابقة للمثلث في السؤال بدون كتابة أسماء عربية للأضلاع.
    - "find_mistake": 3 خطوات في steps + mistakeLineIndex (0-2) + correctionText.
    - "split_compare": traditionalLabel, traditionalLines (2-3 أسطر), shortcutLabel, shortcutLine.
    - "challenge_outro": تحدٍ تطبيقي مباشر مرتبط بنفس مهارة السؤال مع عداد 3-2-1 (والإجابة المختصرة في visualData.challengeAnswer).
-   - "animated_diagram": دوال وعناصر هندسية متحركة مطابقة لموضوع السؤال تماماً، مع حدود منطقية (-20..20). ممنوع استخدامه نهائياً في شرائح القسمة أو الحساب البسيط أو تعداد الخطوات النظرية!
+   - تغطي جميع فروع الرياضيات بدقة: الحساب الذهني، الجبر والمعادلات والأنظمة والمصفوفات، التفاضل والتكامل والنهايات، الهندسة والزوايا والمثلثات، الاحتمالات والمجموعات، والمتتاليات.
+   - إذا طُلب وضع التنويع الذكي (smart_unique) اقترح في حقل visualDirection إخراجاً بصرياً فريداً ومبتكراً يميّز هذا الفيديو عن غيره (الألوان، الخلفية، الخط العربي، إطار البطاقات، الانتقال، التمييز، وشريط التقدم).
 6. لا تضع داخل visualData إلا الحقول الخاصة بتخطيط الشريحة المختار فقط.
 7. أعد استجابة JSON صالحة فقط بدون أي نص خارجي بهذه البنية:
 {
@@ -107,7 +158,7 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
   "slides": [
     {
       "layout": "أحد التخطيطات المتاحة أعلاه",
-      "theme": "light | dark | navy | chalkboard",
+      "theme": "light | dark | navy | chalkboard | paper",
       "kicker": "...",
       "title": "...",
       "mainExpression": "...",
@@ -129,11 +180,11 @@ export const slideItemSchema = {
     layout: {
       type: "STRING",
       description:
-        "One of: hero_hook, live_solve, long_division, vertical_arithmetic, sticks_math, geometry_angles, venn_sets, sequence_pattern, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
+        "One of: hero_hook, live_solve, long_division, vertical_arithmetic, sticks_math, geometry_angles, venn_sets, sequence_pattern, term_breakdown, quadratic_cross, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
     },
     theme: {
       type: "STRING",
-      description: "One of: light, dark, navy, chalkboard",
+      description: "One of: light, dark, navy, chalkboard, paper",
     },
     kicker: { type: "STRING" },
     title: { type: "STRING" },
@@ -376,6 +427,41 @@ export const slideItemSchema = {
           },
           required: ["terms"],
         },
+        termBreakdown: {
+          type: "OBJECT",
+          description:
+            "Required when layout is term_breakdown: top dark board with left/right terms and circled operator, branching arrows to root breakdown cards, factored binomial box, and optional mental math final value.",
+          properties: {
+            leftTerm: { type: "STRING" },
+            operator: { type: "STRING" },
+            rightTerm: { type: "STRING" },
+            leftRootLabel: { type: "STRING" },
+            rightRootLabel: { type: "STRING" },
+            leftSubNote: { type: "STRING" },
+            rightSubNote: { type: "STRING" },
+            factoredExpr: { type: "STRING" },
+            finalValue: { type: "STRING" },
+            mnemonicNote: { type: "STRING" },
+          },
+          required: ["leftTerm", "operator", "rightTerm", "leftRootLabel", "rightRootLabel", "factoredExpr"],
+        },
+        quadraticCross: {
+          type: "OBJECT",
+          description:
+            "Required when layout is quadratic_cross: quadratic trinomial factoring using either X scissors diagram (scissors) or smart slide-and-divide 4-step method (slide_divide).",
+          properties: {
+            mode: { type: "STRING", description: "One of: scissors, slide_divide" },
+            expression: { type: "STRING" },
+            topLeft: { type: "STRING" },
+            bottomLeft: { type: "STRING" },
+            topRight: { type: "STRING" },
+            bottomRight: { type: "STRING" },
+            middleCheck: { type: "STRING" },
+            factoredExpr: { type: "STRING" },
+            mnemonicSteps: { type: "ARRAY", items: { type: "STRING" } },
+          },
+          required: ["expression", "topLeft", "bottomLeft", "topRight", "bottomRight", "factoredExpr"],
+        },
         animatedDiagram: {
           type: "OBJECT",
           description:
@@ -498,6 +584,42 @@ export const lessonResponseSchema = {
     title: { type: "STRING", description: "عنوان الفيديو الجذاب ليوتيوب شورتس" },
     hashtags: { type: "STRING", description: "وسوم مناسبة مفصولة بمسافات" },
     description: { type: "STRING", description: "وصف قصير للفيديو" },
+    visualDirection: {
+      type: "OBJECT",
+      description: "اختياري عند وضع التنويع الذكي: مظهر بصري مقترح يجعل الفيديو فريداً غير مكرر.",
+      properties: {
+        paletteId: {
+          type: "STRING",
+          description:
+            "One of: chalk_classic, royal_purple, warm_paper, midnight_teal, crimson_editorial, obsidian_gold, ocean_cyan, graphite_lime, desert_sand, nordic_ice, cyber_violet, espresso_cream, forest_emerald, cherry_slate, lavender_mist, blueprint_cobalt",
+        },
+        backgroundPattern: {
+          type: "STRING",
+          description:
+            "One of: grid, dots, notebook, isometric, math_watermark, concentric, diagonal, aurora_mesh, clean",
+        },
+        fontPreset: {
+          type: "STRING",
+          description: "One of: cairo, tajawal, almarai, changa, readex, amiri",
+        },
+        cardStyle: {
+          type: "STRING",
+          description: "One of: rounded, sharp_editorial, paper_stack, neon_glow, glass",
+        },
+        progressBarStyle: {
+          type: "STRING",
+          description: "One of: continuous, segments, top_line",
+        },
+        transition: {
+          type: "STRING",
+          description: "One of: fade, slide_up, slide_right, zoom, flip_pop",
+        },
+        captionHighlightStyle: {
+          type: "STRING",
+          description: "One of: pill, text, underline, glow",
+        },
+      },
+    },
     slides: {
       type: "ARRAY",
       items: slideItemSchema,
@@ -1239,6 +1361,77 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         },
       };
     }
+  } else if (layout === "term_breakdown") {
+    const rawTb =
+      rawVisual.termBreakdown && typeof rawVisual.termBreakdown === "object"
+        ? (rawVisual.termBreakdown as Record<string, unknown>)
+        : {};
+    let leftTerm = String(rawTb.leftTerm || "").trim();
+    let operator = String(rawTb.operator || "−").trim() || "−";
+    let rightTerm = String(rawTb.rightTerm || "").trim();
+    if ((!leftTerm || !rightTerm) && mainExpr) {
+      const m = mainExpr.match(/^(.+?)\s*([−\-+])\s*(.+)$/);
+      if (m) {
+        leftTerm = leftTerm || m[1].trim();
+        operator = m[2] === "-" ? "−" : m[2];
+        rightTerm = rightTerm || m[3].trim();
+      }
+    }
+    const factoredExpr = String(rawTb.factoredExpr || secExpr || "").trim();
+    if (!leftTerm || !rightTerm || !factoredExpr) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      cleanVisual = {
+        termBreakdown: {
+          leftTerm,
+          operator,
+          rightTerm,
+          leftRootLabel: String(rawTb.leftRootLabel || leftTerm).trim(),
+          rightRootLabel: String(rawTb.rightRootLabel || rightTerm).trim(),
+          leftSubNote: String(rawTb.leftSubNote || "").trim(),
+          rightSubNote: String(rawTb.rightSubNote || "").trim(),
+          factoredExpr,
+          finalValue: String(rawTb.finalValue || "").trim(),
+          mnemonicNote: String(rawTb.mnemonicNote || "").trim(),
+        },
+      };
+    }
+  } else if (layout === "quadratic_cross") {
+    const rawQc =
+      rawVisual.quadraticCross && typeof rawVisual.quadraticCross === "object"
+        ? (rawVisual.quadraticCross as Record<string, unknown>)
+        : {};
+    const expr = String(rawQc.expression || mainExpr || "").trim();
+    const topLeft = String(rawQc.topLeft || "").trim();
+    const bottomLeft = String(rawQc.bottomLeft || "").trim();
+    const topRight = String(rawQc.topRight || "").trim();
+    const bottomRight = String(rawQc.bottomRight || "").trim();
+    const factoredExpr = String(rawQc.factoredExpr || secExpr || "").trim();
+    if (!expr || !topLeft || !bottomLeft || !topRight || !bottomRight || !factoredExpr) {
+      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+      cleanVisual = undefined;
+    } else {
+      const qMode = String(rawQc.mode || "scissors") === "slide_divide" ? "slide_divide" : "scissors";
+      const mnemonicSteps = Array.isArray(rawQc.mnemonicSteps)
+        ? rawQc.mnemonicSteps.map((m) => String(m || "").trim()).filter(Boolean).slice(0, 4)
+        : qMode === "slide_divide"
+          ? ["علّق", "اضرب", "حلّل", "اقسم"]
+          : [];
+      cleanVisual = {
+        quadraticCross: {
+          mode: qMode,
+          expression: expr,
+          topLeft,
+          bottomLeft,
+          topRight,
+          bottomRight,
+          middleCheck: String(rawQc.middleCheck || "").trim(),
+          factoredExpr,
+          ...(mnemonicSteps.length > 0 ? { mnemonicSteps } : {}),
+        },
+      };
+    }
   }
 
   const rawTone = String(rawVisual.cardTone || "");
@@ -1267,8 +1460,8 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
               ? Math.min(15, Math.max(baseDur, morphCount * 2.25))
               : layout === "sequence_pattern"
                 ? Math.max(baseDur, Math.min(11, 3.2 + seqCount * 0.85))
-                : layout === "geometry_angles" || layout === "venn_sets"
-                  ? Math.max(baseDur, 5.4)
+                : layout === "geometry_angles" || layout === "venn_sets" || layout === "term_breakdown" || layout === "quadratic_cross"
+                  ? Math.max(baseDur, 5.6)
                   : layout === "animated_diagram"
                     ? Math.max(baseDur, 4.8)
                     : layout === "challenge_outro" && cleanVisual?.challengeAnswer
@@ -1278,7 +1471,7 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
   return {
     id: existingId || `slide-${Date.now()}-${idx}`,
     layout,
-    theme: ["light", "dark", "navy", "chalkboard"].includes(String(s.theme)) ? String(s.theme) : "light",
+    theme: ["light", "dark", "navy", "chalkboard", "paper"].includes(String(s.theme)) ? String(s.theme) : "light",
     kicker: String(s.kicker || `الخطوة ${idx + 1}`),
     title: String(s.title || ""),
     mainExpression: mainExpr,
@@ -1445,15 +1638,19 @@ export function buildLessonPrompt(params: {
   } = params;
 
   const themeGuidance =
-    styleMode === "light"
-      ? 'استخدم theme: "light" لجميع الشرائح.'
-      : styleMode === "dark"
-        ? 'استخدم theme: "dark" لجميع الشرائح.'
-        : styleMode === "navy"
-          ? 'استخدم theme: "navy" لجميع الشرائح.'
-          : styleMode === "chalkboard"
-            ? 'استخدم theme: "chalkboard" لجميع الشرائح (طراز السبورة الخضراء).'
-            : 'نوّع theme بين "light" و "dark" بالتناوب لعمل تباين بصري قوي (واستخدم "navy" أو "dark" للتحدي الأخير).';
+    styleMode === "smart_unique"
+      ? 'وضع التنويع البصري الفريد (ممنوع التكرار): اختر تركيبة visualDirection مبتكرة تناسب موضوع الدرس (paletteId من القائمة الـ16، backgroundPattern، fontPreset، cardStyle، transition، captionHighlightStyle، progressBarStyle) واجعل theme الشرائح متناغماً مع الباليت المختار مع كسر الرتابة في شريحة الختام.'
+      : styleMode === "light"
+        ? 'استخدم theme: "light" لجميع الشرائح.'
+        : styleMode === "dark"
+          ? 'استخدم theme: "dark" لجميع الشرائح.'
+          : styleMode === "navy"
+            ? 'استخدم theme: "navy" لجميع الشرائح.'
+            : styleMode === "chalkboard"
+              ? 'استخدم theme: "chalkboard" لجميع الشرائح (طراز السبورة الخضراء).'
+              : styleMode === "paper"
+                ? 'استخدم theme: "paper" لجميع الشرائح (الطراز الورقي الإبداعي الدافئ بشبكة النقاط مع كبسولة الترجمة الداكنة كما في فيديوهات الريلز الاحترافية).'
+                : 'نوّع theme بين "light" و "dark" بالتناوب لعمل تباين بصري قوي (واستخدم "navy" أو "dark" للتحدي الأخير).';
 
   const formatBlueprints: Record<string, string> = {
     live_solve: `🔴 الهيكلة الإلزامية — [كتابة وحل مباشر بالقلم (live_solve)]:
@@ -1639,9 +1836,13 @@ export function buildImproveSlidePrompt(
               ? 'حوّل هذه الشريحة إلى تخطيط "sticks_math" (أسلوب العصي البصري): ضع visualData.sticksMath يحتوي { mode: "japanese_multiply" | "counting_ops", op, operandA, operandB } لنفس أرقام المسألة مع تعليق صوتي يشرح رسم العصي وعدّ التقاطعات أو العدّ.'
               : mode === "animate_diagram"
                 ? 'حوّل هذه الشريحة إلى تخطيط "animated_diagram" فقط إذا كان محتوى الشريحة فعلاً دالة أو هندسة إحداثية أو مثلثاً؛ وعبّئ visualData.animatedDiagram بدقة مطابقة للشريحة (ويُمنع وضع منحنى y=x+1 عشوائي إذا كانت الشريحة حساباً أو قسمة، حينها حسّنها ضمن steps_list أو التخطيط المناسب).'
-                : mode === "simplify"
-                  ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الحفاظ على نفس مسألة وأرقام الدرس تماماً، وتوضيح السبب في التعليق الصوتي."
-                  : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ التام على المعادلات وأرقام المسألة.";
+                : mode === "term_breakdown"
+                  ? 'حوّل هذه الشريحة إلى تخطيط "term_breakdown" (تفكيك الحدود والفرق بين مربعين): عبّئ visualData.termBreakdown بـ { leftTerm, operator, rightTerm, leftRootLabel, rightRootLabel, leftSubNote, rightSubNote, factoredExpr, finalValue, mnemonicNote } لنفس عبارة الشريحة مع تعليق صوتي واضح.'
+                  : mode === "quadratic_cross"
+                    ? 'حوّل هذه الشريحة إلى تخطيط "quadratic_cross" (تحليل العبارة التربيعية بالمقص أو الطريقة الذكية علّق·اضرب·حلّل·اقسم): عبّئ visualData.quadraticCross بـ { mode, expression, topLeft, bottomLeft, topRight, bottomRight, middleCheck, factoredExpr, mnemonicSteps } مع تعليق صوتي يشرح خطوات التحليل.'
+                    : mode === "simplify"
+                      ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الحفاظ على نفس مسألة وأرقام الدرس تماماً، وتوضيح السبب في التعليق الصوتي."
+                      : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ التام على المعادلات وأرقام المسألة.";
 
   const improvementDomain = resolveMathDomain(lessonContext?.mathDomain);
   const improvementDomainSpec = getMathDomainSpec(improvementDomain);

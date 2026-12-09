@@ -7,6 +7,7 @@ import {
   Play,
   RotateCcw,
   Shield,
+  Shuffle,
   SlidersHorizontal,
   Volume2,
   VolumeX,
@@ -19,12 +20,26 @@ import {
   getEffectiveSlideDuration,
   getSpeechWindowRatio,
 } from "../engine/slideTiming";
+import {
+  BACKGROUND_PATTERN_OPTIONS,
+  CAPTION_STYLE_OPTIONS,
+  CARD_STYLE_OPTIONS,
+  FONT_PRESET_OPTIONS,
+  PROGRESS_STYLE_OPTIONS,
+  TRANSITION_OPTIONS,
+  generateUniqueVisualLook,
+} from "../engine/visualDirector";
 import type {
   AudioSettings,
+  BackgroundPattern,
+  CaptionHighlightStyle,
+  CardStylePreset,
   ChannelBrand,
+  FontStylePreset,
   MathSlide,
   OverlaySettings,
   SlideHeaderAlign,
+  SlideTransitionType,
   VideoAspectRatio,
 } from "../types";
 import { KatexStage } from "./KatexStage";
@@ -57,6 +72,7 @@ interface StagePreviewProps {
   onOpenFullPreview?: () => void;
   seekSignal?: PreviewSeekSignal | null;
   onDragLogo?: (customX: number, customY: number) => void;
+  onUpdateBrand?: (patch: Partial<ChannelBrand>) => void;
 }
 
 function formatTimeSec(sec: number): string {
@@ -87,6 +103,7 @@ export function StagePreview({
   onOpenFullPreview,
   seekSignal,
   onDragLogo,
+  onUpdateBrand,
 }: StagePreviewProps) {
   const activeRatio = resolveAspectRatio(aspectRatio);
   const ratioSpec = getAspectRatioSpec(activeRatio);
@@ -464,7 +481,9 @@ export function StagePreview({
           currentSlide?.layout === "live_solve" ||
           currentSlide?.layout === "long_division" ||
           currentSlide?.layout === "vertical_arithmetic" ||
-          currentSlide?.layout === "sticks_math"
+          currentSlide?.layout === "sticks_math" ||
+          currentSlide?.layout === "term_breakdown" ||
+          currentSlide?.layout === "quadratic_cross"
         ? Math.max(0.5, slideDuration * 0.88)
         : Math.min(slideDuration * 0.72, 1.8);
 
@@ -737,6 +756,27 @@ export function StagePreview({
             <Shield className="w-3 h-3" />
             <span>مناطق الأمان</span>
           </button>
+          {onUpdateBrand && (
+            <button
+              type="button"
+              onClick={() => {
+                const bundle = generateUniqueVisualLook(brand);
+                onUpdateBrand({
+                  customTheme: bundle.customTheme,
+                  visualStyle: bundle.visualStyle,
+                  overlaySettings: {
+                    ...brand.overlaySettings,
+                    ...bundle.overlayPatch,
+                  },
+                });
+              }}
+              title="تبديل الألوان والخلفية والخط والإطار بمظهر فريد"
+              className="min-h-[28px] px-2 py-0.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-950 text-[11px] font-bold hover:bg-amber-100 flex items-center gap-1 transition-colors whitespace-nowrap"
+            >
+              <Shuffle className="w-3 h-3" />
+              <span>مظهر فريد 🎲</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1080,8 +1120,29 @@ export function StagePreview({
                     onChange={(e) => onUpdateOverlaySettings({ showProgressBar: e.target.checked })}
                     className="accent-[#0F172A]"
                   />
-                  <span>شريط التقدم السفلي</span>
+                  <span>شريط التقدم</span>
                 </label>
+                {overlaySettings.showProgressBar && (
+                  <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                    <span className="font-semibold text-slate-600">شكل شريط التقدم:</span>
+                    <div className="inline-flex flex-wrap items-center gap-1">
+                      {PROGRESS_STYLE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdateOverlaySettings({ progressBarStyle: opt.id })}
+                          className={`min-h-[26px] px-2 py-0.5 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
+                            (overlaySettings.progressBarStyle || "continuous") === opt.id
+                              ? "bg-[#0F172A] text-white border-[#0F172A]"
+                              : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="col-span-2 flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
                   <span className="font-semibold text-slate-600">موضع العنوان العلوي:</span>
                   <div className="inline-flex items-center gap-1">
@@ -1107,6 +1168,109 @@ export function StagePreview({
                     ))}
                   </div>
                 </div>
+                {onUpdateBrand && (
+                  <div className="col-span-2 grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-200/70">
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-semibold text-slate-500">الخلفية</span>
+                      <select
+                        value={brand.visualStyle?.backgroundPattern || "auto"}
+                        onChange={(e) =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...brand.visualStyle,
+                              backgroundPattern: e.target.value as BackgroundPattern,
+                            },
+                          })
+                        }
+                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                      >
+                        {BACKGROUND_PATTERN_OPTIONS.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-semibold text-slate-500">الخط</span>
+                      <select
+                        value={brand.visualStyle?.fontPreset || "cairo"}
+                        onChange={(e) =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...brand.visualStyle,
+                              fontPreset: e.target.value as FontStylePreset,
+                            },
+                          })
+                        }
+                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                      >
+                        {FONT_PRESET_OPTIONS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-semibold text-slate-500">إطار البطاقات</span>
+                      <select
+                        value={brand.visualStyle?.cardStyle || "auto"}
+                        onChange={(e) =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...brand.visualStyle,
+                              cardStyle: e.target.value as CardStylePreset,
+                            },
+                          })
+                        }
+                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                      >
+                        {CARD_STYLE_OPTIONS.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-semibold text-slate-500">الانتقال</span>
+                      <select
+                        value={overlaySettings.transition || "none"}
+                        onChange={(e) =>
+                          onUpdateOverlaySettings({
+                            transition: e.target.value as SlideTransitionType,
+                          })
+                        }
+                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                      >
+                        {TRANSITION_OPTIONS.map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {tr.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="col-span-2 flex flex-col gap-0.5">
+                      <span className="text-[10px] font-semibold text-slate-500">تمييز الكلمة الناطقة</span>
+                      <select
+                        value={overlaySettings.captionHighlightStyle || "pill"}
+                        onChange={(e) =>
+                          onUpdateOverlaySettings({
+                            captionHighlightStyle: e.target.value as CaptionHighlightStyle,
+                          })
+                        }
+                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                      >
+                        {CAPTION_STYLE_OPTIONS.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -57,6 +57,8 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
       "geometry_angles",
       "venn_sets",
       "sequence_pattern",
+      "term_breakdown",
+      "quadratic_cross",
       "animated_diagram",
     ],
     forbiddenLayouts: [],
@@ -73,11 +75,13 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     label: "الجبر والمعادلات والمتباينات",
     badge: "قسم الجبر",
     shortDesc: "معادلات خطية وتربيعية، جذور، أسس، تناسب، متباينات، ونموذج المساحة.",
-    preferredLayouts: ["live_solve", "equation_morph", "balance_scale", "area_model", "number_line"],
+    preferredLayouts: ["live_solve", "equation_morph", "term_breakdown", "quadratic_cross", "balance_scale", "area_model", "number_line"],
     allowedLayouts: [
       ...UNIVERSAL_STRUCTURAL_LAYOUTS,
       "live_solve",
       "equation_morph",
+      "term_breakdown",
+      "quadratic_cross",
       "balance_scale",
       "area_model",
       "number_line",
@@ -85,10 +89,11 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     ],
     forbiddenLayouts: ["animated_diagram", "long_division", "vertical_arithmetic", "sticks_math", "geometry_angles", "right_triangle", "venn_sets"],
     promptDirective: `🔒 قسم مقفول: [الجبر والمعادلات والمتباينات]
-- ركّز حصراً على الحل الجبري المتسلسل باستخدام: "live_solve" (كتابة وحل مباشر بالخواص)، "equation_morph" (انتقال الحدود وعكس الإشارة والاختصار)، "balance_scale" (ميزان المعادلات)، "area_model" (فك الأقواس مثل (x+3)²)، و "number_line" (تمثيل حل المتباينات والفترات).
+- ركّز حصراً على الحل الجبري المتسلسل باستخدام: "live_solve" (كتابة وحل مباشر بالخواص)، "equation_morph" (انتقال الحدود وعكس الإشارة والاختصار)، "term_breakdown" (تحليل الفرق بين مربعين وتفكيك الحدود)، "quadratic_cross" (تحليل العبارة التربيعية بالمقص أو الطريقة الذكية علّق·اضرب·حلّل·اقسم)، "balance_scale" (ميزان المعادلات)، "area_model" (فك الأقواس مثل (x+3)²)، و "number_line" (تمثيل حل المتباينات والفترات).
 - يُمنع منعاً باتاً إدراج تخطيطات الرسم البياني الديكارتي (animated_diagram) أو القسمة الطويلة (long_division) أو العصي (sticks_math) أو الهندسة (geometry_angles / right_triangle) داخل هذا القسم.`,
     starterIdeas: [
-      "خطوات حل المعادلة التربيعية x² - 5x + 6 = 0 بالتحليل خطوة بخطوة",
+      "تحليل العبارة التربيعية 2x² + 7x + 3 بالمقص وبأسهل طريقة ذكية (علّق·اضرب·حلّل·اقسم)",
+      "تحليل الفرق بين مربعين 9x² − 25 وتوظيفه في الحساب الذهني 102² − 98²",
       "كشف الفخ الشائع في فك القوس (x + 3)² مع نموذج المساحة 2×2",
       "حل معادلة بميزان المعادلات والانتقال عبر إشارة المساواة: 3x + 5 = 20",
       "حل المتباينة وتمثيلها على خط الأعداد المتحرك",
@@ -197,10 +202,11 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     label: "العصي اليابانية والحيل الذهنية",
     badge: "قسم العصي والحيل",
     shortDesc: "الضرب بالخطوط المتقاطعة، عدّ العصي، وحيل الضرب والحساب السريع.",
-    preferredLayouts: ["sticks_math", "split_compare", "area_model", "number_strip"],
+    preferredLayouts: ["sticks_math", "term_breakdown", "split_compare", "area_model", "number_strip"],
     allowedLayouts: [
       ...UNIVERSAL_STRUCTURAL_LAYOUTS,
       "sticks_math",
+      "term_breakdown",
       "area_model",
       "number_strip",
       "number_line",
@@ -209,9 +215,10 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     forbiddenLayouts: ["animated_diagram", "long_division", "geometry_angles", "right_triangle", "venn_sets", "balance_scale"],
     promptDirective: `🔒 قسم مقفول: [العصي اليابانية والحيل الذهنية]
 - لمسائل العصي، استخدم "sticks_math" مع تعبئة visualData.sticksMath ({ mode: "japanese_multiply" | "counting_ops", op, operandA, operandB }).
-- للحيل الذهنية السريعة، استخدم "split_compare" و "area_model" و "number_strip".
+- للحيل الذهنية السريعة والفرق بين مربعين مثل 102² − 98²، استخدم "term_breakdown" و "split_compare" و "area_model" و "number_strip".
 - يُمنع منعاً باتاً استخدام "animated_diagram" أو "geometry_angles" أو "right_triangle" في هذا القسم.`,
     starterIdeas: [
+      "حيلة الحساب الذهني بالفرق بين مربعين: حساب 102² − 98² و 53² − 47² في ثانيتين",
       "الضرب بالعصي اليابانية خطوة بخطوة على مثال 21 × 13 و 32 × 12",
       "الجمع والطرح البسيط بالعصي الملونة للأطفال: 5 + 3 و 9 − 4",
       "حيلة الضرب في 11 ذهنياً في ثانيتين: 45 × 11 و 78 × 11",
@@ -312,6 +319,8 @@ export function enforceLessonDomainGuardrails(
     delete vd.geometryAngles;
     delete vd.vennSets;
     delete vd.sequencePattern;
+    delete vd.termBreakdown;
+    delete vd.quadraticCross;
 
     // 1) Division domain -> try recovering long_division from expressions/narration
     if (domain === "division_long") {
