@@ -35,18 +35,21 @@ import {
   isStandaloneClientAiMode,
   planLessonChatDirect,
 } from "./engine/geminiDirect";
+import { autoFixAllSlides } from "./engine/mathValidator";
 import { saveOrDownloadBlob, saveOrDownloadDataUrl } from "./engine/nativeExport";
 import {
   deleteProjectFromDb,
   exportProjectAsJson,
   loadAutoDraft,
+  loadChannelBrandKit,
   loadSavedProjects,
   parseImportedProjectJson,
   saveAutoDraft,
+  saveChannelBrandKit,
   saveProjectToDb,
 } from "./engine/projectStorage";
-import { clampNarrationSpeed } from "./engine/slideTiming";
-import { downloadProjectSrt } from "./engine/subtitleExporter";
+import { balanceLessonPacing, clampNarrationSpeed } from "./engine/slideTiming";
+import { buildPublishingPack, downloadProjectSrt } from "./engine/subtitleExporter";
 import { generateSlideThumbnail } from "./engine/thumbnailGenerator";
 import { decodeWavDuration, exportProjectVideo } from "./engine/videoExporter";
 import { EXTRA_PRESETS, FORMAT_STYLE_OPTIONS, INITIAL_PROJECT, PRESET_TOPICS } from "./presets";
@@ -64,6 +67,7 @@ import type {
   OverlaySettings,
   PlanChatMessage,
   SlideHeaderAlign,
+  SlideTheme,
   SlideTransitionType,
   VideoAspectRatio,
   VideoFormatStyle,
@@ -85,6 +89,9 @@ const MAX_HISTORY = 25;
 export default function App() {
   const [project, setProject] = useState<MathProject>(INITIAL_PROJECT);
   const [savedProjects, setSavedProjects] = useState<MathProject[]>([]);
+  const [hasSavedBrandKit, setHasSavedBrandKit] = useState<boolean>(() =>
+    Boolean(loadChannelBrandKit())
+  );
   const draftReadyRef = useRef(false);
   const isInitialMountSaveSkipRef = useRef(true);
 
@@ -93,6 +100,8 @@ export default function App() {
     Promise.all([loadSavedProjects(), loadAutoDraft()]).then(([list, draft]) => {
       if (!active) return;
       setSavedProjects(list);
+      const savedKit = loadChannelBrandKit();
+      setHasSavedBrandKit(Boolean(savedKit));
       if (draft?.project && draft.project.slides.length > 0) {
         const dp = draft.project;
         setProject({
@@ -114,6 +123,26 @@ export default function App() {
         if (dp.id !== INITIAL_PROJECT.id || dp.title !== INITIAL_PROJECT.title) {
           setNoticeMsg(`تمت استعادة آخر مسودة تلقائياً: «${dp.title}».`);
         }
+      } else if (savedKit?.brand) {
+        setProject((prev) => ({
+          ...prev,
+          brand: {
+            ...prev.brand,
+            ...savedKit.brand,
+            audioSettings: {
+              ...prev.brand.audioSettings,
+              ...(savedKit.brand.audioSettings || {}),
+            },
+            overlaySettings: {
+              ...prev.brand.overlaySettings,
+              ...(savedKit.brand.overlaySettings || {}),
+            },
+            logoSettings: savedKit.brand.logoSettings || prev.brand.logoSettings,
+          },
+          slides: savedKit.defaultTheme
+            ? prev.slides.map((s) => ({ ...s, theme: savedKit.defaultTheme! }))
+            : prev.slides,
+        }));
       }
       draftReadyRef.current = true;
     });
@@ -803,6 +832,35 @@ export default function App() {
     );
   };
 
+  const handleAutoFixAllSlides = () => {
+    applySlidesWithHistory((prevSlides) => autoFixAllSlides(prevSlides), false);
+    setNoticeMsg("تم إصلاح التنسيقات والحسابات التلقائية في الدرس.");
+  };
+
+  const handleUnifyTheme = (theme: SlideTheme) => {
+    applySlidesWithHistory(
+      (prevSlides) => prevSlides.map((s) => ({ ...s, theme })),
+      false
+    );
+    const themeName =
+      theme === "light"
+        ? "الفاتح"
+        : theme === "dark"
+          ? "الداكن"
+          : theme === "navy"
+            ? "الكحلي"
+            : "السبورة";
+    setNoticeMsg(`تم توحيد ثيم جميع المشاهد إلى الثيم ${themeName}.`);
+  };
+
+  const handleBalancePacing = () => {
+    applySlidesWithHistory(
+      (prevSlides) => balanceLessonPacing(prevSlides, project.brand.audioSettings),
+      false
+    );
+    setNoticeMsg("تمت موازنة مدد وإيقاع جميع المشاهد تلقائياً وفق النص والصوت.");
+  };
+
   const handleAddSlide = () => {
     const newSlide: MathSlide = {
       id: `slide-${Date.now()}`,
@@ -1013,6 +1071,52 @@ export default function App() {
     navigator.clipboard.writeText(text).then(() => {
       setNoticeMsg("تم نسخ عنوان ووصف ووسوم اليوتيوب.");
     });
+  };
+
+  const handleCopyPublishingPack = () => {
+    const pack = buildPublishingPack(project);
+    navigator.clipboard.writeText(pack).then(() => {
+      setNoticeMsg("تم نسخ باقة النشر الكاملة (الوصف + الفصول الزمنية + القوانين + الوسوم).");
+    });
+  };
+
+  const handleSaveBrandKit = () => {
+    const currentTheme = project.slides[activeSlideIndex]?.theme || project.slides[0]?.theme;
+    const saved = saveChannelBrandKit(project.brand, currentTheme);
+    if (saved) {
+      setHasSavedBrandKit(true);
+      setNoticeMsg("تم حفظ شعار القناة وألوانها والصوت كهوية دائمة للمشاريع القادمة.");
+    } else {
+      setErrorMsg("تعذّر حفظ هوية القناة في الذاكرة المحلية.");
+    }
+  };
+
+  const handleLoadBrandKit = () => {
+    const kit = loadChannelBrandKit();
+    if (!kit) {
+      setErrorMsg("لا توجد هوية قناة محفوظة بعد.");
+      return;
+    }
+    setProject((prev) => ({
+      ...prev,
+      brand: {
+        ...prev.brand,
+        ...kit.brand,
+        audioSettings: {
+          ...prev.brand.audioSettings,
+          ...(kit.brand.audioSettings || {}),
+        },
+        overlaySettings: {
+          ...prev.brand.overlaySettings,
+          ...(kit.brand.overlaySettings || {}),
+        },
+        logoSettings: kit.brand.logoSettings || prev.brand.logoSettings,
+      },
+      slides: kit.defaultTheme
+        ? prev.slides.map((s) => ({ ...s, theme: kit.defaultTheme! }))
+        : prev.slides,
+    }));
+    setNoticeMsg("تم تطبيق هوية القناة المحفوظة على المشروع الحالي.");
   };
 
   const setNotationMode = (mode: NotationMode) => {
@@ -1240,6 +1344,11 @@ export default function App() {
         onSetNotationMode={setNotationMode}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
+        hasSavedBrandKit={hasSavedBrandKit}
+        onSaveBrandKit={handleSaveBrandKit}
+        onLoadBrandKit={handleLoadBrandKit}
+        onBalancePacing={handleBalancePacing}
+        onCopyPublishingPack={handleCopyPublishingPack}
       />
 
       {/* Main Content Area */}
@@ -1911,6 +2020,9 @@ export default function App() {
                   onCancelTtsBatch={handleCancelTtsBatch}
                   showCaptionsGlobal={overlaySettings.showCaptions}
                   onToggleCaptionsGlobal={(show) => handleUpdateOverlaySettings({ showCaptions: show })}
+                  onAutoFixAllSlides={handleAutoFixAllSlides}
+                  onUnifyTheme={handleUnifyTheme}
+                  onBalancePacing={handleBalancePacing}
                 />
               </div>
             )}
@@ -2493,6 +2605,14 @@ export default function App() {
                       >
                         <Copy className="w-3.5 h-3.5" />
                         <span>نسخ العنوان والوسوم</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyPublishingPack}
+                        className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-lg bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>وصف كامل بالفصول (YouTube)</span>
                       </button>
                     </div>
                   </div>

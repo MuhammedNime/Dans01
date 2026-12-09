@@ -1,4 +1,4 @@
-import type { MathProject } from "../types";
+import type { ChannelBrand, ChannelBrandKit, MathProject, SlideTheme } from "../types";
 import { saveOrDownloadBlob } from "./nativeExport";
 
 const DB_NAME = "math_shorts_studio_db";
@@ -8,6 +8,7 @@ const DRAFT_STORE_NAME = "drafts";
 const DRAFT_KEY = "active_draft";
 const LEGACY_LOCALSTORAGE_KEY = "math_shorts_studio_projects_v1";
 const DRAFT_LOCALSTORAGE_KEY = "math_shorts_studio_autodraft_v1";
+const BRAND_KIT_LOCALSTORAGE_KEY = "math_shorts_studio_brand_kit_v1";
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -288,4 +289,65 @@ export function parseImportedProjectJson(rawText: string, fallbackBrand: MathPro
       durationSec: Number(s.durationSec) > 0 ? Number(s.durationSec) : 4,
     })),
   };
+}
+
+export function saveChannelBrandKit(brand: ChannelBrand, defaultTheme?: SlideTheme): boolean {
+  const payload: ChannelBrandKit = {
+    brand: {
+      ...brand,
+      audioSettings: { ...brand.audioSettings },
+      overlaySettings: { ...brand.overlaySettings },
+      ...(brand.logoSettings ? { logoSettings: { ...brand.logoSettings } } : {}),
+      ...(brand.customTheme ? { customTheme: { ...brand.customTheme } } : {}),
+    },
+    ...(defaultTheme ? { defaultTheme } : {}),
+    savedAt: new Date().toISOString(),
+  };
+  try {
+    localStorage.setItem(BRAND_KIT_LOCALSTORAGE_KEY, JSON.stringify(payload));
+    return true;
+  } catch {
+    try {
+      // Retry without oversized customMusicBase64 if quota exceeded
+      const slim: ChannelBrandKit = {
+        ...payload,
+        brand: {
+          ...payload.brand,
+          audioSettings: {
+            ...payload.brand.audioSettings,
+            customMusicBase64: undefined,
+            customMusicName: undefined,
+          },
+        },
+      };
+      localStorage.setItem(BRAND_KIT_LOCALSTORAGE_KEY, JSON.stringify(slim));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export function loadChannelBrandKit(): ChannelBrandKit | null {
+  try {
+    const raw = localStorage.getItem(BRAND_KIT_LOCALSTORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ChannelBrandKit>;
+    if (!parsed || !parsed.brand || typeof parsed.brand !== "object") return null;
+    return {
+      brand: parsed.brand,
+      defaultTheme: parsed.defaultTheme,
+      savedAt: parsed.savedAt || new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearChannelBrandKit(): void {
+  try {
+    localStorage.removeItem(BRAND_KIT_LOCALSTORAGE_KEY);
+  } catch {
+    // ignore
+  }
 }

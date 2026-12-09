@@ -105,39 +105,70 @@ function popBackwardAtom(
   if (nodes.length === 0) return { atom: [], rest: [], hadParens: false };
   const last = nodes[nodes.length - 1];
   if (last.type !== "text") {
-    return { atom: [last], rest: nodes.slice(0, -1), hadParens: false };
+    return {
+      atom: [last],
+      rest: nodes.slice(0, -1),
+      hadParens: keepGroupParens && last.type === "frac",
+    };
   }
 
-  const val = last.value;
-  // Check trailing balanced (...) or \left(...\right) group
-  if (val.endsWith(")")) {
+  const trimmedEnd = last.value.replace(/\s+$/, "");
+  // Check trailing balanced (...) or \left(...\right) across one or more AST nodes
+  if (trimmedEnd.endsWith(")")) {
     let depth = 0;
-    let openIdx = -1;
-    for (let k = val.length - 1; k >= 0; k--) {
-      if (val[k] === ")") depth++;
-      else if (val[k] === "(") {
-        depth--;
-        if (depth === 0) {
-          openIdx = k;
-          break;
+    for (let nodeIdx = nodes.length - 1; nodeIdx >= 0; nodeIdx--) {
+      const n = nodes[nodeIdx];
+      if (n.type !== "text") continue;
+      const str = nodeIdx === nodes.length - 1 ? trimmedEnd : n.value;
+      for (let k = str.length - 1; k >= 0; k--) {
+        if (str[k] === ")") depth++;
+        else if (str[k] === "(") {
+          depth--;
+          if (depth === 0) {
+            const hasLeftCmd = k >= 5 && str.slice(k - 5, k) === "\\left";
+            const hasRightCmd =
+              nodeIdx === nodes.length - 1
+                ? trimmedEnd.endsWith("\\right)")
+                : trimmedEnd.endsWith("\\right)");
+            const prefix = str.slice(0, hasLeftCmd ? k - 5 : k);
+            const rest: AstNode[] = [
+              ...nodes.slice(0, nodeIdx),
+              ...(prefix ? [{ type: "text" as const, value: prefix }] : []),
+            ];
+
+            if (nodeIdx === nodes.length - 1) {
+              const inner = str.slice(k + 1, hasRightCmd ? -7 : -1);
+              return {
+                atom: parseAst(inner),
+                rest,
+                hadParens: keepGroupParens,
+              };
+            }
+
+            const atom: AstNode[] = [];
+            const firstAfterOpen = str.slice(k + 1);
+            if (firstAfterOpen) {
+              atom.push(...parseAst(firstAfterOpen));
+            }
+            for (let mid = nodeIdx + 1; mid < nodes.length - 1; mid++) {
+              atom.push(nodes[mid]);
+            }
+            const lastBeforeClose = trimmedEnd.slice(0, hasRightCmd ? -7 : -1);
+            if (lastBeforeClose) {
+              atom.push(...parseAst(lastBeforeClose));
+            }
+            return {
+              atom: atom.length > 0 ? atom : [{ type: "text", value: "" }],
+              rest,
+              hadParens: keepGroupParens,
+            };
+          }
         }
       }
     }
-    if (openIdx >= 0) {
-      const hasLeftCmd = openIdx >= 5 && val.slice(openIdx - 5, openIdx) === "\\left";
-      const hasRightCmd = val.endsWith("\\right)");
-      const prefix = val.slice(0, hasLeftCmd ? openIdx - 5 : openIdx);
-      const inner = val.slice(openIdx + 1, hasRightCmd ? -7 : -1);
-      const rest = prefix ? [...nodes.slice(0, -1), { type: "text" as const, value: prefix }] : nodes.slice(0, -1);
-      const parsedInner = parseAst(inner);
-      return {
-        atom: parsedInner,
-        rest,
-        hadParens: keepGroupParens,
-      };
-    }
   }
 
+  const val = last.value;
   const m = val.match(/^(.*?)([A-Za-z0-9\u0600-\u06FF.]+)\s*$/);
   if (m && m[2]) {
     const prefix = m[1];

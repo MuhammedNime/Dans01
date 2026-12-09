@@ -76,7 +76,8 @@ export async function generateSlideThumbnail(
     sampleElapsed,
     avatarImg,
     sampleElapsed,
-    project.aspectRatio
+    project.aspectRatio,
+    slides
   );
 
   // Optional YouTube/Reels cover headline ribbon

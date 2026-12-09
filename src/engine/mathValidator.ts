@@ -111,6 +111,35 @@ function roundShort(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
+function hasBalancedDelimiters(expr: string): { balanced: boolean; reason?: string } {
+  const cleaned = (expr || "").replace(/\\(\{|\}|\(|\))/g, "");
+  let parenDepth = 0;
+  let braceDepth = 0;
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (ch === "(") parenDepth++;
+    else if (ch === ")") {
+      parenDepth--;
+      if (parenDepth < 0) {
+        return { balanced: false, reason: "يوجد قوس إغلاق ')' إضافي دون قوس فتح." };
+      }
+    } else if (ch === "{") braceDepth++;
+    else if (ch === "}") {
+      braceDepth--;
+      if (braceDepth < 0) {
+        return { balanced: false, reason: "يوجد قوس معقوف '}' إضافي في الصيغة." };
+      }
+    }
+  }
+  if (parenDepth > 0) {
+    return { balanced: false, reason: "يوجد قوس '(' مفتوح غير مغلق." };
+  }
+  if (braceDepth > 0) {
+    return { balanced: false, reason: "يوجد قوس معقوف '{' مفتوح غير مغلق." };
+  }
+  return { balanced: true };
+}
+
 function validateEquationChain(exprs: string[]): SlideValidationIssue[] {
   const issues: SlideValidationIssue[] = [];
   let solvedVar: { name: string; val: number } | null = null;
@@ -181,6 +210,25 @@ function validateEquationChain(exprs: string[]): SlideValidationIssue[] {
 export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
   const issues: SlideValidationIssue[] = [];
   const vd = slide.visualData || {};
+
+  const delimiterTargets: string[] = [
+    slide.mainExpression,
+    slide.secondaryExpression || "",
+    ...(slide.steps || []).map((st) => st.expr),
+    ...(vd.morphStages || []).map((st) => st.expr),
+    ...(vd.liveSolveSteps || []).map((st) => st.expr),
+  ].filter((t) => Boolean(t && t.trim()));
+
+  for (const expr of delimiterTargets) {
+    const check = hasBalancedDelimiters(expr);
+    if (!check.balanced) {
+      issues.push({
+        severity: "error",
+        message: `خطأ صياغة في "${expr.trim()}": ${check.reason}`,
+      });
+      break;
+    }
+  }
 
   if (!slide.narration.trim()) {
     issues.push({
@@ -334,7 +382,61 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
         message: "إحدى خانات نموذج المساحة فارغة.",
         fixable: true,
       });
+    } else {
+      const nTA = parsePlainNumber(vd.topLabelA);
+      const nTB = parsePlainNumber(vd.topLabelB);
+      const nSA = parsePlainNumber(vd.sideLabelA);
+      const nSB = parsePlainNumber(vd.sideLabelB);
+      if (nTA !== null && nTB !== null && nSA !== null && nSB !== null) {
+        const expected = [
+          { cur: parsePlainNumber(vd.topLeft), want: roundShort(nSA * nTA), name: "أعلى اليسار" },
+          { cur: parsePlainNumber(vd.topRight), want: roundShort(nSA * nTB), name: "أعلى اليمين" },
+          { cur: parsePlainNumber(vd.bottomLeft), want: roundShort(nSB * nTA), name: "أسفل اليسار" },
+          { cur: parsePlainNumber(vd.bottomRight), want: roundShort(nSB * nTB), name: "أسفل اليمين" },
+        ];
+        const bad = expected.find((cell) => cell.cur === null || Math.abs(cell.cur - cell.want) > 0.05);
+        if (bad) {
+          issues.push({
+            severity: "error",
+            message: `ناتج خانة (${bad.name}) في نموذج المساحة لا يطابق حاصل الضرب (${bad.want}).`,
+            fixable: true,
+          });
+        }
+      }
     }
+  }
+
+  if (slide.layout === "number_line") {
+    const minV = vd.lineMin ?? 0;
+    const maxV = vd.lineMax ?? 10;
+    if (!isValidBoundPair(minV, maxV)) {
+      issues.push({
+        severity: "error",
+        message: "حدود خط الأعداد غير صالحة (يجب أن يكون الحد الأقصى أكبر من الحد الأدنى).",
+        fixable: true,
+      });
+    } else if (
+      vd.markerValue !== undefined &&
+      Number.isFinite(vd.markerValue) &&
+      (vd.markerValue < minV || vd.markerValue > maxV)
+    ) {
+      issues.push({
+        severity: "warn",
+        message: `قيمة المؤشر (${roundShort(vd.markerValue)}) تقع خارج نطاق خط الأعداد [${minV} .. ${maxV}].`,
+        fixable: true,
+      });
+    }
+  }
+
+  if (slide.layout === "balance_scale" && vd.leftPan?.trim() && vd.rightPan?.trim()) {
+    const chain = [`${vd.leftPan} = ${vd.rightPan}`];
+    if (slide.secondaryExpression?.includes("=")) chain.push(slide.secondaryExpression);
+    else if (slide.badgeText?.includes("=")) chain.push(slide.badgeText);
+    issues.push(...validateEquationChain(chain));
+  }
+
+  if (slide.layout === "step_equation" && slide.mainExpression?.includes("=") && slide.secondaryExpression?.includes("=")) {
+    issues.push(...validateEquationChain([slide.mainExpression, slide.secondaryExpression]));
   }
 
   if (slide.layout === "split_compare") {
@@ -394,6 +496,51 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
           }
         }
       }
+    }
+  }
+
+  if (slide.layout === "geometry_angles") {
+    const ga = vd.geometryAngles;
+    if (!ga) {
+      issues.push({
+        severity: "error",
+        message: "بيانات الهندسة والزوايا مفقودة.",
+        fixable: true,
+      });
+    } else if (ga.mode === "triangle_angles") {
+      const parseDeg = (raw?: string) => parsePlainNumber((raw || "").replace(/[°\s]/g, ""));
+      const a = parseDeg(ga.angleA);
+      const b = parseDeg(ga.angleB);
+      const c = parseDeg(ga.angleC);
+      if (a !== null && b !== null && c !== null && Math.abs(a + b + c - 180) > 0.5) {
+        issues.push({
+          severity: "error",
+          message: `مجموع زوايا المثلث (${a}° + ${b}° + ${c}° = ${roundShort(a + b + c)}°) لا يساوي 180°.`,
+          fixable: true,
+        });
+      }
+    }
+  }
+
+  if (slide.layout === "venn_sets") {
+    const vs = vd.vennSets;
+    if (!vs || !vs.labelA?.trim() || !vs.labelB?.trim()) {
+      issues.push({
+        severity: "warn",
+        message: "بيانات أشكال فن وتسميات المجموعتين غير مكتملة.",
+        fixable: true,
+      });
+    }
+  }
+
+  if (slide.layout === "sequence_pattern") {
+    const sp = vd.sequencePattern;
+    if (!sp || !Array.isArray(sp.terms) || sp.terms.filter((t) => t.trim()).length < 3) {
+      issues.push({
+        severity: "error",
+        message: "تخطيط المتتالية يحتاج إلى 3 حدود على الأقل.",
+        fixable: true,
+      });
     }
   }
 
@@ -511,10 +658,46 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
     vd.topLabelB = tB;
     vd.sideLabelA = sA;
     vd.sideLabelB = sB;
-    vd.topLeft = vd.topLeft?.trim() || (nTA !== null && nSA !== null ? String(nTA * nSA) : `${sA}×${tA}`);
-    vd.topRight = vd.topRight?.trim() || (nTB !== null && nSA !== null ? String(nTB * nSA) : `${sA}×${tB}`);
-    vd.bottomLeft = vd.bottomLeft?.trim() || (nTA !== null && nSB !== null ? String(nTA * nSB) : `${sB}×${tA}`);
-    vd.bottomRight = vd.bottomRight?.trim() || (nTB !== null && nSB !== null ? String(nTB * nSB) : `${sB}×${tB}`);
+    vd.topLeft =
+      nTA !== null && nSA !== null
+        ? String(roundShort(nTA * nSA))
+        : vd.topLeft?.trim() || `${sA}×${tA}`;
+    vd.topRight =
+      nTB !== null && nSA !== null
+        ? String(roundShort(nTB * nSA))
+        : vd.topRight?.trim() || `${sA}×${tB}`;
+    vd.bottomLeft =
+      nTA !== null && nSB !== null
+        ? String(roundShort(nTA * nSB))
+        : vd.bottomLeft?.trim() || `${sB}×${tA}`;
+    vd.bottomRight =
+      nTB !== null && nSB !== null
+        ? String(roundShort(nTB * nSB))
+        : vd.bottomRight?.trim() || `${sB}×${tB}`;
+  }
+
+  if (slide.layout === "number_line") {
+    let minV = Number.isFinite(vd.lineMin) ? Number(vd.lineMin) : 0;
+    let maxV = Number.isFinite(vd.lineMax) ? Number(vd.lineMax) : 10;
+    const marker = Number.isFinite(vd.markerValue) ? Number(vd.markerValue) : undefined;
+    if (!isValidBoundPair(minV, maxV)) {
+      if (marker !== undefined) {
+        minV = Math.floor(marker - 3);
+        maxV = Math.ceil(marker + 3);
+      } else {
+        minV = 0;
+        maxV = 10;
+      }
+    }
+    if (marker !== undefined && (marker < minV || marker > maxV)) {
+      minV = Math.min(minV, Math.floor(marker - 1));
+      maxV = Math.max(maxV, Math.ceil(marker + 1));
+    }
+    vd.lineMin = minV;
+    vd.lineMax = maxV;
+    if (marker === undefined) {
+      vd.markerValue = roundShort((minV + maxV) / 2);
+    }
   }
 
   if (slide.layout === "split_compare") {
@@ -556,5 +739,72 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
     vd.animatedDiagram = base;
   }
 
+  if (slide.layout === "geometry_angles") {
+    const ga = vd.geometryAngles ? { ...vd.geometryAngles } : {
+      mode: "triangle_angles" as const,
+      angleA: "65°",
+      angleB: "45°",
+      angleC: "70°",
+      labelA: "α",
+      labelB: "β",
+      labelC: "γ",
+      highlightIndex: 2,
+      ruleNote: "مجموع زوايا المثلث = 180°",
+    };
+    if (ga.mode === "triangle_angles") {
+      const parseDeg = (raw?: string) => parsePlainNumber((raw || "").replace(/[°\s]/g, ""));
+      const a = parseDeg(ga.angleA);
+      const b = parseDeg(ga.angleB);
+      const c = parseDeg(ga.angleC);
+      if (a !== null && b !== null && a > 0 && b > 0 && a + b < 180) {
+        if (c !== null && Math.abs(a + b + c - 180) > 0.5) {
+          ga.angleC = `${roundShort(180 - a - b)}°`;
+        }
+      }
+    }
+    vd.geometryAngles = ga;
+  }
+
+  if (slide.layout === "venn_sets") {
+    vd.vennSets = {
+      labelA: vd.vennSets?.labelA?.trim() || "المجموعة A",
+      labelB: vd.vennSets?.labelB?.trim() || "المجموعة B",
+      onlyA: vd.vennSets?.onlyA?.trim() || "12",
+      intersection: vd.vennSets?.intersection?.trim() || "5",
+      onlyB: vd.vennSets?.onlyB?.trim() || "8",
+      outside: vd.vennSets?.outside?.trim() || "",
+      universalLabel: vd.vennSets?.universalLabel?.trim() || "U",
+      highlightZone: vd.vennSets?.highlightZone || "intersection",
+    };
+  }
+
+  if (slide.layout === "sequence_pattern") {
+    const existingTerms = (vd.sequencePattern?.terms || []).map((t) => t.trim()).filter(Boolean);
+    const exprParts = (slide.mainExpression || "")
+      .split(/[،,;]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const terms =
+      existingTerms.length >= 3
+        ? existingTerms
+        : exprParts.length >= 3
+          ? exprParts.slice(0, 6)
+          : ["2", "5", "8", "11", "?"];
+    vd.sequencePattern = {
+      terms,
+      stepRules:
+        vd.sequencePattern?.stepRules && vd.sequencePattern.stepRules.length > 0
+          ? vd.sequencePattern.stepRules
+          : Array.from({ length: Math.max(1, terms.length - 1) }, () => "+3"),
+      revealedLast: vd.sequencePattern?.revealedLast?.trim() || "14",
+      ruleSummary: vd.sequencePattern?.ruleSummary?.trim() || "نمط منتظم خطوة بخطوة",
+    };
+  }
+
   return { ...slide, visualData: vd };
 }
+
+export function autoFixAllSlides(slides: MathSlide[]): MathSlide[] {
+  return slides.map((s) => autoFixSlide(s));
+}
+

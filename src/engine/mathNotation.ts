@@ -61,7 +61,14 @@ export type MathNode =
   | { type: "text"; value: string; highlight?: boolean; crossOut?: boolean }
   | { type: "frac"; num: MathNode[]; den: MathNode[]; highlight?: boolean; crossOut?: boolean }
   | { type: "sqrt"; inner: MathNode[]; root?: MathNode[]; highlight?: boolean; crossOut?: boolean }
-  | { type: "sup"; base: MathNode[]; exp: MathNode[]; highlight?: boolean; crossOut?: boolean }
+  | {
+      type: "sup";
+      base: MathNode[];
+      exp: MathNode[];
+      wrapParens?: boolean;
+      highlight?: boolean;
+      crossOut?: boolean;
+    }
   | { type: "sub"; base: MathNode[]; sub: MathNode[]; highlight?: boolean; crossOut?: boolean }
   | {
       type: "bigop";
@@ -105,23 +112,86 @@ function readBalanced(str: string, start: number): { content: string; end: numbe
   return { content: str.slice(start + 1), end: str.length };
 }
 
-function readSimpleAtomBackward(nodes: MathNode[]): { atom: MathNode[]; rest: MathNode[] } {
-  if (nodes.length === 0) return { atom: [], rest: [] };
+function readSimpleAtomBackward(
+  nodes: MathNode[],
+  keepGroupParens = false
+): { atom: MathNode[]; rest: MathNode[]; hadParens: boolean } {
+  if (nodes.length === 0) return { atom: [], rest: [], hadParens: false };
   const last = nodes[nodes.length - 1];
   if (last.type !== "text") {
-    return { atom: [last], rest: nodes.slice(0, -1) };
+    return {
+      atom: [last],
+      rest: nodes.slice(0, -1),
+      hadParens: keepGroupParens && last.type === "frac",
+    };
   }
+
+  // Handle trailing balanced (...) across one or multiple MathNodes (e.g. "(x+3)^2" or "(8/9)^2")
+  const trimmedEnd = last.value.replace(/\s+$/, "");
+  if (trimmedEnd.endsWith(")")) {
+    let depth = 0;
+    for (let nodeIdx = nodes.length - 1; nodeIdx >= 0; nodeIdx--) {
+      const n = nodes[nodeIdx];
+      if (n.type !== "text") continue;
+      const str = nodeIdx === nodes.length - 1 ? trimmedEnd : n.value;
+      for (let k = str.length - 1; k >= 0; k--) {
+        if (str[k] === ")") {
+          depth++;
+        } else if (str[k] === "(") {
+          depth--;
+          if (depth === 0) {
+            const prefix = str.slice(0, k);
+            const rest: MathNode[] = [
+              ...nodes.slice(0, nodeIdx),
+              ...(prefix ? [{ ...n, value: prefix }] : []),
+            ];
+
+            if (nodeIdx === nodes.length - 1) {
+              const innerText = str.slice(k + 1, -1);
+              return {
+                atom: [{ type: "text", value: innerText, highlight: n.highlight, crossOut: n.crossOut }],
+                rest,
+                hadParens: keepGroupParens,
+              };
+            }
+
+            const atom: MathNode[] = [];
+            const firstAfterOpen = str.slice(k + 1);
+            if (firstAfterOpen) {
+              atom.push({ ...n, value: firstAfterOpen });
+            }
+            for (let mid = nodeIdx + 1; mid < nodes.length - 1; mid++) {
+              atom.push(nodes[mid]);
+            }
+            const lastBeforeClose = trimmedEnd.slice(0, -1);
+            if (lastBeforeClose) {
+              atom.push({ ...last, value: lastBeforeClose });
+            }
+            return {
+              atom: atom.length > 0 ? atom : [{ type: "text", value: "" }],
+              rest,
+              hadParens: keepGroupParens,
+            };
+          }
+        }
+      }
+    }
+  }
+
   const val = last.value;
-  // Take trailing contiguous non-operator characters (or parenthesized trailing group)
-  const m = val.match(/^(.*?)([A-Za-z0-9\u0600-\u06FF.]+|\([^()]+\))\s*$/);
+  // Take trailing contiguous alphanumeric/Arabic/dot characters
+  const m = val.match(/^(.*?)([A-Za-z0-9\u0600-\u06FF.]+)\s*$/);
   if (m && m[2]) {
     const prefix = m[1];
     const token = m[2];
     const rest = prefix ? [...nodes.slice(0, -1), { ...last, value: prefix }] : nodes.slice(0, -1);
-    const cleaned = token.startsWith("(") && token.endsWith(")") ? token.slice(1, -1) : token;
-    return { atom: [{ type: "text", value: cleaned, highlight: last.highlight, crossOut: last.crossOut }], rest };
+    return {
+      atom: [{ type: "text", value: token, highlight: last.highlight, crossOut: last.crossOut }],
+      rest,
+      hadParens: false,
+    };
   }
-  return { atom: [last], rest: nodes.slice(0, -1) };
+  return { atom: [last], rest: nodes.slice(0, -1), hadParens: false };
 }
 
 function readSimpleAtomForward(str: string, start: number): { content: string; end: number } {
@@ -341,7 +411,7 @@ export function parseMathNodes(
 
     // Handle superscript ^
     if (rawExpr[i] === "^" && nodes.length > 0) {
-      const { atom, rest } = readSimpleAtomBackward(nodes);
+      const { atom, rest, hadParens } = readSimpleAtomBackward(nodes, true);
       const next = readSimpleAtomForward(rawExpr, i + 1);
       nodes.length = 0;
       nodes.push(...rest);
@@ -349,6 +419,7 @@ export function parseMathNodes(
         type: "sup",
         base: atom.length > 0 ? atom : [{ type: "text", value: "" }],
         exp: parseMathNodes(next.content, accentPart, crossOutPart),
+        wrapParens: hadParens,
       });
       i = next.end;
       continue;
@@ -356,7 +427,7 @@ export function parseMathNodes(
 
     // Handle subscript _ (when attached to variable/term without surrounding blank placeholder)
     if (rawExpr[i] === "_" && nodes.length > 0 && rawExpr[i - 1] !== " " && rawExpr[i + 1] !== " ") {
-      const { atom, rest } = readSimpleAtomBackward(nodes);
+      const { atom, rest } = readSimpleAtomBackward(nodes, false);
       const next = readSimpleAtomForward(rawExpr, i + 1);
       nodes.length = 0;
       nodes.push(...rest);
@@ -375,7 +446,7 @@ export function parseMathNodes(
       const nextChar = rawExpr[i + 1];
       const isDateOrLabel = prevChar === " " && nextChar === " " && /\d{2}\s\/\s\d{2}/.test(rawExpr);
       if (!isDateOrLabel) {
-        const { atom, rest } = readSimpleAtomBackward(nodes);
+        const { atom, rest } = readSimpleAtomBackward(nodes, false);
         let cursor = i + 1;
         while (rawExpr[cursor] === " ") cursor++;
         const next = readSimpleAtomForward(rawExpr, cursor);
@@ -535,7 +606,12 @@ function measureNodes(
     } else if (node.type === "sup") {
       const baseM = measureNodes(ctx, node.base, fontSize);
       const expM = measureNodes(ctx, node.exp, Math.round(fontSize * 0.56));
-      width += baseM.width + expM.width + fontSize * 0.04;
+      let parenW = 0;
+      if (node.wrapParens) {
+        ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+        parenW = ctx.measureText("(").width + ctx.measureText(")").width + fontSize * 0.06;
+      }
+      width += parenW + baseM.width + expM.width + fontSize * 0.06;
       ascent = Math.max(ascent, baseM.ascent + expM.height * 0.55);
       descent = Math.max(descent, baseM.descent);
     } else if (node.type === "sub") {
@@ -624,28 +700,53 @@ function drawNodes(
       }
       cursorX += w;
     } else if (node.type === "sup") {
+      let openW = 0;
+      let closeW = 0;
+      if (node.wrapParens) {
+        ctx.save();
+        ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+        ctx.direction = "ltr";
+        ctx.fillStyle = node.highlight ? accentColor : inkColor;
+        openW = ctx.measureText("(").width + fontSize * 0.03;
+        ctx.fillText("(", cursorX, baselineY);
+        ctx.restore();
+      }
       const baseW = drawNodes(
         ctx,
         node.base,
-        cursorX,
+        cursorX + openW,
         baselineY,
         fontSize,
         inkColor,
         accentColor,
         crossProgress
       );
+      if (node.wrapParens) {
+        ctx.save();
+        ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+        ctx.direction = "ltr";
+        ctx.fillStyle = node.highlight ? accentColor : inkColor;
+        closeW = ctx.measureText(")").width + fontSize * 0.03;
+        ctx.fillText(")", cursorX + openW + baseW + fontSize * 0.03, baselineY);
+        ctx.restore();
+      }
+      const totalBaseW = openW + baseW + closeW;
       const expSize = Math.round(fontSize * 0.56);
       const expW = drawNodes(
         ctx,
         node.exp,
-        cursorX + baseW + fontSize * 0.03,
+        cursorX + totalBaseW + fontSize * 0.03,
         baselineY - fontSize * 0.42,
         expSize,
         accentColor,
         accentColor,
         crossProgress
       );
-      cursorX += baseW + expW + fontSize * 0.06;
+      cursorX += totalBaseW + expW + fontSize * 0.06;
     } else if (node.type === "sub") {
       const baseW = drawNodes(
         ctx,
@@ -954,6 +1055,19 @@ function getOffscreenMeasureCtx(): CanvasRenderingContext2D | null {
   return cachedMeasureCtx;
 }
 
+export function hasRichMathTokens(raw: string): boolean {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || isPureArabicText(trimmed)) return false;
+  if (/\\(?:frac|sqrt|vec|overline|hat|int|sum|prod|lim|begin|cdot|times|div|pi|theta|approx|neq|le|ge|pm)\b/.test(trimmed)) {
+    return true;
+  }
+  if (/[√^_∫Σ]/.test(trimmed)) return true;
+  if (/(?:^|[^0-9A-Za-z])[\da-zA-Z\u0600-\u06FF()]+\s*\/\s*[\da-zA-Z\u0600-\u06FF()]+/.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Computes exact pixel X center of `token` within `rawExpr` when centered at `centerX`.
  * Returns null if token cannot be matched in rendered math nodes.
@@ -973,9 +1087,109 @@ export function measureRichMathTokenX(
 
   const expr = localizeMathString(rawExpr, notationMode);
   const tok = localizeMathString(token.trim(), notationMode);
+  const cleanTok = tok.replace(/^\^/, "").replace(/[{}()]/g, "");
+  const expNorm = normalizeLatexForCanvas(token.replace(/^\^/, ""));
+
+  const findHighlightCenter = (list: MathNode[], sx: number, sz: number): number | null => {
+    let cx = sx;
+    for (const n of list) {
+      const m = measureNodes(ctx, [n], sz);
+      if (n.type === "text") {
+        if (n.highlight) return cx + m.width / 2;
+      } else if (n.type === "sup") {
+        const baseM = measureNodes(ctx, n.base, sz);
+        let openW = 0;
+        let closeW = 0;
+        if (n.wrapParens) {
+          ctx.font = `800 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+          openW = ctx.measureText("(").width + sz * 0.03;
+          closeW = ctx.measureText(")").width + sz * 0.03;
+        }
+        const wrappedBaseW = openW + baseM.width + closeW;
+        if (tok.startsWith("^") && (cleanTok || expNorm)) {
+          return cx + wrappedBaseW + (m.width - wrappedBaseW) / 2;
+        }
+        const inBase = findHighlightCenter(n.base, cx + openW, sz);
+        if (inBase !== null) return inBase;
+        const inExp = findHighlightCenter(n.exp, cx + wrappedBaseW + sz * 0.03, Math.round(sz * 0.56));
+        if (inExp !== null) return inExp;
+      } else if (n.type === "sub") {
+        const baseM = measureNodes(ctx, n.base, sz);
+        const inBase = findHighlightCenter(n.base, cx, sz);
+        if (inBase !== null) return inBase;
+        const inSub = findHighlightCenter(n.sub, cx + baseM.width + sz * 0.02, Math.round(sz * 0.54));
+        if (inSub !== null) return inSub;
+      } else if (n.type === "frac") {
+        const subSz = Math.round(sz * 0.72);
+        const numM = measureNodes(ctx, n.num, subSz);
+        const denM = measureNodes(ctx, n.den, subSz);
+        const barW = Math.max(numM.width, denM.width) + sz * 0.36;
+        const fracCenter = cx + sz * 0.07 + barW / 2;
+        const inNum = findHighlightCenter(n.num, fracCenter - numM.width / 2, subSz);
+        if (inNum !== null) return inNum;
+        const inDen = findHighlightCenter(n.den, fracCenter - denM.width / 2, subSz);
+        if (inDen !== null) return inDen;
+      } else if (n.type === "sqrt") {
+        const rootSize = Math.round(sz * 0.44);
+        const rootM = n.root ? measureNodes(ctx, n.root, rootSize) : null;
+        const rootOffset = rootM ? Math.max(sz * 0.12, rootM.width * 0.45) : 0;
+        const hookW = sz * 0.58 + rootOffset;
+        if (n.root && rootM) {
+          const inRoot = findHighlightCenter(
+            n.root,
+            cx + Math.max(0, hookW * 0.44 - rootM.width),
+            rootSize
+          );
+          if (inRoot !== null) return inRoot;
+        }
+        const inSqrt = findHighlightCenter(n.inner, cx + hookW + sz * 0.04, sz);
+        if (inSqrt !== null) return inSqrt;
+      } else if (n.type === "accent") {
+        const inAccent = findHighlightCenter(n.inner, cx + sz * 0.03, sz);
+        if (inAccent !== null) return inAccent;
+      } else if (n.type === "bigop") {
+        const opSize = n.symbol === "lim" ? Math.round(sz * 0.86) : Math.round(sz * 1.24);
+        const limSize = Math.round(sz * 0.46);
+        ctx.font = `800 ${opSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+        const symW = ctx.measureText(n.symbol).width;
+        const lowM = n.lower ? measureNodes(ctx, n.lower, limSize) : null;
+        const upM = n.upper ? measureNodes(ctx, n.upper, limSize) : null;
+        const colW = Math.max(symW, lowM?.width || 0, upM?.width || 0) + sz * 0.18;
+        const midX = cx + colW / 2;
+        if (n.upper && upM) {
+          const inUp = findHighlightCenter(n.upper, midX - upM.width / 2, limSize);
+          if (inUp !== null) return inUp;
+        }
+        if (n.lower && lowM) {
+          const inLow = findHighlightCenter(n.lower, midX - lowM.width / 2, limSize);
+          if (inLow !== null) return inLow;
+        }
+      } else if (n.type === "matrix") {
+        const mat = measureMatrixLayout(ctx, n.rows, sz);
+        const leftX = cx + sz * 0.07;
+        for (let rIdx = 0; rIdx < n.rows.length; rIdx++) {
+          let curColX = leftX + mat.bracketW;
+          for (let cIdx = 0; cIdx < n.rows[rIdx].length; cIdx++) {
+            const cw = mat.colWidths[cIdx];
+            const cm = mat.cellMetrics[rIdx][cIdx];
+            const inCell = findHighlightCenter(
+              n.rows[rIdx][cIdx],
+              curColX + (cw - cm.width) / 2,
+              mat.cellSize
+            );
+            if (inCell !== null) return inCell;
+            curColX += cw + mat.colGap;
+          }
+        }
+      }
+      cx += m.width;
+    }
+    return null;
+  };
+
   const segments = splitMixedArabicAndMath(expr, notationMode);
 
-  // Unified math formula path (the common case for equation_morph)
+  // Unified math formula path
   if (segments.length <= 1 && (!segments[0] || segments[0].type === "math")) {
     const nodes = parseMathNodes(expr, tok, undefined);
     let fontSize = fontSizeBase;
@@ -986,51 +1200,45 @@ export function measureRichMathTokenX(
     }
 
     const startX = centerX - metrics.width / 2;
-    const findHighlightCenter = (list: MathNode[], sx: number, sz: number): number | null => {
-      let cx = sx;
-      for (const n of list) {
-        const m = measureNodes(ctx, [n], sz);
-        if (n.type === "text") {
-          if (n.highlight) return cx + m.width / 2;
-        } else if (n.type === "sup") {
-          const baseM = measureNodes(ctx, n.base, sz);
-          const cleanTok = tok.replace(/^\^/, "").replace(/[{}()]/g, "");
-          const expNorm = normalizeLatexForCanvas(token.replace(/^\^/, ""));
-          if (tok.startsWith("^") && (cleanTok || expNorm)) {
-            return cx + baseM.width + (m.width - baseM.width) / 2;
-          }
-          const inBase = findHighlightCenter(n.base, cx, sz);
-          if (inBase !== null) return inBase;
-          const inExp = findHighlightCenter(n.exp, cx + baseM.width + sz * 0.03, Math.round(sz * 0.56));
-          if (inExp !== null) return inExp;
-        } else if (n.type === "sub") {
-          const baseM = measureNodes(ctx, n.base, sz);
-          const inBase = findHighlightCenter(n.base, cx, sz);
-          if (inBase !== null) return inBase;
-          const inSub = findHighlightCenter(n.sub, cx + baseM.width + sz * 0.02, Math.round(sz * 0.54));
-          if (inSub !== null) return inSub;
-        } else if (n.type === "frac") {
-          const subSz = Math.round(sz * 0.72);
-          const numM = measureNodes(ctx, n.num, subSz);
-          const denM = measureNodes(ctx, n.den, subSz);
-          const barW = Math.max(numM.width, denM.width) + sz * 0.36;
-          const fracCenter = cx + sz * 0.07 + barW / 2;
-          const inNum = findHighlightCenter(n.num, fracCenter - numM.width / 2, subSz);
-          if (inNum !== null) return inNum;
-          const inDen = findHighlightCenter(n.den, fracCenter - denM.width / 2, subSz);
-          if (inDen !== null) return inDen;
-        } else if (n.type === "sqrt") {
-          const hookW = sz * 0.58;
-          const inSqrt = findHighlightCenter(n.inner, cx + hookW + sz * 0.04, sz);
-          if (inSqrt !== null) return inSqrt;
-        }
-        cx += m.width;
-      }
-      return null;
-    };
-
     const exact = findHighlightCenter(nodes, startX, fontSize);
     if (exact !== null) return exact;
+    return null;
+  }
+
+  // Mixed Arabic + math RTL layout path
+  let fontSize = Math.round(fontSizeBase * 0.88);
+  const measureMixed = (sz: number) => {
+    const gap = Math.max(10, sz * 0.25);
+    let total = 0;
+    const measured = segments.map((seg) => {
+      if (seg.type === "arabic") {
+        ctx.font = `700 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+        const w = ctx.measureText(seg.value).width;
+        total += w;
+        return { seg, w, nodes: [] as MathNode[] };
+      }
+      const nodes = parseMathNodes(seg.value, tok, undefined);
+      const m = measureNodes(ctx, nodes, sz);
+      total += m.width;
+      return { seg, w: m.width, nodes };
+    });
+    total += gap * Math.max(0, segments.length - 1);
+    return { total, gap, measured };
+  };
+
+  let layout = measureMixed(fontSize);
+  while (layout.total > maxWidth && fontSize > 24) {
+    fontSize -= 4;
+    layout = measureMixed(fontSize);
+  }
+
+  let rightCursor = centerX + layout.total / 2;
+  for (const item of layout.measured) {
+    if (item.seg.type === "math") {
+      const exact = findHighlightCenter(item.nodes, rightCursor - item.w, fontSize);
+      if (exact !== null) return exact;
+    }
+    rightCursor -= item.w + layout.gap;
   }
 
   return null;

@@ -39,6 +39,9 @@ export const ALLOWED_LAYOUTS = new Set([
   "long_division",
   "vertical_arithmetic",
   "sticks_math",
+  "geometry_angles",
+  "venn_sets",
+  "sequence_pattern",
 ]);
 
 export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات محترف تصمم فيديوهات تعليمية قصيرة وطويلة (9:16 و 16:9 و 1:1) بجميع أساليب الرياضيات الاحترافية.
@@ -51,7 +54,9 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - أسلوب العصي البصري (الضرب بالعصي اليابانية بالخطوط المتقاطعة، أو تعليم الجمع/الطرح/الضرب للأطفال بالعصي): استخدم تخطيط "sticks_math" مع تعبئة visualData.sticksMath ({ mode: "japanese_multiply" | "counting_ops", op, operandA, operandB }).
    - القسمة الطويلة (خوارزمية الكرسي): استخدم تخطيط "long_division" الفعلي مع visualData.longDivision ({ dividend, divisor }) لحل المسألة رقم برقم على الكرسي، ويُمنع الاكتفاء بتعداد نظري في steps_list.
    - الحل المباشر بالكتابة وتطبيق الخواص (تناسب، معادلات، جذور، اختصارات): استخدم "live_solve" (السؤال ثابت بالأعلى وتحته 3 إلى 6 خطوات متتابعة مع propertyLabel) أو "equation_morph" (3 إلى 5 مراحل متتالية).
-   - الدوال والهندسة والمنحنيات والتكامل والمثلثات: استخدم "animated_diagram" أو "right_triangle" أو "area_model" أو "fraction_circle" أو "number_line" أو "balance_scale" حسب الموضوع بدقة.
+   - الدوال والهندسة والمنحنيات والتكامل والمثلثات: استخدم "animated_diagram" أو "geometry_angles" (زوايا المثلث 180°، المستقيمات المتوازية والقاطع، الدائرة ونصف القطر/المحيط) أو "right_triangle" أو "area_model" أو "fraction_circle" أو "number_line" أو "balance_scale" حسب الموضوع بدقة.
+   - المجموعات والتقاطع والاحتمالات والمنطق: استخدم "venn_sets" مع visualData.vennSets لعرض دائرتي فن والتقاطع والاتحاد.
+   - المتتاليات العددية والأنماط والذكاء الرياضي: استخدم "sequence_pattern" مع visualData.sequencePattern لعرض حدود المتتالية وأقواس القاعدة بين الحدود.
 3. التزام بالهيكلة المحددة لأسلوب الفيديو (Format Blueprint):
    - إذا طُلب "سؤال وجواب سريع (qa_quiz)": اعتمد إيقاعاً تفاعلياً حيوياً يتكوّن من سلسلة جولات (سؤال ومؤقت في challenge_outro أو stepQuizMode، يتلوه الكشف الفوري عن الإجابة والتعليل في radial_answer / live_solve).
    - إذا طُلب "صح أم خطأ (true_false)": افتح كل فقرة بادّعاء رياضي مثير للجدل، ثم اختبره بالأرقام أو الرسم، ثم احسم (صح أم خطأ) مع التصحيح عبر find_mistake أو step_equation.
@@ -68,6 +73,9 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - "vertical_arithmetic": visualData.verticalArithmetic: { op: "add" | "sub" | "mul", operandA: "502", operandB: "187" }.
    - "sticks_math": visualData.sticksMath: { mode: "japanese_multiply" | "counting_ops", op: "add" | "sub" | "mul", operandA: "21", operandB: "13", captionNote }.
    - "long_division": visualData.longDivision: { dividend: "852", divisor: "4" }.
+   - "geometry_angles": visualData.geometryAngles: { mode: "triangle_angles" | "parallel_transversal" | "circle_metrics", angleA, angleB, angleC, labelA, labelB, labelC, radiusLabel, ruleNote }.
+   - "venn_sets": visualData.vennSets: { labelA, labelB, onlyA, intersection, onlyB, outside, highlightZone: "intersection" | "union" | "onlyA" | "onlyB" | "all" }.
+   - "sequence_pattern": visualData.sequencePattern: { terms: ["2", "5", "8", "11", "?"], stepRules: ["+3", "+3", "+3", "+3"], revealedLast: "14", ruleSummary }.
    - "fraction_circle": visualData.numerator و visualData.denominator (1..24).
    - "area_model": جميع الحقول الثمانية (topLabelA, topLabelB, sideLabelA, sideLabelB, topLeft, topRight, bottomLeft, bottomRight).
    - "right_triangle": sideA, sideB, sideC قيماً مختصرة مثل "3", "4", "5" بدون كتابة أسماء عربية للأضلاع.
@@ -106,7 +114,7 @@ export const slideItemSchema = {
     layout: {
       type: "STRING",
       description:
-        "One of: hero_hook, live_solve, long_division, vertical_arithmetic, sticks_math, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
+        "One of: hero_hook, live_solve, long_division, vertical_arithmetic, sticks_math, geometry_angles, venn_sets, sequence_pattern, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
     },
     theme: {
       type: "STRING",
@@ -308,6 +316,50 @@ export const slideItemSchema = {
             captionNote: { type: "STRING" },
           },
           required: ["mode", "operandA", "operandB"],
+        },
+        geometryAngles: {
+          type: "OBJECT",
+          description:
+            "Required when layout is geometry_angles: animated angle/circle geometry (triangle_angles, parallel_transversal, circle_metrics).",
+          properties: {
+            mode: { type: "STRING", description: "One of: triangle_angles, parallel_transversal, circle_metrics" },
+            angleA: { type: "STRING" },
+            angleB: { type: "STRING" },
+            angleC: { type: "STRING" },
+            labelA: { type: "STRING" },
+            labelB: { type: "STRING" },
+            labelC: { type: "STRING" },
+            radiusLabel: { type: "STRING" },
+            highlightIndex: { type: "INTEGER" },
+            ruleNote: { type: "STRING" },
+          },
+          required: ["mode"],
+        },
+        vennSets: {
+          type: "OBJECT",
+          description: "Required when layout is venn_sets: two-set Venn diagram with intersection.",
+          properties: {
+            labelA: { type: "STRING" },
+            labelB: { type: "STRING" },
+            onlyA: { type: "STRING" },
+            intersection: { type: "STRING" },
+            onlyB: { type: "STRING" },
+            outside: { type: "STRING" },
+            universalLabel: { type: "STRING" },
+            highlightZone: { type: "STRING", description: "One of: intersection, union, onlyA, onlyB, all" },
+          },
+          required: ["labelA", "labelB", "onlyA", "intersection", "onlyB"],
+        },
+        sequencePattern: {
+          type: "OBJECT",
+          description: "Required when layout is sequence_pattern: animated numeric/algebraic sequence tiles with jump rule arcs.",
+          properties: {
+            terms: { type: "ARRAY", items: { type: "STRING" } },
+            stepRules: { type: "ARRAY", items: { type: "STRING" } },
+            revealedLast: { type: "STRING" },
+            ruleSummary: { type: "STRING" },
+          },
+          required: ["terms"],
         },
         animatedDiagram: {
           type: "OBJECT",
@@ -948,6 +1000,77 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         },
       };
     }
+  } else if (layout === "geometry_angles") {
+    const rawGa =
+      rawVisual.geometryAngles && typeof rawVisual.geometryAngles === "object"
+        ? (rawVisual.geometryAngles as Record<string, unknown>)
+        : {};
+    const modeRaw = String(rawGa.mode || "triangle_angles");
+    const mode =
+      modeRaw === "parallel_transversal" || modeRaw === "circle_metrics"
+        ? modeRaw
+        : "triangle_angles";
+    cleanVisual = {
+      geometryAngles: {
+        mode,
+        angleA: String(rawGa.angleA || (mode === "circle_metrics" ? "360°" : "60°")).trim(),
+        angleB: String(rawGa.angleB || (mode === "parallel_transversal" ? "120°" : "50°")).trim(),
+        angleC: String(rawGa.angleC || (mode === "triangle_angles" ? "70°" : "")).trim(),
+        labelA: String(rawGa.labelA || (mode === "circle_metrics" ? "المحيط C = 2πr" : "α")).trim(),
+        labelB: String(rawGa.labelB || (mode === "circle_metrics" ? "المساحة A = πr²" : "β")).trim(),
+        labelC: String(rawGa.labelC || "γ").trim(),
+        radiusLabel: String(rawGa.radiusLabel || "r = 5").trim(),
+        highlightIndex: clampNumber(rawGa.highlightIndex, 0, 2, 2),
+        ruleNote: String(
+          rawGa.ruleNote ||
+            (mode === "triangle_angles"
+              ? "مجموع زوايا المثلث = 180°"
+              : mode === "parallel_transversal"
+                ? "الزوايا المتبادلة والمتناظرة متساوية"
+                : "المحيط والمنطقة بدلالة نصف القطر r")
+        ).trim(),
+      },
+    };
+  } else if (layout === "venn_sets") {
+    const rawVs =
+      rawVisual.vennSets && typeof rawVisual.vennSets === "object"
+        ? (rawVisual.vennSets as Record<string, unknown>)
+        : {};
+    const hz = String(rawVs.highlightZone || "intersection");
+    const highlightZone =
+      hz === "union" || hz === "onlyA" || hz === "onlyB" || hz === "all" ? hz : "intersection";
+    cleanVisual = {
+      vennSets: {
+        labelA: String(rawVs.labelA || "A").trim(),
+        labelB: String(rawVs.labelB || "B").trim(),
+        onlyA: String(rawVs.onlyA || "12").trim(),
+        intersection: String(rawVs.intersection || "5").trim(),
+        onlyB: String(rawVs.onlyB || "8").trim(),
+        outside: String(rawVs.outside || "").trim(),
+        universalLabel: String(rawVs.universalLabel || "U").trim(),
+        highlightZone,
+      },
+    };
+  } else if (layout === "sequence_pattern") {
+    const rawSp =
+      rawVisual.sequencePattern && typeof rawVisual.sequencePattern === "object"
+        ? (rawVisual.sequencePattern as Record<string, unknown>)
+        : {};
+    const rawTerms = Array.isArray(rawSp.terms)
+      ? rawSp.terms.map((t) => String(t || "").trim()).filter(Boolean).slice(0, 6)
+      : ["2", "5", "8", "11", "?"];
+    const terms = rawTerms.length >= 3 ? rawTerms : ["2", "5", "8", "11", "?"];
+    const stepRules = Array.isArray(rawSp.stepRules)
+      ? rawSp.stepRules.map((r) => String(r || "").trim()).slice(0, Math.max(1, terms.length - 1))
+      : ["+3", "+3", "+3", "+3"].slice(0, terms.length - 1);
+    cleanVisual = {
+      sequencePattern: {
+        terms,
+        stepRules,
+        revealedLast: String(rawSp.revealedLast || "14").trim(),
+        ruleSummary: String(rawSp.ruleSummary || "أضف نفس المقدار في كل خطوة").trim(),
+      },
+    };
   }
 
   const rawTone = String(rawVisual.cardTone || "");
@@ -959,6 +1082,8 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
   const liveSolveCount = Array.isArray(cleanVisual?.liveSolveSteps) ? cleanVisual.liveSolveSteps.length : 0;
   const longDivObj = cleanVisual?.longDivision as { steps?: unknown[] } | undefined;
   const longDivCount = Array.isArray(longDivObj?.steps) ? longDivObj.steps.length : 0;
+  const seqObj = cleanVisual?.sequencePattern as { terms?: unknown[] } | undefined;
+  const seqCount = Array.isArray(seqObj?.terms) ? seqObj.terms.length : 0;
   const wordCount = String(s.narration || "").split(/\s+/).filter(Boolean).length;
   const baseDur = Math.max(2.8, Math.min(11, wordCount * 0.45 + 1.0));
   const durationSec =
@@ -972,11 +1097,15 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
             ? Math.min(18, Math.max(baseDur, liveSolveCount * 2.35 + 1.2))
             : layout === "equation_morph" && morphCount >= 2
               ? Math.min(15, Math.max(baseDur, morphCount * 2.25))
-              : layout === "animated_diagram"
-                ? Math.max(baseDur, 4.8)
-                : layout === "challenge_outro" && cleanVisual?.challengeAnswer
-                  ? Math.max(baseDur, 5.2)
-                  : baseDur;
+              : layout === "sequence_pattern"
+                ? Math.max(baseDur, Math.min(11, 3.2 + seqCount * 0.85))
+                : layout === "geometry_angles" || layout === "venn_sets"
+                  ? Math.max(baseDur, 5.4)
+                  : layout === "animated_diagram"
+                    ? Math.max(baseDur, 4.8)
+                    : layout === "challenge_outro" && cleanVisual?.challengeAnswer
+                      ? Math.max(baseDur, 5.2)
+                      : baseDur;
 
   return {
     id: existingId || `slide-${Date.now()}-${idx}`,
@@ -1054,33 +1183,51 @@ export function splitTextForTtsChunks(text: string, maxChunkLen = 420): string[]
 export function normalizeNarrationForTts(text: string): string {
   if (!text) return "";
   let s = text
+    .replace(/\$/g, " ")
+    .replace(/\\left|\\right/g, " ")
+    .replace(/\\text\{([^{}]*)\}/g, " $1 ")
     .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "$1 على $2 ")
     .replace(/\\sqrt(?:\[([^\]]+)\])?\{([^{}]+)\}/g, (_, root, inner) =>
       root ? ` الجذر رقم ${root} لـ ${inner} ` : ` الجذر التربيعي لـ ${inner} `
     )
     .replace(/√\(([^)]+)\)/g, " الجذر التربيعي لـ $1 ")
     .replace(/√([0-9٠-٩A-Za-zسصع]+)/g, " الجذر التربيعي لـ $1 ")
-    .replace(/(\S+)\^2|\b(\S+)²/g, (_, a, b) => ` ${a || b} تربيع `)
-    .replace(/(\S+)\^3|\b(\S+)³/g, (_, a, b) => ` ${a || b} تكعيب `)
+    .replace(/\(([^()]+)\)\^2|\(([^()]+)\)²/g, (_, a, b) => ` القوس ${a || b} الكل تربيع `)
+    .replace(/\(([^()]+)\)\^3|\(([^()]+)\)³/g, (_, a, b) => ` القوس ${a || b} الكل تكعيب `)
+    .replace(/\(([^()]+)\)\^\(([^)]+)\)/g, " القوس $1 الكل أس $2 ")
+    .replace(/\(([^()]+)\)\^([A-Za-z0-9٠-٩سصعن]+)/g, " القوس $1 الكل أس $2 ")
+    .replace(/([A-Za-z0-9٠-٩سصعن]+)\^2|([A-Za-z0-9٠-٩سصعن]+)²/g, (_, a, b) => ` ${a || b} تربيع `)
+    .replace(/([A-Za-z0-9٠-٩سصعن]+)\^3|([A-Za-z0-9٠-٩سصعن]+)³/g, (_, a, b) => ` ${a || b} تكعيب `)
     .replace(/([A-Za-z0-9٠-٩سصعن]+)\^\(([^)]+)\)/g, " $1 أس $2 ")
+    .replace(/([A-Za-z0-9٠-٩سصعن]+)\^\{([^}]+)\}/g, " $1 أس $2 ")
     .replace(/([A-Za-z0-9٠-٩سصعن]+)\^([A-Za-z0-9٠-٩سصعن]+)/g, " $1 أس $2 ")
+    .replace(/([A-Za-zسصعن])_\{?([A-Za-z0-9٠-٩]+)\}?/g, " $1 $2 ")
+    .replace(/\|([^|]+)\|/g, " القيمة المطلقة لـ $1 ")
+    .replace(/([0-9٠-٩]+)[.٫]([0-9٠-٩]+)/g, "$1 فاصلة $2")
     .replace(/([0-9٠-٩]+)\s*°/g, "$1 درجة")
-    .replace(/\b(\d+)\s*\/\s*(\d+)\b/g, "$1 على $2")
-    .replace(/≠/g, " لا يساوي ")
-    .replace(/≈/g, " يساوي تقريباً ")
-    .replace(/≤/g, " أصغر من أو يساوي ")
-    .replace(/≥/g, " أكبر من أو يساوي ")
-    .replace(/±/g, " زائد أو ناقص ")
-    .replace(/∞/g, " ما لا نهاية ")
-    .replace(/π/g, " باي ")
-    .replace(/θ/g, " ثيتا ")
-    .replace(/×/g, " ضرب ")
-    .replace(/÷/g, " قسمة ")
+    .replace(/(?:^|\s)\b(\d+)\s*\/\s*(\d+)\b/g, " $1 على $2 ")
+    .replace(/≠|\\neq/g, " لا يساوي ")
+    .replace(/≈|\\approx/g, " يساوي تقريباً ")
+    .replace(/≤|\\le/g, " أصغر من أو يساوي ")
+    .replace(/≥|\\ge/g, " أكبر من أو يساوي ")
+    .replace(/±|\\pm/g, " زائد أو ناقص ")
+    .replace(/∞|\\infty/g, " ما لا نهاية ")
+    .replace(/π|\\pi/g, " باي ")
+    .replace(/θ|\\theta/g, " ثيتا ")
+    .replace(/Δ|\\Delta/g, " دلتا ")
+    .replace(/α|\\alpha/g, " ألفا ")
+    .replace(/β|\\beta/g, " بيتا ")
+    .replace(/×|\\times|\\cdot/g, " ضرب ")
+    .replace(/÷|\\div/g, " قسمة ")
+    .replace(/∫|\\int/g, " تكامل ")
+    .replace(/Σ|\\sum/g, " مجموع ")
     .replace(/%/g, " بالمئة ")
     .replace(/\s*=\s*/g, " يساوي ")
-    .replace(/\s+\+\s+/g, " زائد ")
-    .replace(/(?<=\d|[A-Za-zسصع])\s*-\s*(?=\d|[A-Za-zسصع])/g, " ناقص ")
-    .replace(/\\(sin|cos|tan|log|ln)\b/g, (_, fn) =>
+    .replace(/\s*\+\s*/g, " زائد ")
+    // Binary minus vs unary negative
+    .replace(/(?<=[0-9٠-٩A-Za-zسصعن)])\s*[−-]\s*(?=[0-9٠-٩A-Za-zسصعن(])/g, " ناقص ")
+    .replace(/(?:^|(?<=[\s=(]))[−-]\s*([0-9٠-٩A-Za-zسصعن]+)/g, " سالب $1 ")
+    .replace(/\\(sin|cos|tan|log|ln|lim)\b/g, (_, fn) =>
       fn === "sin"
         ? " جا "
         : fn === "cos"
@@ -1089,9 +1236,11 @@ export function normalizeNarrationForTts(text: string): string {
             ? " ظا "
             : fn === "log"
               ? " لوغاريتم "
-              : " اللوغاريتم الطبيعي "
+              : fn === "ln"
+                ? " اللوغاريتم الطبيعي "
+                : " نهاية "
     )
-    .replace(/[{}\\]/g, " ");
+    .replace(/[{}()\\]/g, " ");
 
   return s.replace(/\s+/g, " ").trim();
 }

@@ -117,11 +117,14 @@ function computeWordDurationWeight(rawWord: string): number {
 export function computeNarrationCueState(
   narration: string,
   progress: number,
-  slideElapsedSec: number
+  slideElapsedSec: number,
+  speechWindowRatio = 1
 ): NarrationCueState {
   const words = (narration || "").trim().split(/\s+/).filter(Boolean);
   const normalizedWords = words.map((w) => normalizeArabicCueText(w));
   const clampedP = Math.max(0, Math.min(1, progress));
+  const safeWindow = Math.max(0.4, Math.min(1, speechWindowRatio));
+  const spokenP = Math.max(0, Math.min(1, clampedP / safeWindow));
 
   const rawWeights = words.map(computeWordDurationWeight);
   const totalDurWeight = rawWeights.reduce((a, b) => a + b, 0) || 1;
@@ -137,12 +140,12 @@ export function computeNarrationCueState(
   let activeWordIdx = 0;
   let exactPos = 0;
   if (words.length > 0) {
-    const pLookup = Math.min(0.99999, clampedP);
+    const pLookup = Math.min(0.99999, spokenP);
     activeWordIdx = wordTimeline.findIndex((seg) => pLookup >= seg.startFrac && pLookup < seg.endFrac);
     if (activeWordIdx === -1) activeWordIdx = words.length - 1;
     const seg = wordTimeline[activeWordIdx];
     const span = Math.max(0.0001, seg.endFrac - seg.startFrac);
-    const within = Math.max(0, Math.min(1, (clampedP - seg.startFrac) / span));
+    const within = Math.max(0, Math.min(1, (spokenP - seg.startFrac) / span));
     exactPos = activeWordIdx + within;
   }
 
@@ -190,7 +193,7 @@ export function computeNarrationCueState(
     }
   }
 
-  const isSpeaking = words.length > 0 && clampedP > 0.005 && clampedP < 0.995;
+  const isSpeaking = words.length > 0 && clampedP > 0.005 && clampedP < Math.min(0.995, safeWindow + 0.02);
   const wordFrac = exactPos - Math.floor(exactPos);
   const wordEnvelope = isSpeaking ? Math.sin(Math.max(0, Math.min(1, wordFrac)) * Math.PI) : 0;
   const syllableWave = 0.5 + 0.5 * Math.sin(slideElapsedSec * 10.5);

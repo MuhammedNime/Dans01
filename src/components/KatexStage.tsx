@@ -22,7 +22,7 @@ import {
   resolveCardTone,
   resolveHookStyle,
 } from "../engine/hookVariants";
-import { getEffectiveSlideDuration } from "../engine/slideTiming";
+import { getEffectiveSlideDuration, getSpeechWindowRatio } from "../engine/slideTiming";
 import { resolveSlidePalette } from "../engine/themePalette";
 import type { ChannelBrand, DiagramColorRole, MathSlide, VideoAspectRatio } from "../types";
 import { KatexMath } from "./KatexMath";
@@ -129,6 +129,7 @@ interface KatexStageProps {
   slide: MathSlide;
   slideIndex: number;
   totalSlides: number;
+  allSlides?: MathSlide[];
   brand: ChannelBrand;
   aspectRatio?: VideoAspectRatio;
   slideElapsedSec: number;
@@ -141,6 +142,7 @@ export function KatexStage({
   slide,
   slideIndex,
   totalSlides,
+  allSlides,
   brand,
   aspectRatio,
   slideElapsedSec,
@@ -193,7 +195,12 @@ export function KatexStage({
   const transScale = transType === "zoom" ? 0.92 + 0.08 * transP : 1;
 
   // Captions logic matching 6-word karaoke window + Voice-Synced Cue Engine
-  const cueState = computeNarrationCueState(slide.narration, progress, slideElapsedSec);
+  const cueState = computeNarrationCueState(
+    slide.narration,
+    progress,
+    slideElapsedSec,
+    getSpeechWindowRatio(slide, brand.audioSettings)
+  );
   const liveVoicePulse = Math.max(cueState.voicePulse, Math.min(1, audioAmplitude * 1.45));
   const words = cueState.words;
   const activeWordIdx = cueState.activeWordIdx;
@@ -309,11 +316,22 @@ export function KatexStage({
           transformOrigin: "top left",
           backgroundColor: palette.bg,
           color: palette.ink,
-          backgroundImage: `linear-gradient(to right, ${palette.gridLine} 1.5px, transparent 1.5px), linear-gradient(to bottom, ${palette.gridLine} 1.5px, transparent 1.5px), linear-gradient(180deg, ${palette.bg} 0%, ${palette.bgSecondary} 100%)`,
-          backgroundSize: "72px 72px, 72px 72px, 100% 100%",
+          backgroundImage: `radial-gradient(circle at 50% 45%, ${palette.accentSoft} 0%, transparent 62%), linear-gradient(to right, ${palette.gridLine} 1.5px, transparent 1.5px), linear-gradient(to bottom, ${palette.gridLine} 1.5px, transparent 1.5px), linear-gradient(180deg, ${palette.bg} 0%, ${palette.bgSecondary} 100%)`,
+          backgroundSize: "100% 100%, 72px 72px, 72px 72px, 100% 100%",
         }}
         className="overflow-hidden"
       >
+        {(slide.theme === "dark" || slide.theme === "navy" || slide.theme === "chalkboard") && (
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              pointerEvents: "none",
+              background:
+                "radial-gradient(circle at 50% 45%, transparent 45%, rgba(0,0,0,0.32) 100%)",
+            }}
+          />
+        )}
         <div
           style={{
             position: "absolute",
@@ -416,6 +434,206 @@ export function KatexStage({
                 </div>
               )}
             </div>
+          );
+        })()}
+
+        {/* Widescreen 16:9 Broadcast Wing Cards */}
+        {spec.id === "16:9" && (() => {
+          const maxVisible = 7;
+          const startIdx = Math.max(0, Math.min(Math.max(0, totalSlides - maxVisible), slideIndex - 3));
+          const endIdx = Math.min(totalSlides, startIdx + maxVisible);
+          const focusExpr = (slide.mainExpression || slide.secondaryExpression || slide.badgeText || "").trim();
+          const barCount = 12;
+
+          return (
+            <>
+              {/* Left Wing: Active Scene Summary + Formula + Equalizer */}
+              <div
+                dir="rtl"
+                style={{
+                  position: "absolute",
+                  left: "44px",
+                  top: "225px",
+                  width: "454px",
+                  height: "610px",
+                  borderRadius: "28px",
+                  backgroundColor: palette.cardBg,
+                  border: `2px solid ${palette.cardBorder}`,
+                  boxShadow: "0 12px 32px rgba(15, 23, 42, 0.14)",
+                  opacity: 0.94 * enter,
+                  padding: "18px 26px 24px",
+                }}
+                className="flex flex-col justify-between pointer-events-none"
+              >
+                <div className="flex flex-col gap-3">
+                  <div
+                    style={{
+                      width: "100%",
+                      height: "6px",
+                      borderRadius: "3px",
+                      backgroundColor: palette.accent,
+                    }}
+                  />
+                  <div className="flex flex-col gap-1 pt-1">
+                    <span
+                      style={{ fontSize: "20px", color: palette.muted, fontFamily: "var(--font-sans)" }}
+                      className="font-bold truncate"
+                    >
+                      {slide.kicker || "ملخص المشهد"}
+                    </span>
+                    <span
+                      style={{ fontSize: "28px", color: palette.ink, fontFamily: "var(--font-display)" }}
+                      className="font-extrabold leading-tight line-clamp-2"
+                    >
+                      {slide.title || `المشهد ${slideIndex + 1}`}
+                    </span>
+                  </div>
+
+                  <div
+                    dir="ltr"
+                    style={{
+                      height: "256px",
+                      borderRadius: "20px",
+                      backgroundColor: palette.bgSecondary,
+                      border: `1.5px solid ${palette.cardBorder}`,
+                    }}
+                    className="flex flex-col items-center justify-center gap-3 px-4 overflow-hidden"
+                  >
+                    {focusExpr && (
+                      <KatexMath
+                        expr={focusExpr}
+                        notationMode={notationMode}
+                        accentPart={slide.accentPart}
+                        accentColor={palette.accent}
+                        fontSizePx={38}
+                        maxWidthPx={362}
+                        color={palette.ink}
+                      />
+                    )}
+                    {slide.badgeText && slide.mainExpression && (
+                      <StagePill
+                        text={slide.badgeText}
+                        bgColor={palette.accentSoft}
+                        textColor={palette.accent}
+                        borderColor={palette.accent}
+                        fontSize={20}
+                        notationMode={notationMode}
+                        accentColor={palette.accent}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-3 pt-2">
+                  <div
+                    style={{ fontSize: "18px", color: palette.muted, fontFamily: "var(--font-sans)" }}
+                    className="font-semibold truncate"
+                  >
+                    {brand.channelName?.trim() || "استوديو الرياضيات"}
+                  </div>
+                  <div dir="ltr" className="flex items-center justify-between h-[48px] px-2">
+                    {Array.from({ length: barCount }).map((_, b) => {
+                      const waveShape = 0.45 + 0.55 * Math.sin(b * 0.9 + liveVoicePulse * 6.2);
+                      const barH = Math.round(10 + waveShape * (12 + 34 * liveVoicePulse));
+                      return (
+                        <div
+                          key={b}
+                          style={{
+                            width: "10px",
+                            height: `${barH}px`,
+                            borderRadius: "5px",
+                            backgroundColor: liveVoicePulse > 0.15 ? palette.accent : palette.cardBorder,
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Wing: Numbered Lesson Roadmap */}
+              <div
+                dir="rtl"
+                style={{
+                  position: "absolute",
+                  right: "44px",
+                  top: "225px",
+                  width: "454px",
+                  height: "610px",
+                  borderRadius: "28px",
+                  backgroundColor: palette.cardBg,
+                  border: `2px solid ${palette.cardBorder}`,
+                  boxShadow: "0 12px 32px rgba(15, 23, 42, 0.14)",
+                  opacity: 0.94 * enter,
+                  padding: "24px 22px",
+                }}
+                className="flex flex-col gap-4 pointer-events-none"
+              >
+                <div className="flex items-center justify-between px-1">
+                  <span
+                    style={{ fontSize: "24px", color: palette.ink, fontFamily: "var(--font-display)" }}
+                    className="font-extrabold"
+                  >
+                    خريطة خطوات الدرس
+                  </span>
+                  <span
+                    dir="ltr"
+                    style={{ fontSize: "20px", color: palette.accent, fontFamily: "var(--font-mono)" }}
+                    className="font-bold"
+                  >
+                    {slideIndex + 1}/{totalSlides}
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-[13px]">
+                  {Array.from({ length: endIdx - startIdx }).map((_, slot) => {
+                    const i = startIdx + slot;
+                    const isCurrent = i === slideIndex;
+                    const isPast = i < slideIndex;
+                    const item = allSlides?.[i];
+                    const rowLabel = (item?.title || item?.kicker || `المشهد ${i + 1}`).trim();
+                    return (
+                      <div
+                        key={i}
+                        style={{
+                          height: "58px",
+                          borderRadius: "16px",
+                          backgroundColor: isCurrent ? palette.accentSoft : palette.bgSecondary,
+                          border: `${isCurrent ? 2.5 : 1.2}px solid ${isCurrent ? palette.accent : palette.cardBorder}`,
+                        }}
+                        className="flex items-center gap-3 px-4"
+                      >
+                        <div
+                          style={{
+                            width: "34px",
+                            height: "34px",
+                            borderRadius: "9999px",
+                            backgroundColor: isCurrent ? palette.accent : isPast ? "#10B981" : palette.cardBg,
+                            border: !isCurrent && !isPast ? `1.5px solid ${palette.cardBorder}` : undefined,
+                            color: isCurrent || isPast ? "#FFFFFF" : palette.muted,
+                            fontFamily: "var(--font-mono)",
+                            fontSize: "17px",
+                          }}
+                          className="flex items-center justify-center font-bold shrink-0"
+                        >
+                          {isPast ? "✓" : i + 1}
+                        </div>
+                        <span
+                          style={{
+                            fontSize: "21px",
+                            color: isCurrent ? palette.ink : isPast ? palette.muted : palette.ink,
+                            fontFamily: "var(--font-sans)",
+                          }}
+                          className={`${isCurrent ? "font-extrabold" : "font-semibold"} truncate`}
+                        >
+                          {rowLabel}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
           );
         })()}
 
@@ -3332,6 +3550,23 @@ export function KatexStage({
                         />
                       );
                     })}
+                    <circle
+                      cx={pieX}
+                      cy={pieY}
+                      r={pieR * 0.88}
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth={3}
+                      opacity={0.26}
+                    />
+                    <circle
+                      cx={pieX}
+                      cy={pieY}
+                      r={10}
+                      fill={palette.bg}
+                      stroke={denPulse > 0.2 ? "#F59E0B" : palette.ink}
+                      strokeWidth={4}
+                    />
                   </g>
                 </svg>
 
@@ -3451,6 +3686,20 @@ export function KatexStage({
                 <div
                   style={{
                     position: "absolute",
+                    left: `${gx + splitX - 24}px`,
+                    top: `${gy - 74}px`,
+                    width: "48px",
+                    height: "60px",
+                    fontSize: "34px",
+                    color: palette.muted,
+                  }}
+                  className="flex items-center justify-center font-extrabold"
+                >
+                  +
+                </div>
+                <div
+                  style={{
+                    position: "absolute",
                     left: `${gx + splitX}px`,
                     top: `${gy - 74}px`,
                     width: `${gridW - splitX}px`,
@@ -3473,6 +3722,20 @@ export function KatexStage({
                   className="flex items-center justify-center"
                 >
                   <KatexMath expr={vd.sideLabelA || "a"} notationMode={notationMode} fontSizePx={42} color={palette.ink} />
+                </div>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${gx - 95}px`,
+                    top: `${gy + splitY - 24}px`,
+                    width: "80px",
+                    height: "48px",
+                    fontSize: "34px",
+                    color: palette.muted,
+                  }}
+                  className="flex items-center justify-center font-extrabold"
+                >
+                  +
                 </div>
                 <div
                   style={{
@@ -4184,11 +4447,19 @@ export function KatexStage({
                   />
                 </div>
 
-                {/* Fulcrum triangle */}
+                {/* Fulcrum triangle + pedestal */}
                 <svg width="1080" height="1920" className="absolute inset-0">
                   <polygon
                     points={`540,${pivotY} 485,${pivotY + 120} 595,${pivotY + 120}`}
                     fill={palette.muted}
+                  />
+                  <rect
+                    x={540 - 90}
+                    y={pivotY + 116}
+                    width={180}
+                    height={16}
+                    rx={8}
+                    fill={palette.ink}
                   />
                 </svg>
 
@@ -4212,6 +4483,50 @@ export function KatexStage({
                       height: "12px",
                       backgroundColor: palette.ink,
                       borderRadius: "9999px",
+                    }}
+                  />
+                  {/* Left Pan Stem & End Cap */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "-329px",
+                      top: "-9px",
+                      width: "18px",
+                      height: "18px",
+                      borderRadius: "9999px",
+                      backgroundColor: palette.accent,
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "-293px",
+                      top: "-22px",
+                      width: "6px",
+                      height: "22px",
+                      backgroundColor: palette.ink,
+                    }}
+                  />
+                  {/* Right Pan Stem & End Cap */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "311px",
+                      top: "-9px",
+                      width: "18px",
+                      height: "18px",
+                      borderRadius: "9999px",
+                      backgroundColor: palette.accent,
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "287px",
+                      top: "-22px",
+                      width: "6px",
+                      height: "22px",
+                      backgroundColor: palette.accent,
                     }}
                   />
                   {/* Left Pan */}
@@ -4265,6 +4580,24 @@ export function KatexStage({
                       color={palette.accent}
                       displayMode={false}
                     />
+                  </div>
+                  {/* Center '=' pivot hub */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "-24px",
+                      top: "-24px",
+                      width: "48px",
+                      height: "48px",
+                      borderRadius: "9999px",
+                      backgroundColor: palette.accent,
+                      border: `4px solid ${palette.bg}`,
+                      color: "#FFFFFF",
+                      fontSize: "28px",
+                    }}
+                    className="flex items-center justify-center font-black"
+                  >
+                    =
                   </div>
                 </div>
 
@@ -4322,7 +4655,17 @@ export function KatexStage({
 
                 {steps.map((st, idx) => {
                   const isMistake = idx === mistakeIdx;
+                  const sinceReveal = Math.max(0, slideElapsedSec - revealAt);
+                  const shakeX =
+                    revealed && isMistake && sinceReveal < 0.75
+                      ? Math.sin(sinceReveal * 34) * 10 * Math.exp(-sinceReveal * 4.5)
+                      : 0;
                   const ry = stageCenterY - 191 + idx * 160;
+                  const statusText = revealed
+                    ? isMistake
+                      ? "✗ هنا الخطأ!"
+                      : `✓ ${st.note}`
+                    : st.note;
                   return (
                     <div
                       key={idx}
@@ -4337,10 +4680,24 @@ export function KatexStage({
                           revealed && isMistake ? palette.accent : palette.cardBorder
                         }`,
                         borderRadius: "26px",
-                        padding: "10px 32px",
+                        padding: "10px 28px",
+                        transform: shakeX !== 0 ? `translateX(${shakeX}px)` : undefined,
                       }}
-                      className="flex items-center justify-between gap-5 overflow-hidden"
+                      className="flex items-center justify-between gap-4 overflow-hidden"
                     >
+                      <div
+                        style={{
+                          width: "48px",
+                          height: "48px",
+                          borderRadius: "9999px",
+                          backgroundColor: revealed && isMistake ? palette.accent : palette.badgeBg,
+                          color: revealed && isMistake ? "#FFFFFF" : palette.badgeText,
+                          fontSize: "24px",
+                        }}
+                        className="flex items-center justify-center font-extrabold shrink-0 font-mono-num"
+                      >
+                        {localizeMathString(String(idx + 1), notationMode)}
+                      </div>
                       <div className="flex-1 flex items-center justify-center overflow-hidden">
                         <KatexMath
                           expr={st.expr}
@@ -4348,8 +4705,8 @@ export function KatexStage({
                           accentColor={palette.accent}
                           crossOutPart={revealed && isMistake ? st.expr : undefined}
                           crossActive={revealed && isMistake}
-                          fontSizePx={40}
-                          maxWidthPx={440}
+                          fontSizePx={38}
+                          maxWidthPx={410}
                           maxHeightPx={108}
                           color={revealed && isMistake ? palette.accent : palette.ink}
                           displayMode={false}
@@ -4359,13 +4716,13 @@ export function KatexStage({
                         dir="rtl"
                         style={{
                           fontSize: "28px",
-                          color: revealed && isMistake ? palette.accent : palette.muted,
+                          color: revealed ? (isMistake ? palette.accent : "#16A34A") : palette.muted,
                           fontFamily: "var(--font-sans)",
-                          maxWidth: "350px",
+                          maxWidth: "330px",
                         }}
                         className="font-bold text-right shrink-0 line-clamp-2 overflow-hidden"
                       >
-                        {revealed && isMistake ? "✗ هنا الخطأ!" : st.note}
+                        {statusText}
                       </div>
                     </div>
                   );
@@ -5339,6 +5696,570 @@ export function KatexStage({
               </>
             );
           })()}
+
+          {slide.layout === "geometry_angles" && (() => {
+            const ga = slide.visualData?.geometryAngles || {
+              mode: "triangle_angles" as const,
+              angleA: "65°",
+              angleB: "45°",
+              angleC: "70°",
+              labelA: "α",
+              labelB: "β",
+              labelC: "γ",
+              radiusLabel: "r = 5",
+              highlightIndex: 2,
+              ruleNote: "مجموع زوايا المثلث = 180°",
+            };
+            const board = { x: 98, y: stageCenterY - 345, w: 884, h: 520 };
+            const boardCy = board.y + board.h / 2;
+            const lineDraw = easeOutCubic(Math.min(1, progress / 0.36));
+            const arcSweep = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.22) / 0.45)));
+            const hiIdx = ga.highlightIndex ?? 2;
+
+            return (
+              <>
+                <svg
+                  width="1080"
+                  height="1920"
+                  viewBox="0 0 1080 1920"
+                  style={{ position: "absolute", inset: 0 }}
+                >
+                  <defs>
+                    <clipPath id={`ga-clip-${slide.id}`}>
+                      <rect x={board.x} y={board.y} width={board.w} height={board.h} rx={32} />
+                    </clipPath>
+                  </defs>
+
+                  <rect
+                    x={board.x}
+                    y={board.y}
+                    width={board.w}
+                    height={board.h}
+                    rx={32}
+                    fill={palette.cardBg}
+                    stroke={palette.cardBorder}
+                    strokeWidth={2.5}
+                  />
+
+                  <g clipPath={`url(#ga-clip-${slide.id})`}>
+                    {Array.from({ length: 18 }).map((_, gi) => {
+                      const gx = board.x + 48 * (gi + 1);
+                      return gx < board.x + board.w ? (
+                        <line key={`vx-${gi}`} x1={gx} y1={board.y} x2={gx} y2={board.y + board.h} stroke={palette.gridLine} strokeWidth={1} />
+                      ) : null;
+                    })}
+                    {Array.from({ length: 11 }).map((_, gi) => {
+                      const gy = board.y + 48 * (gi + 1);
+                      return gy < board.y + board.h ? (
+                        <line key={`vy-${gi}`} x1={board.x} y1={gy} x2={board.x + board.w} y2={gy} stroke={palette.gridLine} strokeWidth={1} />
+                      ) : null;
+                    })}
+
+                    {ga.mode === "parallel_transversal" && (() => {
+                      const yTop = boardCy - 92;
+                      const yBot = boardCy + 92;
+                      const xL = board.x + 86;
+                      const xR = board.x + board.w - 86;
+                      const curXR = xL + (xR - xL) * lineDraw;
+                      const tx1 = 540 + 165;
+                      const ty1 = boardCy - 210;
+                      const tx2 = 540 - 165;
+                      const ty2 = boardCy + 210;
+                      const tDraw = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.1) / 0.35)));
+                      const ixTop = 540 + 165 * (92 / 210);
+                      const ixBot = 540 - 165 * (92 / 210);
+                      const slopeAng = Math.atan2(ty2 - ty1, tx2 - tx1);
+                      const aRad = 68;
+                      const topStart = { x: ixTop + aRad * Math.cos(slopeAng), y: yTop + aRad * Math.sin(slopeAng) };
+                      const topEndAng = slopeAng + (Math.PI - slopeAng) * arcSweep;
+                      const topEnd = { x: ixTop + aRad * Math.cos(topEndAng), y: yTop + aRad * Math.sin(topEndAng) };
+                      const botStartAng = slopeAng - Math.PI;
+                      const botEndAng = botStartAng + (Math.PI - slopeAng) * arcSweep;
+                      const botStart = { x: ixBot + aRad * Math.cos(botStartAng), y: yBot + aRad * Math.sin(botStartAng) };
+                      const botEnd = { x: ixBot + aRad * Math.cos(botEndAng), y: yBot + aRad * Math.sin(botEndAng) };
+
+                      return (
+                        <g>
+                          <line x1={xL} y1={yTop} x2={curXR} y2={yTop} stroke={palette.ink} strokeWidth={6} strokeLinecap="round" />
+                          <line x1={xL} y1={yBot} x2={curXR} y2={yBot} stroke={palette.ink} strokeWidth={6} strokeLinecap="round" />
+                          {lineDraw > 0.45 && (
+                            <>
+                              <path d={`M ${board.x + 158} ${yTop - 11} L ${board.x + 170} ${yTop} L ${board.x + 158} ${yTop + 11}`} fill="none" stroke={palette.ink} strokeWidth={4} />
+                              <path d={`M ${board.x + 158} ${yBot - 11} L ${board.x + 170} ${yBot} L ${board.x + 158} ${yBot + 11}`} fill="none" stroke={palette.ink} strokeWidth={4} />
+                            </>
+                          )}
+                          <line
+                            x1={tx1}
+                            y1={ty1}
+                            x2={tx1 + (tx2 - tx1) * tDraw}
+                            y2={ty1 + (ty2 - ty1) * tDraw}
+                            stroke={palette.secondaryAccent}
+                            strokeWidth={6}
+                            strokeLinecap="round"
+                          />
+                          {arcSweep > 0.05 && (
+                            <>
+                              <path
+                                d={`M ${ixTop} ${yTop} L ${topStart.x} ${topStart.y} A ${aRad} ${aRad} 0 0 1 ${topEnd.x} ${topEnd.y} Z`}
+                                fill={palette.accentSoft}
+                                stroke={palette.accent}
+                                strokeWidth={4}
+                              />
+                              <path
+                                d={`M ${ixBot} ${yBot} L ${botStart.x} ${botStart.y} A ${aRad} ${aRad} 0 0 1 ${botEnd.x} ${botEnd.y} Z`}
+                                fill="rgba(2, 132, 199, 0.16)"
+                                stroke={palette.secondaryAccent}
+                                strokeWidth={4}
+                              />
+                            </>
+                          )}
+                        </g>
+                      );
+                    })()}
+
+                    {ga.mode === "circle_metrics" && (() => {
+                      const cx = 540;
+                      const cy = boardCy - 6;
+                      const rad = 165;
+                      const circ = 2 * Math.PI * rad;
+                      return (
+                        <g>
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={rad}
+                            fill={palette.accentSoft}
+                            fillOpacity={(0.14 + 0.08 * liveVoicePulse) * arcSweep}
+                          />
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={rad}
+                            fill="none"
+                            stroke={palette.accent}
+                            strokeWidth={8}
+                            strokeLinecap="round"
+                            strokeDasharray={circ}
+                            strokeDashoffset={circ * (1 - lineDraw)}
+                            transform={`rotate(-90 ${cx} ${cy})`}
+                          />
+                          <line x1={cx} y1={cy} x2={cx + rad * lineDraw} y2={cy} stroke={palette.ink} strokeWidth={5} strokeLinecap="round" />
+                          <circle cx={cx} cy={cy} r={8} fill={palette.accent} />
+                        </g>
+                      );
+                    })()}
+
+                    {ga.mode !== "parallel_transversal" && ga.mode !== "circle_metrics" && (() => {
+                      const P1 = { x: 245, y: boardCy + 145 };
+                      const P2 = { x: 835, y: boardCy + 145 };
+                      const P3 = { x: 475, y: boardCy - 175 };
+                      const verts = [P1, P2, P3];
+                      const edges: [{ x: number; y: number }, { x: number; y: number }][] = [[P1, P2], [P2, P3], [P3, P1]];
+                      const anglesData = [
+                        { val: ga.angleA || "65°", next: P2, prev: P3 },
+                        { val: ga.angleB || "45°", next: P3, prev: P1 },
+                        { val: ga.angleC || "?", next: P1, prev: P2 },
+                      ];
+
+                      return (
+                        <g>
+                          <polygon points={`${P1.x},${P1.y} ${P2.x},${P2.y} ${P3.x},${P3.y}`} fill={palette.accentSoft} fillOpacity={0.14} />
+                          {edges.map(([sPt, ePt], eIdx) => {
+                            const segP = Math.max(0, Math.min(1, lineDraw * 3 - eIdx));
+                            if (segP <= 0) return null;
+                            return (
+                              <line
+                                key={eIdx}
+                                x1={sPt.x}
+                                y1={sPt.y}
+                                x2={sPt.x + (ePt.x - sPt.x) * segP}
+                                y2={sPt.y + (ePt.y - sPt.y) * segP}
+                                stroke={palette.ink}
+                                strokeWidth={6.5}
+                                strokeLinecap="round"
+                              />
+                            );
+                          })}
+                          {verts.map((v, idx) => {
+                            if (arcSweep <= 0.04) return null;
+                            const item = anglesData[idx];
+                            const isHi = idx === hiIdx;
+                            const a1 = Math.atan2(item.next.y - v.y, item.next.x - v.x);
+                            const a2 = Math.atan2(item.prev.y - v.y, item.prev.x - v.x);
+                            let diff = a2 - a1;
+                            while (diff < -Math.PI) diff += Math.PI * 2;
+                            while (diff > Math.PI) diff -= Math.PI * 2;
+                            const sweepFlag = diff < 0 ? 0 : 1;
+                            const sweepEnd = a1 + diff * arcSweep;
+                            const arcR = isHi ? 66 : 52;
+                            const col = isHi ? palette.accent : palette.secondaryAccent;
+                            const sx = v.x + arcR * Math.cos(a1);
+                            const sy = v.y + arcR * Math.sin(a1);
+                            const ex = v.x + arcR * Math.cos(sweepEnd);
+                            const ey = v.y + arcR * Math.sin(sweepEnd);
+                            const largeArc = Math.abs(diff * arcSweep) > Math.PI ? 1 : 0;
+
+                            return (
+                              <g key={idx}>
+                                <path
+                                  d={`M ${v.x} ${v.y} L ${sx} ${sy} A ${arcR} ${arcR} 0 ${largeArc} ${sweepFlag} ${ex} ${ey} Z`}
+                                  fill={col}
+                                  fillOpacity={isHi ? 0.28 + 0.14 * liveVoicePulse : 0.16}
+                                />
+                                <path
+                                  d={`M ${sx} ${sy} A ${arcR} ${arcR} 0 ${largeArc} ${sweepFlag} ${ex} ${ey}`}
+                                  fill="none"
+                                  stroke={col}
+                                  strokeWidth={isHi ? 5 : 3.5}
+                                />
+                              </g>
+                            );
+                          })}
+                        </g>
+                      );
+                    })()}
+                  </g>
+                </svg>
+
+                {/* Angle/Label Badges */}
+                {ga.mode === "parallel_transversal" && arcSweep > 0.05 && (
+                  <>
+                    <div
+                      style={{ position: "absolute", left: `${540 + 165 * (92 / 210) - 135}px`, top: `${boardCy - 92 + 42}px`, transform: "translate(-50%, -50%)", opacity: arcSweep }}
+                    >
+                      <StagePill text={`${ga.labelA || "α"} = ${ga.angleA || "65°"}`} bgColor={palette.accent} textColor="#FFFFFF" fontSize={28} notationMode={notationMode} accentColor={palette.accent} />
+                    </div>
+                    <div
+                      style={{ position: "absolute", left: `${540 - 165 * (92 / 210) + 135}px`, top: `${boardCy + 92 - 42}px`, transform: "translate(-50%, -50%)", opacity: arcSweep }}
+                    >
+                      <StagePill text={`${ga.labelB || "β"} = ${ga.angleB || "65°"}`} bgColor={palette.secondaryAccent} textColor="#FFFFFF" fontSize={28} notationMode={notationMode} accentColor={palette.secondaryAccent} />
+                    </div>
+                  </>
+                )}
+
+                {ga.mode === "circle_metrics" && (
+                  <>
+                    {ga.radiusLabel && (
+                      <div style={{ position: "absolute", left: `${540 + 82}px`, top: `${boardCy - 42}px`, transform: "translate(-50%, -50%)", opacity: arcSweep }}>
+                        <StagePill text={ga.radiusLabel} bgColor={palette.cardBg} textColor={palette.ink} borderColor={palette.cardBorder} fontSize={26} notationMode={notationMode} accentColor={palette.accent} />
+                      </div>
+                    )}
+                    {ga.labelA && (
+                      <div style={{ position: "absolute", left: "310px", top: `${boardCy - 116}px`, transform: "translate(-50%, -50%)", opacity: arcSweep }}>
+                        <StagePill text={ga.labelA} bgColor={palette.accentSoft} textColor={palette.accent} borderColor={palette.accent} fontSize={26} notationMode={notationMode} accentColor={palette.accent} />
+                      </div>
+                    )}
+                    {ga.labelB && (
+                      <div style={{ position: "absolute", left: "770px", top: `${boardCy + 109}px`, transform: "translate(-50%, -50%)", opacity: arcSweep }}>
+                        <StagePill text={ga.labelB} bgColor={palette.cardBg} textColor={palette.secondaryAccent} borderColor={palette.secondaryAccent} fontSize={26} notationMode={notationMode} accentColor={palette.secondaryAccent} />
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {ga.mode !== "parallel_transversal" && ga.mode !== "circle_metrics" && arcSweep > 0.04 && (() => {
+                  const P1 = { x: 245, y: boardCy + 145 };
+                  const P2 = { x: 835, y: boardCy + 145 };
+                  const P3 = { x: 475, y: boardCy - 175 };
+                  const verts = [P1, P2, P3];
+                  const anglesData = [
+                    { val: ga.angleA || "65°", next: P2, prev: P3 },
+                    { val: ga.angleB || "45°", next: P3, prev: P1 },
+                    { val: ga.angleC || "?", next: P1, prev: P2 },
+                  ];
+                  return verts.map((v, idx) => {
+                    const item = anglesData[idx];
+                    const isHi = idx === hiIdx;
+                    const a1 = Math.atan2(item.next.y - v.y, item.next.x - v.x);
+                    const a2 = Math.atan2(item.prev.y - v.y, item.prev.x - v.x);
+                    let diff = a2 - a1;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    const midA = a1 + diff * 0.5;
+                    const dist = isHi ? 112 : 95;
+                    const col = isHi ? palette.accent : palette.secondaryAccent;
+                    return (
+                      <div
+                        key={idx}
+                        style={{
+                          position: "absolute",
+                          left: `${v.x + Math.cos(midA) * dist}px`,
+                          top: `${v.y + Math.sin(midA) * dist}px`,
+                          transform: "translate(-50%, -50%)",
+                          opacity: arcSweep,
+                        }}
+                      >
+                        <StagePill
+                          text={item.val}
+                          bgColor={isHi ? palette.accent : palette.cardBg}
+                          textColor={isHi ? "#FFFFFF" : palette.ink}
+                          borderColor={isHi ? undefined : col}
+                          fontSize={isHi ? 30 : 26}
+                          notationMode={notationMode}
+                          accentColor={palette.accent}
+                        />
+                      </div>
+                    );
+                  });
+                })()}
+
+                {ga.ruleNote && (
+                  <div style={{ position: "absolute", left: 0, right: 0, top: `${stageCenterY + 205}px` }} className="flex justify-center">
+                    <StagePill text={ga.ruleNote} bgColor={palette.cardBg} textColor={palette.ink} borderColor={palette.cardBorder} fontSize={30} notationMode={notationMode} accentColor={palette.accent} />
+                  </div>
+                )}
+
+                {slide.mainExpression && (
+                  <div style={{ position: "absolute", left: "80px", right: "80px", top: `${stageCenterY + 280}px`, height: "95px" }} className="flex items-center justify-center">
+                    <KatexMath expr={slide.mainExpression} notationMode={notationMode} accentPart={slide.accentPart} accentColor={palette.accent} fontSizePx={54} maxWidthPx={880} color={palette.ink} />
+                  </div>
+                )}
+
+                {slide.badgeText && (
+                  <div style={{ position: "absolute", left: 0, right: 0, top: `${stageCenterY + 382}px` }} className="flex justify-center">
+                    <StagePill text={slide.badgeText} bgColor={palette.accentSoft} textColor={palette.accent} borderColor={palette.accent} fontSize={30} notationMode={notationMode} accentColor={palette.accent} />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {slide.layout === "venn_sets" && (() => {
+            const vs = slide.visualData?.vennSets || {
+              labelA: "المجموعة A",
+              labelB: "المجموعة B",
+              onlyA: "12",
+              intersection: "5",
+              onlyB: "8",
+              outside: "",
+              universalLabel: "U",
+              highlightZone: "intersection" as const,
+            };
+            const box = { x: 96, y: stageCenterY - 325, w: 888, h: 495 };
+            const cy = box.y + 265;
+            const cAx = 540 - 122;
+            const cBx = 540 + 122;
+            const rad = 178;
+            const popA = easeOutBack(Math.min(1, progress / 0.35));
+            const popB = easeOutBack(Math.max(0, Math.min(1, (progress - 0.16) / 0.35)));
+            const hiAlpha = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.42) / 0.32)));
+            const hz = vs.highlightZone || "intersection";
+            const pulseOp = (0.28 + 0.14 * liveVoicePulse) * hiAlpha;
+
+            return (
+              <>
+                <svg width="1080" height="1920" viewBox="0 0 1080 1920" style={{ position: "absolute", inset: 0 }}>
+                  <defs>
+                    <clipPath id={`venn-clipA-${slide.id}`}>
+                      <circle cx={cAx} cy={cy} r={Math.max(1, rad * popA)} />
+                    </clipPath>
+                  </defs>
+                  <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={32} fill={palette.cardBg} stroke={palette.cardBorder} strokeWidth={2.5} />
+                  {vs.universalLabel && (
+                    <text x={box.x + 28} y={box.y + 42} fill={palette.muted} fontSize="26" fontWeight="800" fontFamily="var(--font-mono)">
+                      {vs.universalLabel}
+                    </text>
+                  )}
+                  {hiAlpha > 0.04 && (
+                    <g>
+                      {hz === "intersection" && (
+                        <g clipPath={`url(#venn-clipA-${slide.id})`}>
+                          <circle cx={cBx} cy={cy} r={Math.max(1, rad * popB)} fill={palette.accent} fillOpacity={pulseOp * 1.25} />
+                        </g>
+                      )}
+                      {(hz === "onlyA" || hz === "union" || hz === "all") && (
+                        <circle cx={cAx} cy={cy} r={Math.max(1, rad * popA)} fill={palette.secondaryAccent} fillOpacity={pulseOp} />
+                      )}
+                      {(hz === "onlyB" || hz === "union" || hz === "all") && (
+                        <circle cx={cBx} cy={cy} r={Math.max(1, rad * popB)} fill={palette.accent} fillOpacity={pulseOp} />
+                      )}
+                    </g>
+                  )}
+                  {popA > 0.05 && (
+                    <circle cx={cAx} cy={cy} r={rad * popA} fill={palette.secondaryAccent} fillOpacity={0.12} stroke={palette.secondaryAccent} strokeWidth={6} />
+                  )}
+                  {popB > 0.05 && (
+                    <circle cx={cBx} cy={cy} r={rad * popB} fill={palette.accent} fillOpacity={0.12} stroke={palette.accent} strokeWidth={6} />
+                  )}
+                </svg>
+
+                <div style={{ position: "absolute", left: `${cAx - 36}px`, top: `${box.y + 52}px`, transform: "translate(-50%, -50%)", opacity: popA }}>
+                  <StagePill text={vs.labelA} bgColor={palette.bgSecondary} textColor={palette.secondaryAccent} borderColor={palette.secondaryAccent} fontSize={28} notationMode={notationMode} accentColor={palette.secondaryAccent} />
+                </div>
+                <div style={{ position: "absolute", left: `${cBx + 36}px`, top: `${box.y + 52}px`, transform: "translate(-50%, -50%)", opacity: popB }}>
+                  <StagePill text={vs.labelB} bgColor={palette.accentSoft} textColor={palette.accent} borderColor={palette.accent} fontSize={28} notationMode={notationMode} accentColor={palette.accent} />
+                </div>
+
+                <div style={{ position: "absolute", left: `${cAx - 82}px`, top: `${cy}px`, transform: "translate(-50%, -50%)", opacity: popA }}>
+                  <KatexMath expr={vs.onlyA} notationMode={notationMode} accentColor={palette.secondaryAccent} fontSizePx={48} maxWidthPx={130} color={palette.ink} />
+                </div>
+                <div style={{ position: "absolute", left: `${cBx + 82}px`, top: `${cy}px`, transform: "translate(-50%, -50%)", opacity: popB }}>
+                  <KatexMath expr={vs.onlyB} notationMode={notationMode} accentColor={palette.accent} fontSizePx={48} maxWidthPx={130} color={palette.ink} />
+                </div>
+                <div style={{ position: "absolute", left: "540px", top: `${cy}px`, transform: "translate(-50%, -50%)", opacity: hiAlpha }}>
+                  <StagePill
+                    text={vs.intersection}
+                    bgColor={hz === "intersection" ? palette.accent : palette.cardBg}
+                    textColor={hz === "intersection" ? "#FFFFFF" : palette.ink}
+                    borderColor={hz === "intersection" ? undefined : palette.accent}
+                    fontSize={40}
+                    notationMode={notationMode}
+                    accentColor={palette.accent}
+                  />
+                </div>
+
+                {vs.outside?.trim() && (
+                  <div style={{ position: "absolute", left: `${box.x + box.w - 92}px`, top: `${box.y + box.h - 46}px`, transform: "translate(-50%, -50%)" }}>
+                    <StagePill text={vs.outside} bgColor={palette.bgSecondary} textColor={palette.muted} borderColor={palette.cardBorder} fontSize={24} notationMode={notationMode} accentColor={palette.accent} />
+                  </div>
+                )}
+
+                {slide.mainExpression && (
+                  <div style={{ position: "absolute", left: "80px", right: "80px", top: `${stageCenterY + 210}px`, height: "95px" }} className="flex items-center justify-center">
+                    <KatexMath expr={slide.mainExpression} notationMode={notationMode} accentPart={slide.accentPart} accentColor={palette.accent} fontSizePx={54} maxWidthPx={880} color={palette.ink} />
+                  </div>
+                )}
+                {slide.badgeText && (
+                  <div style={{ position: "absolute", left: 0, right: 0, top: `${stageCenterY + 318}px` }} className="flex justify-center">
+                    <StagePill text={slide.badgeText} bgColor={palette.accentSoft} textColor={palette.accent} borderColor={palette.accent} fontSize={32} notationMode={notationMode} accentColor={palette.accent} />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {slide.layout === "sequence_pattern" && (() => {
+            const sp = slide.visualData?.sequencePattern || {
+              terms: ["2", "5", "8", "11", "?"],
+              stepRules: ["+3", "+3", "+3", "+3"],
+              revealedLast: "14",
+              ruleSummary: "نضيف ٣ في كل خطوة",
+            };
+            const terms = (sp.terms || []).slice(0, 6);
+            const rules = sp.stepRules || [];
+            const n = Math.max(3, terms.length);
+            const gap = n >= 6 ? 20 : 28;
+            const tileW = Math.min(168, Math.floor((900 - gap * (n - 1)) / n));
+            const tileH = 148;
+            const totalW = n * tileW + (n - 1) * gap;
+            const startX = 540 - totalW / 2;
+            const tileY = stageCenterY - 190;
+            const revealFinal = Boolean(sp.revealedLast?.trim()) && progress >= 0.72;
+
+            return (
+              <>
+                <svg width="1080" height="1920" viewBox="0 0 1080 1920" style={{ position: "absolute", inset: 0 }}>
+                  {terms.map((_, i) => {
+                    if (i >= n - 1) return null;
+                    const arcP = easeOutCubic(Math.max(0, Math.min(1, (progress - (0.14 + i * 0.11)) / 0.24)));
+                    if (arcP <= 0.05) return null;
+                    const tcx = startX + i * (tileW + gap) + tileW / 2;
+                    const x1 = tcx;
+                    const x2 = tcx + tileW + gap;
+                    const ay = tileY + tileH + 14;
+                    const midX = (x1 + x2) / 2;
+                    const ctrlY = ay + 94;
+                    return (
+                      <g key={i} opacity={arcP}>
+                        <path
+                          d={`M ${x1} ${ay} Q ${midX} ${ctrlY} ${x2} ${ay}`}
+                          fill="none"
+                          stroke={palette.accent}
+                          strokeWidth={4.5}
+                          strokeLinecap="round"
+                        />
+                        <polygon
+                          points={`${x2},${ay} ${x2 - 12},${ay + 6} ${x2 - 4},${ay + 15}`}
+                          fill={palette.accent}
+                        />
+                      </g>
+                    );
+                  })}
+                </svg>
+
+                {terms.map((rawTerm, i) => {
+                  const tileP = easeOutBack(Math.max(0, Math.min(1, (progress - i * 0.1) / 0.25)));
+                  const tx = startX + i * (tileW + gap);
+                  const tcx = tx + tileW / 2;
+                  const isLast = i === n - 1;
+                  const isMystery = isLast && rawTerm.includes("?");
+                  const displayTerm = isMystery && revealFinal ? sp.revealedLast! : rawTerm;
+                  const isLit = isLast && (revealFinal || liveVoicePulse > 0.3);
+                  const ruleStr = i < n - 1 ? rules[i] || rules[0] || "" : "";
+                  const arcP = easeOutCubic(Math.max(0, Math.min(1, (progress - (0.14 + i * 0.11)) / 0.24)));
+
+                  return (
+                    <div key={i}>
+                      <div
+                        style={{
+                          position: "absolute",
+                          left: `${tx}px`,
+                          top: `${tileY}px`,
+                          width: `${tileW}px`,
+                          height: `${tileH}px`,
+                          borderRadius: "24px",
+                          backgroundColor: isLit ? palette.accent : palette.cardBg,
+                          border: `${isLit ? 4 : 2.5}px solid ${isLit ? palette.accent : palette.cardBorder}`,
+                          transform: `scale(${0.8 + 0.2 * tileP})`,
+                          opacity: tileP,
+                        }}
+                        className="flex items-center justify-center px-2"
+                      >
+                        <KatexMath
+                          expr={displayTerm}
+                          notationMode={notationMode}
+                          accentColor={isLit ? "#FFFFFF" : palette.accent}
+                          fontSizePx={tileW < 140 ? 44 : 52}
+                          maxWidthPx={tileW - 24}
+                          color={isLit ? "#FFFFFF" : palette.ink}
+                        />
+                      </div>
+
+                      {ruleStr && arcP > 0.05 && (
+                        <div
+                          style={{
+                            position: "absolute",
+                            left: `${tcx + (tileW + gap) / 2}px`,
+                            top: `${tileY + tileH + 76}px`,
+                            transform: "translate(-50%, -50%)",
+                            opacity: arcP,
+                          }}
+                        >
+                          <StagePill
+                            text={ruleStr}
+                            bgColor={palette.accentSoft}
+                            textColor={palette.accent}
+                            borderColor={palette.accent}
+                            fontSize={24}
+                            notationMode={notationMode}
+                            accentColor={palette.accent}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {sp.ruleSummary && (
+                  <div style={{ position: "absolute", left: 0, right: 0, top: `${stageCenterY + 95}px` }} className="flex justify-center">
+                    <StagePill text={sp.ruleSummary} bgColor={palette.cardBg} textColor={palette.ink} borderColor={palette.cardBorder} fontSize={32} notationMode={notationMode} accentColor={palette.accent} />
+                  </div>
+                )}
+
+                {slide.mainExpression && (
+                  <div style={{ position: "absolute", left: "80px", right: "80px", top: `${stageCenterY + 190}px`, height: "95px" }} className="flex items-center justify-center">
+                    <KatexMath expr={slide.mainExpression} notationMode={notationMode} accentPart={slide.accentPart} accentColor={palette.accent} fontSizePx={52} maxWidthPx={880} color={palette.ink} />
+                  </div>
+                )}
+
+                {slide.badgeText && (
+                  <div style={{ position: "absolute", left: 0, right: 0, top: `${stageCenterY + 308}px` }} className="flex justify-center">
+                    <StagePill text={slide.badgeText} bgColor={palette.accentSoft} textColor={palette.accent} borderColor={palette.accent} fontSize={32} notationMode={notationMode} accentColor={palette.accent} />
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
         </div>
 
@@ -5436,37 +6357,48 @@ export function KatexStage({
                 position: "absolute",
                 left: `${spec.captionMarginX}px`,
                 right: `${spec.captionMarginX}px`,
-                top: `${topPx}px`,
+                top: `${topPx - 12}px`,
                 minHeight: "100px",
                 fontSize: `${Math.round(spec.captionFontSize * capScale)}px`,
                 fontFamily: "var(--font-sans)",
                 lineHeight: 1.45,
               }}
-              className="flex flex-wrap items-center justify-center gap-x-[18px] gap-y-[8px] font-bold text-center"
+              className="flex items-center justify-center"
             >
-              {visibleWords.map((w, i) => {
-                const isCurrent = i === localActive;
-                const isPast = i < localActive;
-                const usePill = highlightStyle === "pill";
-                return (
-                  <span
-                    key={`${windowStart}-${i}`}
-                    style={{
-                      color: isCurrent ? (usePill ? "#FFFFFF" : palette.accent) : palette.muted,
-                      backgroundColor: isCurrent && usePill ? palette.accent : "transparent",
-                      padding: isCurrent && usePill ? "4px 18px" : "4px 2px",
-                      borderRadius: "14px",
-                      opacity: isCurrent ? 1 : isPast ? 0.85 : 0.45,
-                      transform: isCurrent ? "scale(1.06)" : "scale(1)",
-                      textShadow:
-                        isCurrent && !usePill ? "0 2px 10px rgba(0,0,0,0.16)" : undefined,
-                      transition: "transform 120ms ease-out",
-                    }}
-                  >
-                    {w}
-                  </span>
-                );
-              })}
+              <div
+                style={{
+                  backgroundColor: palette.cardBg,
+                  border: `2px solid ${palette.cardBorder}`,
+                  borderRadius: "26px",
+                  padding: "12px 26px",
+                  boxShadow: "0 10px 26px rgba(15, 23, 42, 0.14)",
+                }}
+                className="inline-flex flex-wrap items-center justify-center gap-x-[18px] gap-y-[8px] font-bold text-center opacity-95"
+              >
+                {visibleWords.map((w, i) => {
+                  const isCurrent = i === localActive;
+                  const isPast = i < localActive;
+                  const usePill = highlightStyle === "pill";
+                  return (
+                    <span
+                      key={`${windowStart}-${i}`}
+                      style={{
+                        color: isCurrent ? (usePill ? "#FFFFFF" : palette.accent) : isPast ? palette.ink : palette.muted,
+                        backgroundColor: isCurrent && usePill ? palette.accent : "transparent",
+                        padding: isCurrent && usePill ? "4px 18px" : "4px 2px",
+                        borderRadius: "14px",
+                        opacity: isCurrent ? 1 : isPast ? 0.85 : 0.55,
+                        transform: isCurrent ? "scale(1.06)" : "scale(1)",
+                        textShadow:
+                          isCurrent && !usePill ? "0 2px 10px rgba(0,0,0,0.16)" : undefined,
+                        transition: "transform 120ms ease-out",
+                      }}
+                    >
+                      {w}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
           );
         })()}

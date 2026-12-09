@@ -41,7 +41,8 @@ function renderFrameWithCrossFade(
       prevDur,
       avatarImage,
       totalElapsed,
-      project.aspectRatio
+      project.aspectRatio,
+      project.slides
     );
     ctx.restore();
 
@@ -59,7 +60,8 @@ function renderFrameWithCrossFade(
         localElapsed,
         avatarImage,
         totalElapsed,
-        project.aspectRatio
+        project.aspectRatio,
+        project.slides
       );
       sCtx.restore();
 
@@ -83,7 +85,8 @@ function renderFrameWithCrossFade(
     localElapsed,
     avatarImage,
     totalElapsed,
-    project.aspectRatio
+    project.aspectRatio,
+    project.slides
   );
   ctx.restore();
 }
@@ -119,6 +122,32 @@ function applyMusicDuckingEnvelope(
     gainParam.linearRampToValueAtTime(baseVol, tUpEnd);
     lastT = tUpEnd;
   }
+}
+
+function createMasterAudioBus(
+  ctx: BaseAudioContext,
+  destination: AudioNode,
+  startTime: number,
+  totalDuration: number
+): AudioNode {
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.setValueAtTime(-14, startTime);
+  compressor.knee.setValueAtTime(12, startTime);
+  compressor.ratio.setValueAtTime(4, startTime);
+  compressor.attack.setValueAtTime(0.005, startTime);
+  compressor.release.setValueAtTime(0.18, startTime);
+
+  const masterGain = ctx.createGain();
+  masterGain.gain.setValueAtTime(1.0, startTime);
+  if (totalDuration > 0.6) {
+    const fadeStart = startTime + totalDuration - 0.25;
+    masterGain.gain.setValueAtTime(1.0, fadeStart);
+    masterGain.gain.linearRampToValueAtTime(0.001, startTime + totalDuration);
+  }
+
+  compressor.connect(masterGain);
+  masterGain.connect(destination);
+  return compressor;
 }
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
@@ -259,19 +288,21 @@ async function exportWithWebCodecsMp4(
   // Render full mixed audio offline (instantaneous, sample-accurate)
   onProgress(12, "مزج الصوت والمؤثرات بجودة عالية...");
   const offlineAudio = new OfflineAudioContext(2, totalAudioSamples, sampleRate);
+  const masterBus = createMasterAudioBus(offlineAudio, offlineAudio.destination, 0, totalDuration);
+
   slideTimings.forEach((st, idx) => {
     if (audioSettings.includeTts && st.buffer) {
       const src = offlineAudio.createBufferSource();
       src.buffer = st.buffer;
       src.playbackRate.value = speed;
-      src.connect(offlineAudio.destination);
+      src.connect(masterBus);
       src.start(st.start);
     }
     if (audioSettings.sfxEnabled) {
       scheduleSlideSfx(
         offlineAudio,
-        offlineAudio.destination,
-        project.slides[idx].layout,
+        masterBus,
+        project.slides[idx],
         st.start,
         st.duration,
         idx === 0
@@ -280,7 +311,7 @@ async function exportWithWebCodecsMp4(
   });
   if (audioSettings.musicEnabled && audioSettings.musicVolume > 0) {
     const musicGain = offlineAudio.createGain();
-    musicGain.connect(offlineAudio.destination);
+    musicGain.connect(masterBus);
     applyMusicDuckingEnvelope(
       musicGain.gain,
       0,
@@ -564,20 +595,21 @@ async function exportWithMediaRecorder(
   }
 
   const baseAudioTime = audioCtx.currentTime + 0.08;
+  const masterBus = createMasterAudioBus(audioCtx, dest, baseAudioTime, totalDuration);
 
   slideTimings.forEach((st, idx) => {
     if (audioSettings.includeTts && st.buffer) {
       const src = audioCtx.createBufferSource();
       src.buffer = st.buffer;
       src.playbackRate.value = speed;
-      src.connect(dest);
+      src.connect(masterBus);
       src.start(baseAudioTime + st.start);
     }
     if (audioSettings.sfxEnabled) {
       scheduleSlideSfx(
         audioCtx,
-        dest,
-        project.slides[idx].layout,
+        masterBus,
+        project.slides[idx],
         baseAudioTime + st.start,
         st.duration,
         idx === 0
@@ -588,7 +620,7 @@ async function exportWithMediaRecorder(
   let stopMusic = () => {};
   if (audioSettings.musicEnabled && audioSettings.musicVolume > 0) {
     const musicGain = audioCtx.createGain();
-    musicGain.connect(dest);
+    musicGain.connect(masterBus);
     applyMusicDuckingEnvelope(
       musicGain.gain,
       baseAudioTime,
@@ -650,7 +682,8 @@ async function exportWithMediaRecorder(
           lastTiming.duration,
           avatarImage,
           totalDuration,
-          project.aspectRatio
+          project.aspectRatio,
+          project.slides
         );
         ctx.restore();
         onProgress(98, "إنهاء ضغط الفيديو...");

@@ -14,7 +14,11 @@ import {
 import { ASPECT_RATIO_OPTIONS, getAspectRatioSpec, resolveAspectRatio } from "../engine/aspectRatio";
 import { scheduleBackgroundMusic, scheduleSlideSfx } from "../engine/audioEngine";
 import { computeNarrationCueState } from "../engine/narrationCue";
-import { clampNarrationSpeed, getEffectiveSlideDuration } from "../engine/slideTiming";
+import {
+  clampNarrationSpeed,
+  getEffectiveSlideDuration,
+  getSpeechWindowRatio,
+} from "../engine/slideTiming";
 import type {
   AudioSettings,
   ChannelBrand,
@@ -342,10 +346,11 @@ export function StagePreview({
           scheduleSlideSfx(
             ctx,
             ctx.destination,
-            currentSlide.layout,
+            currentSlide,
             ctx.currentTime + 0.02,
             slideDuration,
-            activeSlideIndex === 0
+            activeSlideIndex === 0,
+            localTimeRef.current
           );
         }
       }
@@ -465,7 +470,12 @@ export function StagePreview({
 
   const previewProgress = Math.max(0, Math.min(1, timeToRender / Math.max(0.1, slideDuration)));
   const previewCueState = currentSlide
-    ? computeNarrationCueState(currentSlide.narration, previewProgress, timeToRender)
+    ? computeNarrationCueState(
+        currentSlide.narration,
+        previewProgress,
+        timeToRender,
+        getSpeechWindowRatio(currentSlide, audioSettings)
+      )
     : null;
   const studioPulse = isPlaying
     ? Math.max(audioAmplitude, previewCueState?.voicePulse || 0)
@@ -559,6 +569,7 @@ export function StagePreview({
               slide={currentSlide}
               slideIndex={activeSlideIndex}
               totalSlides={slides.length}
+              allSlides={slides}
               brand={brand}
               aspectRatio={activeRatio}
               slideElapsedSec={timeToRender}
@@ -751,6 +762,7 @@ export function StagePreview({
             slide={currentSlide}
             slideIndex={activeSlideIndex}
             totalSlides={slides.length}
+            allSlides={slides}
             brand={brand}
             aspectRatio={activeRatio}
             slideElapsedSec={timeToRender}

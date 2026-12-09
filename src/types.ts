@@ -17,6 +17,9 @@ export type SlideLayout =
   | "long_division"
   | "vertical_arithmetic"
   | "sticks_math"
+  | "geometry_angles"
+  | "venn_sets"
+  | "sequence_pattern"
   | "challenge_outro";
 
 export type SlideTheme = "light" | "dark" | "navy" | "chalkboard";
@@ -102,6 +105,42 @@ export interface SticksMathData {
   captionNote?: string;
 }
 
+export type GeometryAnglesMode =
+  | "triangle_angles"
+  | "parallel_transversal"
+  | "circle_metrics";
+
+export interface GeometryAnglesData {
+  mode: GeometryAnglesMode;
+  angleA?: string;
+  angleB?: string;
+  angleC?: string;
+  labelA?: string;
+  labelB?: string;
+  labelC?: string;
+  radiusLabel?: string;
+  highlightIndex?: number;
+  ruleNote?: string;
+}
+
+export interface VennSetsData {
+  labelA: string;
+  labelB: string;
+  onlyA: string;
+  intersection: string;
+  onlyB: string;
+  outside?: string;
+  universalLabel?: string;
+  highlightZone?: "intersection" | "union" | "onlyA" | "onlyB" | "all";
+}
+
+export interface SequencePatternData {
+  terms: string[];
+  stepRules?: string[];
+  revealedLast?: string;
+  ruleSummary?: string;
+}
+
 export interface VideoPlanSlideHint {
   index: number;
   title: string;
@@ -185,6 +224,9 @@ export interface SlideVisualData {
   longDivision?: LongDivisionData;
   verticalArithmetic?: VerticalArithmeticData;
   sticksMath?: SticksMathData;
+  geometryAngles?: GeometryAnglesData;
+  vennSets?: VennSetsData;
+  sequencePattern?: SequencePatternData;
   animatedDiagram?: AnimatedDiagramData;
 }
 
@@ -390,6 +432,12 @@ export interface ChannelBrand {
   overlaySettings: OverlaySettings;
   logoSettings?: LogoSettings;
   customTheme?: CustomThemePalette;
+}
+
+export interface ChannelBrandKit {
+  brand: ChannelBrand;
+  defaultTheme?: SlideTheme;
+  savedAt: string;
 }
 
 export type VideoAspectRatio = "9:16" | "16:9" | "1:1";

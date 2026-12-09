@@ -99,6 +99,9 @@ interface SlideEditorProps {
   onCancelTtsBatch?: () => void;
   showCaptionsGlobal: boolean;
   onToggleCaptionsGlobal: (show: boolean) => void;
+  onAutoFixAllSlides?: () => void;
+  onUnifyTheme?: (theme: SlideTheme) => void;
+  onBalancePacing?: () => void;
 }
 
 const LAYOUT_OPTIONS: { value: SlideLayout; label: string }[] = [
@@ -116,6 +119,9 @@ const LAYOUT_OPTIONS: { value: SlideLayout; label: string }[] = [
   { value: "area_model", label: "نموذج المساحة (2×2)" },
   { value: "number_line", label: "خط الأعداد المتحرك" },
   { value: "right_triangle", label: "مثلث فيثاغورس القائم" },
+  { value: "geometry_angles", label: "الهندسة والزوايا والدائرة" },
+  { value: "venn_sets", label: "أشكال فن والمجموعات (Venn)" },
+  { value: "sequence_pattern", label: "المتتاليات والأنماط العددية" },
   { value: "balance_scale", label: "ميزان المعادلات" },
   { value: "find_mistake", label: "أين الخطأ؟ (تفاعلي)" },
   { value: "split_compare", label: "مقارنة: التقليدي vs الذكي" },
@@ -169,6 +175,9 @@ export function SlideEditor({
   onCancelTtsBatch,
   showCaptionsGlobal,
   onToggleCaptionsGlobal,
+  onAutoFixAllSlides,
+  onUnifyTheme,
+  onBalancePacing,
 }: SlideEditorProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showCalloutEditor, setShowCalloutEditor] = useState(false);
@@ -221,7 +230,9 @@ export function SlideEditor({
   const missingTtsCount = slides.filter((s) => s.narration.trim() && !s.audioBase64).length;
   const slideIssues = validateSlide(slide);
   const hasFixableIssue = slideIssues.some((iss) => iss.fixable);
-  const totalLessonIssues = slides.reduce((sum, s) => sum + validateSlide(s).length, 0);
+  const allSlideIssues = slides.map((s) => validateSlide(s));
+  const totalLessonIssues = allSlideIssues.reduce((sum, list) => sum + list.length, 0);
+  const hasAnyLessonFixable = allSlideIssues.some((list) => list.some((iss) => iss.fixable));
 
   const updateVisual = (patch: Partial<SlideVisualData>) => {
     onUpdateSlide(activeSlideIndex, {
@@ -538,7 +549,7 @@ export function SlideEditor({
       </div>
 
       {/* Auto Math & Layout Validation Banner */}
-      {slideIssues.length > 0 && (
+      {(slideIssues.length > 0 || (onAutoFixAllSlides && hasAnyLessonFixable)) && (
         <div
           className={`rounded-xl border px-3 py-2.5 text-xs flex flex-col gap-1.5 ${
             slideIssues.some((i) => i.severity === "error")
@@ -550,26 +561,41 @@ export function SlideEditor({
             <span className="font-bold flex items-center gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               <span>
-                فحص المشهد ({slideIssues.length} ملاحظة
-                {totalLessonIssues > slideIssues.length ? ` · ${totalLessonIssues} في الدرس` : ""})
+                {slideIssues.length > 0
+                  ? `فحص المشهد (${slideIssues.length} ملاحظة${totalLessonIssues > slideIssues.length ? ` · ${totalLessonIssues} في الدرس` : ""})`
+                  : `فحص الدرس (${totalLessonIssues} ملاحظة قابلة للإصلاح)`}
               </span>
             </span>
-            {hasFixableIssue && (
-              <button
-                type="button"
-                onClick={() => onUpdateSlide(activeSlideIndex, autoFixSlide(slide))}
-                className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-current/25 text-[11px] font-bold hover:bg-white/80 flex items-center gap-1 whitespace-nowrap"
-              >
-                <Wrench className="w-3 h-3" />
-                <span>إصلاح تلقائي</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {hasFixableIssue && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateSlide(activeSlideIndex, autoFixSlide(slide))}
+                  className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-current/25 text-[11px] font-bold hover:bg-white/80 flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Wrench className="w-3 h-3" />
+                  <span>إصلاح تلقائي</span>
+                </button>
+              )}
+              {onAutoFixAllSlides && hasAnyLessonFixable && totalLessonIssues > (hasFixableIssue ? slideIssues.length : 0) && (
+                <button
+                  type="button"
+                  onClick={onAutoFixAllSlides}
+                  className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-current/25 text-[11px] font-bold hover:bg-white/80 flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Wrench className="w-3 h-3" />
+                  <span>إصلاح كل الدرس</span>
+                </button>
+              )}
+            </div>
           </div>
-          <ul className="list-disc list-inside space-y-0.5 text-[11px] opacity-90">
-            {slideIssues.map((iss, i) => (
-              <li key={i}>{iss.message}</li>
-            ))}
-          </ul>
+          {slideIssues.length > 0 && (
+            <ul className="list-disc list-inside space-y-0.5 text-[11px] opacity-90">
+              {slideIssues.map((iss, i) => (
+                <li key={i}>{iss.message}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -715,6 +741,66 @@ export function SlideEditor({
                   },
                 });
               } else if (
+                nextLayout === "geometry_angles" &&
+                !slide.visualData?.geometryAngles
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 5.5),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    geometryAngles: {
+                      mode: "triangle_angles",
+                      angleA: "65°",
+                      angleB: "45°",
+                      angleC: "70°",
+                      labelA: "أ",
+                      labelB: "ب",
+                      labelC: "ج",
+                      highlightIndex: 2,
+                      ruleNote: "مجموع زوايا المثلث = 180°",
+                    },
+                  },
+                });
+              } else if (
+                nextLayout === "venn_sets" &&
+                !slide.visualData?.vennSets
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 5.5),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    vennSets: {
+                      labelA: "الرياضيات (A)",
+                      labelB: "الفيزياء (B)",
+                      onlyA: "12",
+                      intersection: "5",
+                      onlyB: "8",
+                      outside: "3",
+                      universalLabel: "الفصل",
+                      highlightZone: "intersection",
+                    },
+                  },
+                });
+              } else if (
+                nextLayout === "sequence_pattern" &&
+                !slide.visualData?.sequencePattern
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 6.0),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    sequencePattern: {
+                      terms: ["3", "7", "13", "21", "31", "?"],
+                      stepRules: ["+4", "+6", "+8", "+10", "+12"],
+                      revealedLast: "43",
+                      ruleSummary: "الفرق يزيد +2 في كل قفزة",
+                    },
+                  },
+                });
+              } else if (
                 nextLayout === "animated_diagram" &&
                 !slide.visualData?.animatedDiagram
               ) {
@@ -741,7 +827,18 @@ export function SlideEditor({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-semibold text-slate-600">سمة الخلفية</label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-slate-600">سمة الخلفية</label>
+            {onUnifyTheme && (
+              <button
+                type="button"
+                onClick={() => onUnifyTheme(slide.theme)}
+                className="text-[11px] font-semibold text-[#0284C7] hover:underline whitespace-nowrap shrink-0"
+              >
+                تطبيق على كل المشاهد
+              </button>
+            )}
+          </div>
           <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl min-h-[42px]">
             {THEME_OPTIONS.map((opt) => (
               <button
@@ -2604,6 +2701,344 @@ export function SlideEditor({
         );
       })()}
 
+      {slide.layout === "geometry_angles" && (() => {
+        const ga = slide.visualData?.geometryAngles || {
+          mode: "triangle_angles" as const,
+          angleA: "65°",
+          angleB: "45°",
+          angleC: "70°",
+          labelA: "أ",
+          labelB: "ب",
+          labelC: "ج",
+          highlightIndex: 2,
+          ruleNote: "مجموع زوايا المثلث = 180°",
+        };
+        const setGa = (patch: Partial<NonNullable<SlideVisualData["geometryAngles"]>>) =>
+          updateVisual({ geometryAngles: { ...ga, ...patch } });
+        return (
+          <div className="p-3 bg-slate-50 rounded-xl flex flex-col gap-3 border border-slate-200/70">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">إعدادات الشكل الهندسي والزوايا</span>
+              <select
+                value={ga.mode}
+                onChange={(e) => {
+                  const mode = e.target.value as NonNullable<SlideVisualData["geometryAngles"]>["mode"];
+                  if (mode === "parallel_transversal") {
+                    setGa({
+                      mode,
+                      angleA: ga.angleA || "115°",
+                      angleB: ga.angleB || "65°",
+                      angleC: ga.angleC || "115°",
+                      ruleNote: ga.ruleNote || "الزوايا المتناظرة والمتبادلة متساوية",
+                    });
+                  } else if (mode === "circle_metrics") {
+                    setGa({
+                      mode,
+                      angleA: ga.angleA || "5 سم",
+                      angleB: ga.angleB || "10π",
+                      angleC: ga.angleC || "25π",
+                      radiusLabel: ga.radiusLabel || "r = 5",
+                      ruleNote: ga.ruleNote || "المحيط = 2πr والمساحة = πr²",
+                    });
+                  } else {
+                    setGa({
+                      mode,
+                      angleA: ga.angleA || "65°",
+                      angleB: ga.angleB || "45°",
+                      angleC: ga.angleC || "70°",
+                      ruleNote: ga.ruleNote || "مجموع زوايا المثلث = 180°",
+                    });
+                  }
+                }}
+                className="min-h-[36px] px-2.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white"
+              >
+                <option value="triangle_angles">مثلث ومجموع الزوايا (180°)</option>
+                <option value="parallel_transversal">مستقيمان متوازيان وقاطع</option>
+                <option value="circle_metrics">قياسات الدائرة (نصف القطر والمحيط والمساحة)</option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">
+                  {ga.mode === "circle_metrics" ? "نصف القطر" : "الزاوية الأولى"}
+                </span>
+                <input
+                  type="text"
+                  value={ga.angleA || ""}
+                  onChange={(e) => setGa({ angleA: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">
+                  {ga.mode === "circle_metrics" ? "المحيط (C)" : "الزاوية الثانية"}
+                </span>
+                <input
+                  type="text"
+                  value={ga.angleB || ""}
+                  onChange={(e) => setGa({ angleB: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">
+                  {ga.mode === "circle_metrics" ? "المساحة (A)" : "الزاوية الثالثة / المجهولة"}
+                </span>
+                <input
+                  type="text"
+                  value={ga.angleC || ""}
+                  onChange={(e) => setGa({ angleC: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            </div>
+
+            {ga.mode === "triangle_angles" && (
+              <div className="grid grid-cols-4 gap-2 text-xs">
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-slate-600">رأس 1</span>
+                  <input
+                    type="text"
+                    value={ga.labelA || ""}
+                    onChange={(e) => setGa({ labelA: e.target.value })}
+                    className="min-h-[36px] px-2 rounded-lg border border-slate-200 bg-white"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-slate-600">رأس 2</span>
+                  <input
+                    type="text"
+                    value={ga.labelB || ""}
+                    onChange={(e) => setGa({ labelB: e.target.value })}
+                    className="min-h-[36px] px-2 rounded-lg border border-slate-200 bg-white"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-slate-600">رأس 3</span>
+                  <input
+                    type="text"
+                    value={ga.labelC || ""}
+                    onChange={(e) => setGa({ labelC: e.target.value })}
+                    className="min-h-[36px] px-2 rounded-lg border border-slate-200 bg-white"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-slate-600">تركيز</span>
+                  <select
+                    value={ga.highlightIndex ?? 2}
+                    onChange={(e) => setGa({ highlightIndex: Number(e.target.value) })}
+                    className="min-h-[36px] px-2 rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value={0}>الأولى</option>
+                    <option value={1}>الثانية</option>
+                    <option value={2}>الثالثة</option>
+                  </select>
+                </label>
+              </div>
+            )}
+
+            {ga.mode === "circle_metrics" && (
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="font-semibold text-slate-600">تسمية نصف القطر على الرسم</span>
+                <input
+                  type="text"
+                  value={ga.radiusLabel || ""}
+                  onChange={(e) => setGa({ radiusLabel: e.target.value })}
+                  placeholder="مثال: r = 5"
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            )}
+
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="font-semibold text-slate-600">ملاحظة القاعدة أسفل الشكل</span>
+              <input
+                type="text"
+                value={ga.ruleNote || ""}
+                onChange={(e) => setGa({ ruleNote: e.target.value })}
+                className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white"
+              />
+            </label>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "venn_sets" && (() => {
+        const venn = slide.visualData?.vennSets || {
+          labelA: "المجموعة A",
+          labelB: "المجموعة B",
+          onlyA: "12",
+          intersection: "5",
+          onlyB: "8",
+          outside: "3",
+          universalLabel: "المجموعة الشاملة",
+          highlightZone: "intersection" as const,
+        };
+        const setVenn = (patch: Partial<NonNullable<SlideVisualData["vennSets"]>>) =>
+          updateVisual({ vennSets: { ...venn, ...patch } });
+        return (
+          <div className="p-3 bg-slate-50 rounded-xl flex flex-col gap-3 border border-slate-200/70">
+            <span className="text-xs font-bold text-slate-800">بيانات أشكال فن والمجموعات (Venn)</span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">اسم المجموعة A</span>
+                <input
+                  type="text"
+                  value={venn.labelA}
+                  onChange={(e) => setVenn({ labelA: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">اسم المجموعة B</span>
+                <input
+                  type="text"
+                  value={venn.labelB}
+                  onChange={(e) => setVenn({ labelB: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">المجموعة الشاملة</span>
+                <input
+                  type="text"
+                  value={venn.universalLabel || ""}
+                  onChange={(e) => setVenn({ universalLabel: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">A فقط</span>
+                <input
+                  type="text"
+                  value={venn.onlyA}
+                  onChange={(e) => setVenn({ onlyA: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">التقاطع (A ∩ B)</span>
+                <input
+                  type="text"
+                  value={venn.intersection}
+                  onChange={(e) => setVenn({ intersection: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">B فقط</span>
+                <input
+                  type="text"
+                  value={venn.onlyB}
+                  onChange={(e) => setVenn({ onlyB: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">خارج الدائرتين</span>
+                <input
+                  type="text"
+                  value={venn.outside || ""}
+                  onChange={(e) => setVenn({ outside: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            </div>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="font-semibold text-slate-600">المنطقة المظللة بالتركيز</span>
+              <select
+                value={venn.highlightZone || "intersection"}
+                onChange={(e) =>
+                  setVenn({
+                    highlightZone: e.target.value as NonNullable<SlideVisualData["vennSets"]>["highlightZone"],
+                  })
+                }
+                className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-semibold"
+              >
+                <option value="intersection">التقاطع المشترك (A ∩ B)</option>
+                <option value="union">الاتحاد الكامل (A ∪ B)</option>
+                <option value="onlyA">المجموعة A فقط (A − B)</option>
+                <option value="onlyB">المجموعة B فقط (B − A)</option>
+                <option value="all">إظهار جميع المناطق متساوية</option>
+              </select>
+            </label>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "sequence_pattern" && (() => {
+        const seq = slide.visualData?.sequencePattern || {
+          terms: ["3", "7", "13", "21", "31", "?"],
+          stepRules: ["+4", "+6", "+8", "+10", "+12"],
+          revealedLast: "43",
+          ruleSummary: "الفرق يزيد +2 في كل خطوة",
+        };
+        const setSeq = (patch: Partial<NonNullable<SlideVisualData["sequencePattern"]>>) =>
+          updateVisual({ sequencePattern: { ...seq, ...patch } });
+        return (
+          <div className="p-3 bg-slate-50 rounded-xl flex flex-col gap-3 border border-slate-200/70">
+            <span className="text-xs font-bold text-slate-800">بيانات المتتالية والنمط العددي</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">حدود المتتالية (افصل بفاصلة ، أو ,)</span>
+                <input
+                  type="text"
+                  value={seq.terms.join(", ")}
+                  onChange={(e) => {
+                    const list = e.target.value
+                      .split(/[،,]/)
+                      .map((v) => v.trim())
+                      .filter(Boolean);
+                    setSeq({ terms: list.length > 0 ? list : ["1", "2", "?"] });
+                  }}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">قواعد القفزات (افصل بفاصلة)</span>
+                <input
+                  type="text"
+                  value={(seq.stepRules || []).join(", ")}
+                  onChange={(e) => {
+                    const rules = e.target.value
+                      .split(/[،,]/)
+                      .map((v) => v.trim())
+                      .filter(Boolean);
+                    setSeq({ stepRules: rules });
+                  }}
+                  placeholder="+4, +6, +8, +10"
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">النتيجة المكشوفة مكان «?»</span>
+                <input
+                  type="text"
+                  value={seq.revealedLast || ""}
+                  onChange={(e) => setSeq({ revealedLast: e.target.value })}
+                  placeholder="مثال: 43"
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">ملخص القاعدة المكتشفة</span>
+                <input
+                  type="text"
+                  value={seq.ruleSummary || ""}
+                  onChange={(e) => setSeq({ ruleSummary: e.target.value })}
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Duration + Narration & TTS / Custom Audio */}
       <div className="border-t border-slate-100 pt-3 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2829,6 +3264,15 @@ export function SlideEditor({
             aria-label="مدة عرض المشهد بالثواني"
             className="flex-1 accent-[#0F172A] disabled:opacity-50"
           />
+          {onBalancePacing && (
+            <button
+              type="button"
+              onClick={onBalancePacing}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-800 whitespace-nowrap shrink-0"
+            >
+              موازنة الإيقاع
+            </button>
+          )}
         </div>
       </div>
 

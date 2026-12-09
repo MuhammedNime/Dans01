@@ -24,6 +24,11 @@ interface StudioSidebarProps {
   onSetNotationMode: (mode: NotationMode) => void;
   onExportBackup: () => void;
   onImportBackup: (file: File | undefined) => void;
+  hasSavedBrandKit?: boolean;
+  onSaveBrandKit?: () => void;
+  onLoadBrandKit?: () => void;
+  onBalancePacing?: () => void;
+  onCopyPublishingPack?: () => void;
 }
 
 const CATEGORY_TABS: { value: CategoryFilter; label: string }[] = [
@@ -58,6 +63,11 @@ export function StudioSidebar({
   onSetNotationMode,
   onExportBackup,
   onImportBackup,
+  hasSavedBrandKit,
+  onSaveBrandKit,
+  onLoadBrandKit,
+  onBalancePacing,
+  onCopyPublishingPack,
 }: StudioSidebarProps) {
   const [section, setSection] = useState<SidebarSection>("presets");
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
@@ -410,16 +420,62 @@ export function StudioSidebar({
             </div>
 
             <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700">بيانات نشر يوتيوب</span>
+              <span className="text-xs font-semibold text-slate-700">الهوية الدائمة وإيقاع الدرس</span>
+              <div className="grid grid-cols-2 gap-2">
+                {onSaveBrandKit && (
+                  <button
+                    type="button"
+                    onClick={onSaveBrandKit}
+                    className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-slate-900 text-white text-[11px] font-semibold hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    حفظ كهوية القناة الدائمة
+                  </button>
+                )}
+                {onLoadBrandKit && (
+                  <button
+                    type="button"
+                    onClick={onLoadBrandKit}
+                    disabled={!hasSavedBrandKit}
+                    className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 text-[11px] font-semibold hover:bg-slate-100 disabled:opacity-45 whitespace-nowrap"
+                  >
+                    استرجاع هوية القناة
+                  </button>
+                )}
+              </div>
+              {onBalancePacing && (
                 <button
                   type="button"
-                  onClick={onCopyYoutubeMeta}
-                  className="flex items-center gap-1 text-xs font-semibold text-[#0284C7] hover:underline"
+                  onClick={onBalancePacing}
+                  className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
                 >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>نسخ</span>
+                  موازنة إيقاع ومدد كل المشاهد تلقائياً
                 </button>
+              )}
+            </div>
+
+            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">بيانات نشر يوتيوب</span>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onCopyYoutubeMeta}
+                    className="flex items-center gap-1 text-xs font-semibold text-[#0284C7] hover:underline whitespace-nowrap"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>نسخ</span>
+                  </button>
+                  {onCopyPublishingPack && (
+                    <button
+                      type="button"
+                      onClick={onCopyPublishingPack}
+                      className="flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>وصف بالفصول</span>
+                    </button>
+                  )}
+                </div>
               </div>
               <input
                 type="text"

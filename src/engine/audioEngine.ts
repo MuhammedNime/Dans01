@@ -1,4 +1,6 @@
-import type { MusicPreset, SlideLayout } from "../types";
+import type { MathSlide, MusicPreset, SlideLayout } from "../types";
+import { resolveLiveSolveSteps } from "./liveSolveTimeline";
+import { resolveMorphStages } from "./morphTimeline";
 
 function ensureNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   const sampleRate = ctx.sampleRate;
@@ -84,36 +86,143 @@ export function playSfxTick(ctx: BaseAudioContext, dest: AudioNode, when: number
 export function scheduleSlideSfx(
   ctx: BaseAudioContext,
   dest: AudioNode,
-  layout: SlideLayout,
+  slideOrLayout: SlideLayout | MathSlide,
   slideStartTime: number,
   slideDuration: number,
-  isFirstSlide: boolean
+  isFirstSlide: boolean,
+  seekOffsetSec = 0
 ) {
+  const slide = typeof slideOrLayout === "string" ? null : slideOrLayout;
+  const layout: SlideLayout = typeof slideOrLayout === "string" ? slideOrLayout : slideOrLayout.layout;
+  const safeDur = Math.max(1.2, slideDuration);
+  const safeSeek = Math.max(0, seekOffsetSec);
+
+  const at = (offsetSec: number, fn: (when: number) => void) => {
+    if (offsetSec < safeSeek - 0.03) return;
+    const delta = Math.max(0.005, offsetSec - safeSeek);
+    fn(slideStartTime + delta);
+  };
+
   if (!isFirstSlide) {
-    playSfxWhoosh(ctx, dest, slideStartTime, 0.13);
+    at(0, (w) => playSfxWhoosh(ctx, dest, w, 0.12));
   }
-  playSfxPop(ctx, dest, slideStartTime + 0.08, 0.18);
+  at(0.08, (w) => playSfxPop(ctx, dest, w, 0.16));
 
   if (layout === "radial_answer") {
-    playSfxDing(ctx, dest, slideStartTime + 0.22, 0.2);
+    at(0.22, (w) => playSfxDing(ctx, dest, w, 0.18));
   } else if (layout === "steps_list") {
-    playSfxPop(ctx, dest, slideStartTime + 0.55, 0.14);
-    if (slideDuration > 2.4) {
-      playSfxPop(ctx, dest, slideStartTime + 1.0, 0.14);
+    const count = Math.min(4, Math.max(2, slide?.steps?.length || 3));
+    for (let i = 1; i < count; i++) {
+      const t = 0.45 + i * Math.min(0.5, (safeDur - 0.9) / count);
+      if (t < safeDur - 0.15) {
+        at(t, (w) => playSfxPop(ctx, dest, w, 0.11));
+      }
+    }
+    if (safeDur > 1.8) {
+      at(Math.min(safeDur - 0.25, safeDur * 0.88), (w) => playSfxDing(ctx, dest, w, 0.14));
     }
   } else if (layout === "find_mistake") {
-    const revealOffset = Math.min(slideDuration * 0.55, 1.8);
-    playSfxTick(ctx, dest, slideStartTime + 0.4, 0.11);
-    playSfxTick(ctx, dest, slideStartTime + 0.95, 0.11);
-    playSfxDing(ctx, dest, slideStartTime + revealOffset, 0.18);
+    const revealOffset = Math.min(safeDur * 0.52, 1.75);
+    at(0.4, (w) => playSfxTick(ctx, dest, w, 0.1));
+    if (revealOffset > 1.05) {
+      at(0.95, (w) => playSfxTick(ctx, dest, w, 0.1));
+    }
+    at(revealOffset, (w) => playSfxDing(ctx, dest, w, 0.17));
   } else if (layout === "challenge_outro") {
-    playSfxTick(ctx, dest, slideStartTime + 0.6, 0.12);
-    if (slideDuration > 2.2) {
-      playSfxTick(ctx, dest, slideStartTime + 1.4, 0.12);
+    at(0.6, (w) => playSfxTick(ctx, dest, w, 0.11));
+    if (safeDur > 2.2) {
+      at(1.4, (w) => playSfxTick(ctx, dest, w, 0.11));
     }
-    if (slideDuration > 3.0) {
-      playSfxTick(ctx, dest, slideStartTime + 2.2, 0.12);
+    if (safeDur > 3.0) {
+      at(2.2, (w) => playSfxTick(ctx, dest, w, 0.11));
     }
+  } else if (layout === "live_solve") {
+    const steps = slide ? resolveLiveSolveSteps(slide) : [{ expr: "a", isFinalAnswer: false }, { expr: "b", isFinalAnswer: true }];
+    const n = steps.length;
+    const tStart = Math.min(0.36, safeDur * 0.08);
+    const tEnd = Math.max(tStart + 1.0, safeDur * 0.92);
+    const tSpan = tEnd - tStart;
+    const weights = steps.map((st) => Math.max(12, (st.expr || "").trim().length * 0.9 + ((st.propertyLabel || st.note || "").trim() ? 12 : 0)));
+    const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+    let cursor = tStart;
+    steps.forEach((st, idx) => {
+      const span = (weights[idx] / totalW) * tSpan;
+      if (cursor < safeDur - 0.15) {
+        const cOffset = cursor + 0.02;
+        at(cOffset, (w) => playSfxTick(ctx, dest, w, 0.065));
+      }
+      if (st.isFinalAnswer || idx === n - 1) {
+        const finalAt = Math.min(safeDur - 0.2, cursor + span * 0.72);
+        at(finalAt, (w) => playSfxDing(ctx, dest, w, 0.15));
+      }
+      cursor += span;
+    });
+  } else if (layout === "equation_morph") {
+    const stages = slide ? resolveMorphStages(slide) : [{ expr: "a" }, { expr: "b" }];
+    const m = Math.max(1, stages.length - 1);
+    const morphStart = Math.min(0.55, safeDur * 0.14);
+    const morphEnd = Math.max(morphStart + 0.9, safeDur * 0.86);
+    const perTrans = (morphEnd - morphStart) / m;
+    for (let i = 0; i < m; i++) {
+      const ws = morphStart + i * perTrans;
+      const flyAt = ws + perTrans * 0.28;
+      const settleAt = ws + perTrans * 0.76;
+      if (flyAt < safeDur - 0.2) at(flyAt, (w) => playSfxWhoosh(ctx, dest, w, 0.065));
+      if (settleAt < safeDur - 0.15) at(settleAt, (w) => playSfxPop(ctx, dest, w, 0.095));
+    }
+    at(Math.min(safeDur - 0.2, morphEnd), (w) => playSfxDing(ctx, dest, w, 0.15));
+  } else if (layout === "area_model") {
+    [0.08, 0.38, 0.68, 0.98].forEach((offset) => {
+      if (offset < safeDur - 0.2) {
+        at(offset, (w) => playSfxPop(ctx, dest, w, 0.085));
+      }
+    });
+    at(Math.min(safeDur - 0.2, 1.38), (w) => playSfxDing(ctx, dest, w, 0.14));
+  } else if (layout === "long_division" || layout === "vertical_arithmetic" || layout === "sticks_math") {
+    const tickCount = 3;
+    for (let i = 0; i < tickCount; i++) {
+      const t = 0.28 + i * Math.min(0.65, (safeDur - 0.7) / tickCount);
+      if (t < safeDur - 0.25) {
+        at(t, (w) => playSfxTick(ctx, dest, w, 0.07));
+      }
+    }
+    at(Math.min(safeDur - 0.22, safeDur * 0.86), (w) => playSfxDing(ctx, dest, w, 0.15));
+  } else if (layout === "geometry_angles") {
+    [0.25, 0.58, 0.92].forEach((offset) => {
+      if (offset < safeDur - 0.3) {
+        at(offset, (w) => playSfxTick(ctx, dest, w, 0.075));
+      }
+    });
+    at(Math.min(safeDur - 0.22, safeDur * 0.72), (w) => playSfxDing(ctx, dest, w, 0.15));
+  } else if (layout === "venn_sets") {
+    at(0.24, (w) => playSfxPop(ctx, dest, w, 0.095));
+    at(0.56, (w) => playSfxPop(ctx, dest, w, 0.095));
+    if (safeDur > 1.3) {
+      at(0.95, (w) => playSfxWhoosh(ctx, dest, w, 0.07));
+    }
+    at(Math.min(safeDur - 0.22, safeDur * 0.76), (w) => playSfxDing(ctx, dest, w, 0.15));
+  } else if (layout === "sequence_pattern") {
+    const termsCount = Math.min(6, Math.max(3, slide?.visualData?.sequencePattern?.terms?.length || 5));
+    const span = Math.min(0.42, (safeDur * 0.68) / termsCount);
+    for (let i = 1; i < termsCount; i++) {
+      const t = 0.24 + i * span;
+      if (t < safeDur - 0.3) {
+        at(t, (w) => playSfxTick(ctx, dest, w, 0.08));
+      }
+    }
+    at(Math.min(safeDur - 0.22, safeDur * 0.78), (w) => playSfxDing(ctx, dest, w, 0.16));
+  } else if (layout === "step_equation") {
+    if (safeDur > 0.8) {
+      at(0.52, (w) => playSfxTick(ctx, dest, w, 0.08));
+    }
+    at(Math.min(safeDur - 0.22, 0.95), (w) => playSfxDing(ctx, dest, w, 0.14));
+  } else if (layout === "split_compare") {
+    if (safeDur > 0.9) {
+      at(0.58, (w) => playSfxPop(ctx, dest, w, 0.1));
+    }
+    at(Math.min(safeDur - 0.22, 1.05), (w) => playSfxDing(ctx, dest, w, 0.15));
+  } else if (layout === "number_line" || layout === "fraction_circle" || layout === "balance_scale") {
+    at(Math.min(safeDur - 0.22, 0.95), (w) => playSfxDing(ctx, dest, w, 0.13));
   }
 }
 
