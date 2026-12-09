@@ -11,6 +11,8 @@ export const DEFAULT_LOGO_SETTINGS: LogoSettings = {
   opacity: 1,
   shape: "circle",
   layoutDirection: "horizontal",
+  swapOrder: false,
+  textColorMode: "auto",
   backdrop: "none",
   badgeColor: "",
   motion: "static",
@@ -31,6 +33,9 @@ export const DEFAULT_BRAND: ChannelBrand = {
   overlaySettings: {
     showHeader: true,
     showCounter: true,
+    showSlideTitle: true,
+    showKicker: true,
+    slideHeaderAlign: "right",
     showCaptions: true,
     showProgressBar: true,
   },
@@ -38,6 +43,7 @@ export const DEFAULT_BRAND: ChannelBrand = {
 };
 
 export const FORMAT_STYLE_OPTIONS: { value: VideoFormatStyle; label: string }[] = [
+  { value: "live_solve", label: "كتابة وحل مباشر (بالقلم خطوة بخطوة)" },
   { value: "trick", label: "حيل سريعة (Shorts)" },
   { value: "visual_proof", label: "إثبات هندسي وبصري" },
   { value: "find_mistake", label: "أين الخطأ؟ (تفاعلي)" },
@@ -51,6 +57,18 @@ export const PRESET_TOPICS: {
   format: VideoFormatStyle;
   prompt: string;
 }[] = [
+  {
+    id: "live-proportion",
+    label: "كتابة وحل مباشر: تناسب ومعادلات",
+    format: "live_solve",
+    prompt: "حل مسائل التناسب والمعادلات الكسرية مثل (x + 2)/6 = 5/3 خطوة بخطوة بالكتابة المباشرة وتطبيق الخواص والاختصار",
+  },
+  {
+    id: "live-sqrt-trick",
+    label: "كتابة وحل مباشر: الجذر √87 بالخواص",
+    format: "live_solve",
+    prompt: "احسب جذر 87 وجذر 39 بالكتابة المباشرة سطراً تلو الآخر مع توضيح خاصية التقريب والفرق وضعف الجذر",
+  },
   {
     id: "sqrt",
     label: "الجذر التربيعي لـ 87 و 39",
@@ -1487,6 +1505,110 @@ export const EXTRA_PRESETS: MathProject[] = [
         badgeText: "اكتب قيمة x بالتعليقات",
         narration: "الآن دورك، إذا كانت اثنان لوغاريتم إكس تساوي اثنين، فما قيمة إكس الموجبة؟",
         durationSec: 4.4,
+      },
+    ],
+  },
+  {
+    id: "preset-live-solve-board",
+    title: "حل مباشر بالكتابة والخواص: التناسب والمعادلات الأسية",
+    category: "algebra",
+    hashtags: "#رياضيات #حل_مباشر #تناسب #معادلات #shorts",
+    description: "نموذج فيديو يكتب فيه الحل خطوة بخطوة مع تطبيق الخواص والاختصار وتأطير الناتج النهائي.",
+    createdAt: new Date().toISOString(),
+    brand: { ...INITIAL_PROJECT.brand },
+    slides: [
+      {
+        id: "ls1",
+        layout: "live_solve",
+        theme: "chalkboard",
+        kicker: "كتابة وحل مباشر",
+        title: "تطبيق خاصية التناسب",
+        mainExpression: "(x + 2)/6 = 5/3",
+        secondaryExpression: "x = 8",
+        visualData: {
+          liveSolveQuestion: "أوجد قيمة x في:  (x + 2)/6 = 5/3",
+          liveSolveSteps: [
+            {
+              expr: "3(x + 2) = 6 × 5",
+              propertyLabel: "خاصية التناسب: حاصل ضرب الطرفين = حاصل ضرب الوسطين",
+              accentPart: "3(x + 2)",
+            },
+            {
+              expr: "3x + 6 = 30",
+              propertyLabel: "خاصية التوزيع: نضرب 3 في x وفي 2",
+              accentPart: "+ 6",
+            },
+            {
+              expr: "3x + 6 - 6 = 30 - 6",
+              propertyLabel: "نطرح 6 من الطرفين ونختصر +6 مع -6",
+              crossOutPart: "+ 6 - 6",
+            },
+            {
+              expr: "3x/3 = 24/3",
+              propertyLabel: "نقسم الطرفين على معامل x ونختصر 3",
+              crossOutPart: "3",
+            },
+            {
+              expr: "x = 8",
+              propertyLabel: "التحقق: (8+2)/6 = 10/6 = 5/3 ✓",
+              isFinalAnswer: true,
+            },
+          ],
+        },
+        narration:
+          "لإيجاد قيمة إكس في هذا التناسب، نضرب الطرفين في الوسطين، ثم نوزع الثلاثة لتصبح ثلاثة إكس زائد ستة تساوي ثلاثين، نطرح ستة من الطرفين ونقسم على ثلاثة فنحصل على إكس تساوي ثمانية.",
+        durationSec: 12.2,
+      },
+      {
+        id: "ls2",
+        layout: "live_solve",
+        theme: "light",
+        kicker: "مثال ثانٍ على الورقة",
+        title: "توحيد الأساسات وتطبيق الخواص",
+        mainExpression: "2^(x + 1) = 16",
+        secondaryExpression: "x = 3",
+        visualData: {
+          liveSolveQuestion: "حل المعادلة الأسية:  2^(x + 1) = 16",
+          liveSolveSteps: [
+            {
+              expr: "2^(x + 1) = 2^4",
+              propertyLabel: "تحليل العدد 16 إلى قوة للأساس 2 (16 = 2⁴)",
+              accentPart: "2^4",
+            },
+            {
+              expr: "x + 1 = 4",
+              propertyLabel: "خاصية: إذا تساوى الأساسان (2 = 2) تساوى الأسّان",
+              accentPart: "x + 1",
+            },
+            {
+              expr: "x = 4 - 1",
+              propertyLabel: "ننقل موجب 1 للطرف الآخر بعكس الإشارة",
+              accentPart: "- 1",
+            },
+            {
+              expr: "x = 3",
+              propertyLabel: "التحقق: 2^(3+1) = 2⁴ = 16 ✓",
+              isFinalAnswer: true,
+            },
+          ],
+        },
+        narration:
+          "نحوّل الستة عشر إلى اثنين أس أربعة، وبما أن الأساسين متساويان يتساوى الأسّان، نطرح واحداً من الأربعة فتكون قيمة إكس تساوي ثلاثة.",
+        durationSec: 10.2,
+      },
+      {
+        id: "ls3",
+        layout: "challenge_outro",
+        theme: "navy",
+        kicker: "اختبر نفسك الآن",
+        title: "طبّق خاصية التناسب!",
+        mainExpression: "(x - 1)/4 = 3/2",
+        secondaryExpression: "اضرب الطرفين في الوسطين",
+        accentPart: "?",
+        visualData: { challengeAnswer: "x = 7" },
+        badgeText: "اكتب قيمة x بالتعليقات",
+        narration: "الآن دورك، أوجد قيمة إكس في هذا التناسب واكتب حلك بالتعليقات.",
+        durationSec: 5.2,
       },
     ],
   },

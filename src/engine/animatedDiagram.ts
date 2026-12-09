@@ -257,6 +257,7 @@ export interface ComputedShapeFrame {
   dashed: boolean;
   fill: boolean;
   fillOpacity: number;
+  openDot?: boolean;
   alpha: number;
   drawFraction: number;
   label?: string;
@@ -394,6 +395,7 @@ export function computeAnimatedDiagramFrame(
     const sampleCount = 120;
     const segments: { x: number; y: number }[][] = [];
     let currentSeg: { x: number; y: number }[] = [];
+    let prevMy: number | null = null;
 
     for (let i = 0; i <= sampleCount; i++) {
       const mx = lerp(xMin, maxDrawX, i / sampleCount);
@@ -402,22 +404,27 @@ export function computeAnimatedDiagramFrame(
       if (my === null || my < yMin - spanY * 0.6 || my > yMax + spanY * 0.6) {
         if (currentSeg.length >= 2) segments.push(currentSeg);
         currentSeg = [];
+        prevMy = null;
         continue;
       }
       const px = toPx(mx);
       const py = toPy(my);
       if (currentSeg.length > 0) {
         const prev = currentSeg[currentSeg.length - 1];
-        if (Math.abs(py - prev.y) > board.h * 0.85) {
+        const asymJump =
+          Math.abs(py - prev.y) > board.h * 0.55 ||
+          (prevMy !== null && prevMy * my < 0 && Math.abs(my - prevMy) > spanY * 1.15);
+        if (asymJump) {
           if (currentSeg.length >= 2) segments.push(currentSeg);
           currentSeg = [];
         }
       }
       currentSeg.push({ x: px, y: py });
+      prevMy = my;
     }
     if (currentSeg.length >= 2) segments.push(currentSeg);
 
-    // Optional shaded area under curve (definite integral visualization)
+    // Optional shaded area under curve (or between two curves via areaToExpr)
     let areaPolygon: { x: number; y: number }[] | undefined;
     if (fn.fillUnderCurve && drawP > 0.04) {
       const aFromRaw = sanitizeBound(fn.areaFromX, xMin + spanX * 0.25);
@@ -427,20 +434,45 @@ export function computeAnimatedDiagramFrame(
       const areaP = easeInOutCubic((progress - (dStart + 0.12)) / 0.5);
       const curRight = lerp(aLeft, aRight, areaP);
       if (curRight - aLeft > 0.05) {
-        const baselineY = Math.max(board.y, Math.min(board.y + board.h, toPy(0)));
-        const pts: { x: number; y: number }[] = [{ x: toPx(aLeft), y: baselineY }];
         const areaSamples = 48;
-        for (let i = 0; i <= areaSamples; i++) {
-          const mx = lerp(aLeft, curRight, i / areaSamples);
-          const my = evaluateMathExpr(fn.expr, mx);
-          if (my !== null) {
-            const clampedPy = Math.max(board.y, Math.min(board.y + board.h, toPy(my)));
-            pts.push({ x: toPx(mx), y: clampedPy });
+        const lowerExpr = fn.areaToExpr?.trim();
+        if (lowerExpr) {
+          const topPts: { x: number; y: number }[] = [];
+          const botPts: { x: number; y: number }[] = [];
+          for (let i = 0; i <= areaSamples; i++) {
+            const mx = lerp(aLeft, curRight, i / areaSamples);
+            const myTop = evaluateMathExpr(fn.expr, mx);
+            const myBot = evaluateMathExpr(lowerExpr, mx);
+            if (myTop !== null && myBot !== null) {
+              topPts.push({
+                x: toPx(mx),
+                y: Math.max(board.y, Math.min(board.y + board.h, toPy(myTop))),
+              });
+              botPts.push({
+                x: toPx(mx),
+                y: Math.max(board.y, Math.min(board.y + board.h, toPy(myBot))),
+              });
+            }
           }
-        }
-        pts.push({ x: toPx(curRight), y: baselineY });
-        if (pts.length >= 4) {
-          areaPolygon = pts;
+          const combined = [...topPts, ...botPts.reverse()];
+          if (combined.length >= 6) {
+            areaPolygon = combined;
+          }
+        } else {
+          const baselineY = Math.max(board.y, Math.min(board.y + board.h, toPy(0)));
+          const pts: { x: number; y: number }[] = [{ x: toPx(aLeft), y: baselineY }];
+          for (let i = 0; i <= areaSamples; i++) {
+            const mx = lerp(aLeft, curRight, i / areaSamples);
+            const my = evaluateMathExpr(fn.expr, mx);
+            if (my !== null) {
+              const clampedPy = Math.max(board.y, Math.min(board.y + board.h, toPy(my)));
+              pts.push({ x: toPx(mx), y: clampedPy });
+            }
+          }
+          pts.push({ x: toPx(curRight), y: baselineY });
+          if (pts.length >= 4) {
+            areaPolygon = pts;
+          }
         }
       }
     }
@@ -569,6 +601,7 @@ export function computeAnimatedDiagramFrame(
       dashed: Boolean(el.dashed),
       fill: Boolean(el.fill),
       fillOpacity: el.fillOpacity ?? 0.22,
+      openDot: Boolean(el.openDot),
       alpha,
       drawFraction,
       label: el.label,
@@ -654,6 +687,8 @@ export function createDefaultAnimatedElement(kind: AnimatedShapeKind): AnimatedS
         color: "accent",
         fill: true,
       };
+    case "right_angle":
+      return { kind: "right_angle", x: 0, y: 0, width: 0.55, rotationDeg: 0, color: "accent", fill: true };
     case "point":
     default:
       return { kind: "point", x: -2, y: 1, toX: 2, toY: 2, label: "P", color: "accent" };
@@ -926,6 +961,91 @@ export const ANIMATED_DIAGRAM_PRESETS: {
         },
       ],
       elements: [],
+    },
+  },
+  {
+    id: "area_between_curves",
+    label: "المساحة بين منحنيين y = x و y = x²",
+    data: {
+      showGrid: true,
+      showAxes: true,
+      xMin: -0.5,
+      xMax: 1.8,
+      yMin: -0.3,
+      yMax: 1.8,
+      functions: [
+        {
+          expr: "x",
+          label: "y = x",
+          color: "accent",
+          drawStart: 0.04,
+          drawEnd: 0.35,
+          fillUnderCurve: true,
+          areaFromX: 0,
+          areaToX: 1,
+          areaToExpr: "x^2",
+        },
+        {
+          expr: "x^2",
+          label: "y = x²",
+          color: "secondary",
+          drawStart: 0.12,
+          drawEnd: 0.45,
+        },
+      ],
+      elements: [
+        {
+          kind: "point",
+          x: 1,
+          y: 1,
+          label: "(1, 1)",
+          color: "ink",
+          appearAt: 0.48,
+        },
+      ],
+    },
+  },
+  {
+    id: "asymptote_hyperbola",
+    label: "الدالة الكسرية y = 1/x + خط تقارب",
+    data: {
+      showGrid: true,
+      showAxes: true,
+      xMin: -4,
+      xMax: 4,
+      yMin: -5,
+      yMax: 5,
+      functions: [
+        {
+          expr: "1/x",
+          label: "y = 1/x",
+          color: "accent",
+          drawStart: 0.05,
+          drawEnd: 0.55,
+        },
+      ],
+      elements: [
+        {
+          kind: "line",
+          x: 0,
+          y: -5,
+          x2: 0,
+          y2: 5,
+          dashed: true,
+          color: "secondary",
+          label: "x = 0",
+          appearAt: 0.25,
+        },
+        {
+          kind: "point",
+          x: 0,
+          y: 0,
+          openDot: true,
+          color: "accent",
+          label: "غير معرف",
+          appearAt: 0.4,
+        },
+      ],
     },
   },
 ];

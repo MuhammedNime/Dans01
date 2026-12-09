@@ -44,6 +44,128 @@ function isValidBoundPair(minV: unknown, maxV: unknown): boolean {
   );
 }
 
+function normalizeToEvalExpr(raw: string): string {
+  const arabicDigits = "٠١٢٣٤٥٦٧٨٩";
+  let s = (raw || "").replace(/[٠-٩]/g, (d) => String(arabicDigits.indexOf(d)));
+  s = s
+    .replace(/٫/g, ".")
+    .replace(/−|–/g, "-")
+    .replace(/×|·/g, "*")
+    .replace(/÷/g, "/")
+    .replace(/√/g, "\\sqrt")
+    .replace(/π/g, "pi")
+    .replace(/\$/g, "")
+    .replace(/\\left|\\right/g, "")
+    .replace(/\\text\s*\{[^}]*\}/g, " ")
+    .replace(/\\cdot|\\times/g, "*")
+    .replace(/\\div/g, "/")
+    .replace(/\\pi/g, "pi")
+    .replace(/\\(sin|cos|tan|ln|log|abs)\b/g, "$1");
+
+  // Map common Arabic algebraic letters to x/y/z/a/b/c
+  const varMap: Record<string, string> = {
+    س: "x",
+    ص: "y",
+    ع: "z",
+    ن: "n",
+    أ: "a",
+    ب: "b",
+    ج: "c",
+  };
+  s = s.replace(/[سصعنأبج]/g, (ch) => varMap[ch] || ch);
+
+  // Convert \frac{a}{b} -> ((a)/(b)) up to 3 levels deep
+  for (let pass = 0; pass < 3; pass++) {
+    const next = s.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "(($1)/($2))");
+    if (next === s) break;
+    s = next;
+  }
+  // Convert \sqrt{a} -> sqrt(a)
+  for (let pass = 0; pass < 3; pass++) {
+    const next = s.replace(/\\sqrt(?:\[[^\]]*\])?\s*\{([^{}]+)\}/g, "sqrt($1)");
+    if (next === s) break;
+    s = next;
+  }
+  return s.replace(/[{}]/g, "").trim();
+}
+
+function extractUnknownVars(evalExpr: string): string[] {
+  const stripped = evalExpr.replace(/\b(sin|cos|tan|sqrt|abs|ln|log|exp|pi|e)\b/gi, "");
+  const matches = stripped.match(/[a-zA-Z]/g) || [];
+  return Array.from(new Set(matches.map((m) => m.toLowerCase())));
+}
+
+function roundShort(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+function validateEquationChain(exprs: string[]): SlideValidationIssue[] {
+  const issues: SlideValidationIssue[] = [];
+  let solvedVar: { name: string; val: number } | null = null;
+
+  // Detect a final solved assignment like "x = 5" or "5 = x"
+  for (let i = exprs.length - 1; i >= 0; i--) {
+    const raw = exprs[i] || "";
+    if (/(≠|≈|≤|≥|<|>|→|\\neq|\\approx|\\le|\\ge|\\rightarrow|\\pm|±)/.test(raw)) continue;
+    const parts = raw.split("=");
+    if (parts.length !== 2) continue;
+    const left = normalizeToEvalExpr(parts[0]);
+    const right = normalizeToEvalExpr(parts[1]);
+    if (/^[a-zA-Z]$/.test(left) && extractUnknownVars(right).length === 0) {
+      const val = evaluateMathExpr(right, 0);
+      if (val !== null) {
+        solvedVar = { name: left.toLowerCase(), val };
+        break;
+      }
+    } else if (/^[a-zA-Z]$/.test(right) && extractUnknownVars(left).length === 0) {
+      const val = evaluateMathExpr(left, 0);
+      if (val !== null) {
+        solvedVar = { name: right.toLowerCase(), val };
+        break;
+      }
+    }
+  }
+
+  for (const raw of exprs) {
+    if (!raw || /(≠|≈|≤|≥|<|>|→|\\neq|\\approx|\\le|\\ge|\\rightarrow|\\pm|±)/.test(raw)) continue;
+    const parts = raw.split("=");
+    if (parts.length !== 2) continue;
+    let lhs = normalizeToEvalExpr(parts[0]);
+    let rhs = normalizeToEvalExpr(parts[1]);
+    if (!lhs || !rhs) continue;
+
+    // Skip if either side contains unrecognized non-ASCII text (e.g., Arabic words)
+    if (/[^\x00-\x7F]/.test(lhs) || /[^\x00-\x7F]/.test(rhs)) continue;
+
+    const vars = Array.from(new Set([...extractUnknownVars(lhs), ...extractUnknownVars(rhs)]));
+
+    if (vars.length === 0) {
+      const lVal = evaluateMathExpr(lhs, 0);
+      const rVal = evaluateMathExpr(rhs, 0);
+      if (lVal !== null && rVal !== null && Math.abs(lVal - rVal) > 0.05) {
+        issues.push({
+          severity: "error",
+          message: `المعادلة "${raw.trim()}" غير متوازنة حسابياً (${roundShort(lVal)} ≠ ${roundShort(rVal)}).`,
+        });
+      }
+    } else if (solvedVar && vars.length === 1 && vars[0] === solvedVar.name) {
+      const varRe = new RegExp(`(?<![a-zA-Z])${solvedVar.name}(?![a-zA-Z])`, "gi");
+      const subLhs = lhs.replace(varRe, `(${solvedVar.val})`);
+      const subRhs = rhs.replace(varRe, `(${solvedVar.val})`);
+      const lVal = evaluateMathExpr(subLhs, 0);
+      const rVal = evaluateMathExpr(subRhs, 0);
+      if (lVal !== null && rVal !== null && Math.abs(lVal - rVal) > 0.08) {
+        issues.push({
+          severity: "error",
+          message: `التعويض بـ ${solvedVar.name} = ${roundShort(solvedVar.val)} لا يحقق "${raw.trim()}" (${roundShort(lVal)} ≠ ${roundShort(rVal)}).`,
+        });
+      }
+    }
+  }
+
+  return issues;
+}
+
 export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
   const issues: SlideValidationIssue[] = [];
   const vd = slide.visualData || {};
@@ -123,6 +245,30 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
         severity: "warn",
         message: "أحد سطور الحل المتتابع لا يحتوي على معادلة.",
       });
+    } else {
+      issues.push(...validateEquationChain(stages.map((st) => st.expr)));
+    }
+  }
+
+  if (slide.layout === "steps_list" && slide.steps && slide.steps.length > 0) {
+    issues.push(...validateEquationChain(slide.steps.map((st) => st.expr)));
+  }
+
+  if (slide.layout === "live_solve") {
+    const liveSteps = vd.liveSolveSteps || [];
+    if (liveSteps.length < 2) {
+      issues.push({
+        severity: "error",
+        message: "تخطيط الكتابة والحل المباشر يحتاج إلى سطرين على الأقل.",
+        fixable: true,
+      });
+    } else if (liveSteps.some((st) => !st.expr?.trim())) {
+      issues.push({
+        severity: "warn",
+        message: "أحد سطور الحل المباشر لا يحتوي على معادلة.",
+      });
+    } else {
+      issues.push(...validateEquationChain(liveSteps.map((st) => st.expr)));
     }
   }
 
@@ -193,6 +339,15 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
             message: `تعذّر قراءة معادلة المنحنى "${fn.expr}" — استخدم صيغة مثل x^2 أو sin(x).`,
           });
         }
+        if (fn.fillUnderCurve && fn.areaToExpr?.trim()) {
+          const okLow = testPts.some((x) => evaluateMathExpr(fn.areaToExpr!, x) !== null);
+          if (!okLow) {
+            issues.push({
+              severity: "error",
+              message: `تعذّر قراءة المنحنى السفلي "${fn.areaToExpr}" للتظليل.`,
+            });
+          }
+        }
       }
     }
   }
@@ -248,6 +403,27 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
         {
           expr: slide.secondaryExpression || "x = 5",
           note: slide.badgeText || "النتيجة النهائية",
+        },
+      ];
+    }
+  }
+
+  if (slide.layout === "live_solve") {
+    if (!vd.liveSolveQuestion?.trim()) {
+      vd.liveSolveQuestion = slide.mainExpression || slide.title || "حل المعادلة";
+    }
+    if (!vd.liveSolveSteps || vd.liveSolveSteps.length < 2) {
+      vd.liveSolveSteps = [
+        {
+          expr: slide.mainExpression || "2x + 4 = 14",
+          propertyLabel: "كتابة المعطى",
+          accentPart: slide.accentPart || "",
+          crossOutPart: slide.crossOutPart || "",
+        },
+        {
+          expr: slide.secondaryExpression || "x = 5",
+          propertyLabel: slide.badgeText || "الوصول للنتيجة النهائية",
+          isFinalAnswer: true,
         },
       ];
     }

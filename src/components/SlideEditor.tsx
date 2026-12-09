@@ -36,6 +36,7 @@ import type {
   CalloutStyle,
   DiagramColorRole,
   HookVisualStyle,
+  LiveSolveStep,
   MathSlide,
   MorphMotionType,
   MorphStage,
@@ -46,7 +47,12 @@ import type {
 } from "../types";
 import { MathLiveInput } from "./MathLiveInput";
 
-export type SlideImproveMode = "expand_steps" | "animate_diagram" | "simplify" | "rewrite_narration";
+export type SlideImproveMode =
+  | "expand_steps"
+  | "animate_diagram"
+  | "live_solve"
+  | "simplify"
+  | "rewrite_narration";
 
 interface SlideEditorProps {
   slides: MathSlide[];
@@ -76,6 +82,7 @@ interface SlideEditorProps {
 
 const LAYOUT_OPTIONS: { value: SlideLayout; label: string }[] = [
   { value: "hero_hook", label: "بداية مشوّقة (Hook)" },
+  { value: "live_solve", label: "كتابة وحل مباشر بالقلم (Live Solve)" },
   { value: "equation_morph", label: "حل متتابع داخل نفس الشريحة (Morph)" },
   { value: "step_equation", label: "معادلة ونتيجة + شطب" },
   { value: "steps_list", label: "خطوات متتالية (List)" },
@@ -450,6 +457,14 @@ export function SlideEditor({
           <button
             type="button"
             disabled={isImprovingSlide}
+            onClick={() => onImproveSlide(activeSlideIndex, "live_solve")}
+            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#DC2626] hover:bg-red-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            تحويل لكتابة وحل مباشر
+          </button>
+          <button
+            type="button"
+            disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "animate_diagram")}
             className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 disabled:opacity-50 whitespace-nowrap"
           >
@@ -548,6 +563,49 @@ export function SlideEditor({
                   visualData: { ...(slide.visualData || {}), morphStages: seeded },
                 });
               } else if (
+                nextLayout === "live_solve" &&
+                (!slide.visualData?.liveSolveSteps || slide.visualData.liveSolveSteps.length < 2)
+              ) {
+                const seededLive: LiveSolveStep[] =
+                  slide.visualData?.morphStages && slide.visualData.morphStages.length >= 2
+                    ? slide.visualData.morphStages.map((ms, i, arr) => ({
+                        expr: ms.expr,
+                        propertyLabel: ms.note || "",
+                        note: ms.note || "",
+                        accentPart: ms.toToken || ms.movingToken || "",
+                        crossOutPart: ms.motionType === "cancel_merge" ? ms.movingToken || "" : "",
+                        isFinalAnswer: i === arr.length - 1,
+                      }))
+                    : [
+                        {
+                          expr: slide.mainExpression || "2(x + 3) = 14",
+                          propertyLabel: "المعادلة المعطاة",
+                          note: "نبدأ بتطبيق خاصية التوزيع",
+                        },
+                        {
+                          expr: "2x + 6 = 14",
+                          propertyLabel: "خاصية التوزيع: ٢×س + ٢×٣",
+                          accentPart: "+ 6",
+                          note: "نطرح ٦ من الطرفين",
+                        },
+                        {
+                          expr: slide.secondaryExpression || "x = 4",
+                          propertyLabel: "نقسم الطرفين على ٢",
+                          note: slide.badgeText || "قيمة المتغير س = ٤",
+                          isFinalAnswer: true,
+                        },
+                      ];
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 7.5),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    liveSolveQuestion:
+                      slide.visualData?.liveSolveQuestion || slide.mainExpression || "2(x + 3) = 14",
+                    liveSolveSteps: seededLive,
+                  },
+                });
+              } else if (
                 nextLayout === "animated_diagram" &&
                 !slide.visualData?.animatedDiagram
               ) {
@@ -606,7 +664,7 @@ export function SlideEditor({
           />
         </div>
 
-        {slide.layout !== "equation_morph" && (
+        {slide.layout !== "equation_morph" && slide.layout !== "live_solve" && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-semibold text-slate-600">
@@ -722,6 +780,16 @@ export function SlideEditor({
               </button>
             </div>
 
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer py-0.5">
+              <input
+                type="checkbox"
+                checked={Boolean(slide.visualData?.stepQuizMode)}
+                onChange={(e) => updateVisual({ stepQuizMode: e.target.checked })}
+                className="accent-[#0F172A] w-4 h-4"
+              />
+              <span>وضع اختبار تفاعلي: إخفاء النتيجة النهائية بعلامة «؟» حتى 70% من المشهد</span>
+            </label>
+
             <div className="flex flex-col gap-2.5">
               {morphStages.map((st, stIdx) => {
                 const isLast = stIdx === morphStages.length - 1;
@@ -835,6 +903,180 @@ export function SlideEditor({
                   </div>
                 );
               })}
+            </div>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "live_solve" && (() => {
+        const liveSteps: LiveSolveStep[] =
+          slide.visualData?.liveSolveSteps && slide.visualData.liveSolveSteps.length >= 2
+            ? slide.visualData.liveSolveSteps
+            : [
+                {
+                  expr: slide.mainExpression || "2(x + 3) = 14",
+                  propertyLabel: "توزيع الضرب على الجمع",
+                  note: "نفك الأقواس أولاً",
+                },
+                {
+                  expr: "2x + 6 = 14",
+                  propertyLabel: "طرح ٦ من الطرفين",
+                  accentPart: "+ 6",
+                },
+                {
+                  expr: slide.secondaryExpression || "x = 4",
+                  propertyLabel: "القسمة على ٢",
+                  isFinalAnswer: true,
+                },
+              ];
+
+        const setLiveSteps = (next: LiveSolveStep[]) => {
+          updateVisual({ liveSolveSteps: next });
+        };
+
+        return (
+          <div className="border-t border-slate-100 pt-3 flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-slate-700">
+                السؤال المثبّت أعلى الورقة (يظهر طوال الحل)
+              </label>
+              <MathLiveInput
+                value={slide.visualData?.liveSolveQuestion ?? slide.mainExpression ?? ""}
+                onChange={(val) =>
+                  updateVisual({ liveSolveQuestion: val })
+                }
+                ariaLabel="السؤال المثبت"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">
+                أسطر الكتابة والحل بالقلم ({liveSteps.length}/7)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (liveSteps.length >= 7) return;
+                  const lastExpr = liveSteps[liveSteps.length - 1]?.expr || "x = 4";
+                  setLiveSteps([
+                    ...liveSteps,
+                    {
+                      expr: lastExpr,
+                      propertyLabel: "تطبيق خاصية التبسيط",
+                      note: "",
+                      isFinalAnswer: false,
+                    },
+                  ]);
+                }}
+                disabled={liveSteps.length >= 7}
+                className="min-h-[36px] px-2.5 text-xs font-semibold text-[#0284C7] hover:bg-sky-50 rounded-lg disabled:opacity-40 whitespace-nowrap"
+              >
+                + إضافة سطر حل
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              {liveSteps.map((st, stIdx) => (
+                <div
+                  key={stIdx}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col gap-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-700 font-mono-num">
+                      السطر {stIdx + 1} {st.isFinalAnswer ? "(الإجابة النهائية المؤطّرة)" : ""}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onSeekMorphRow(stIdx, liveSteps.length)}
+                        className="min-h-[30px] px-2 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                      >
+                        معاينة
+                      </button>
+                      {liveSteps.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setLiveSteps(liveSteps.filter((_, i) => i !== stIdx))}
+                          className="min-h-[30px] px-2 text-[11px] font-semibold rounded-lg border border-red-200 bg-white text-red-600 hover:bg-red-50 whitespace-nowrap"
+                        >
+                          حذف
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <MathLiveInput
+                    value={st.expr}
+                    onFocus={() => onSeekMorphRow(stIdx, liveSteps.length)}
+                    onChange={(val) => {
+                      const next = [...liveSteps];
+                      next[stIdx] = { ...next[stIdx], expr: val };
+                      setLiveSteps(next);
+                    }}
+                    ariaLabel={`معادلة سطر ${stIdx + 1}`}
+                  />
+
+                  <input
+                    type="text"
+                    value={st.propertyLabel || ""}
+                    onFocus={() => onSeekMorphRow(stIdx, liveSteps.length)}
+                    onChange={(e) => {
+                      const next = [...liveSteps];
+                      next[stIdx] = {
+                        ...next[stIdx],
+                        propertyLabel: e.target.value,
+                        note: e.target.value,
+                      };
+                      setLiveSteps(next);
+                    }}
+                    placeholder="الخاصية أو القاعدة المطبّقة (مثال: خاصية التوزيع)"
+                    className="min-h-[38px] px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white"
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={st.accentPart || ""}
+                      onChange={(e) => {
+                        const next = [...liveSteps];
+                        next[stIdx] = { ...next[stIdx], accentPart: e.target.value };
+                        setLiveSteps(next);
+                      }}
+                      placeholder="تمييز بلون (اختياري)"
+                      className="min-h-[36px] px-2.5 py-1 text-xs font-mono-num rounded-xl border border-slate-200 bg-white"
+                    />
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={st.crossOutPart || ""}
+                      onChange={(e) => {
+                        const next = [...liveSteps];
+                        next[stIdx] = { ...next[stIdx], crossOutPart: e.target.value };
+                        setLiveSteps(next);
+                      }}
+                      placeholder="شطب اختصار (اختياري)"
+                      className="min-h-[36px] px-2.5 py-1 text-xs font-mono-num rounded-xl border border-slate-200 bg-white"
+                    />
+                    <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer px-1">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(st.isFinalAnswer)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          const next = liveSteps.map((rowItem, i) => ({
+                            ...rowItem,
+                            isFinalAnswer: checked ? i === stIdx : false,
+                          }));
+                          setLiveSteps(next);
+                        }}
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span>إطار النتيجة النهائية</span>
+                    </label>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         );
@@ -1143,6 +1385,17 @@ export function SlideEditor({
               + إضافة خطوة
             </button>
           </div>
+          {slide.layout === "steps_list" && (
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer py-0.5">
+              <input
+                type="checkbox"
+                checked={Boolean(slide.visualData?.stepQuizMode)}
+                onChange={(e) => updateVisual({ stepQuizMode: e.target.checked })}
+                className="accent-[#0F172A] w-4 h-4"
+              />
+              <span>وضع اختبار تفاعلي: إخفاء الخطوة الأخيرة بعلامة «؟» حتى 70% من المشهد</span>
+            </label>
+          )}
           {(slide.steps || []).map((st, stIdx) => (
             <div key={stIdx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
               <div className="sm:col-span-5">
@@ -1271,6 +1524,7 @@ export function SlideEditor({
           { value: "arc", label: "قوس / زاوية" },
           { value: "rect", label: "مستطيل دوّار" },
           { value: "polygon", label: "مضلع / مثلث" },
+          { value: "right_angle", label: "زاوية قائمة ٩٠°" },
         ];
 
         const COLOR_OPTIONS: { value: DiagramColorRole; label: string }[] = [
@@ -1538,7 +1792,7 @@ export function SlideEditor({
                       </div>
                     )}
                     {fn.fillUnderCurve && (
-                      <div className="flex items-center gap-1.5 font-mono-num" dir="ltr">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono-num" dir="ltr">
                         <span>∫:</span>
                         <input
                           type="number"
@@ -1563,6 +1817,17 @@ export function SlideEditor({
                           }}
                           className="w-16 px-1.5 py-0.5 text-xs rounded border border-slate-200 bg-white"
                         />
+                        <input
+                          type="text"
+                          value={fn.areaToExpr ?? ""}
+                          onChange={(e) => {
+                            const next = [...curves];
+                            next[fIdx] = { ...next[fIdx], areaToExpr: e.target.value };
+                            setDiag({ functions: next });
+                          }}
+                          placeholder="منحنى سفلي: مثل x^2"
+                          className="w-32 px-1.5 py-0.5 text-xs rounded border border-slate-200 bg-white"
+                        />
                       </div>
                     )}
                   </div>
@@ -1572,12 +1837,12 @@ export function SlideEditor({
 
             {/* Geometric Animated Elements */}
             <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-700">
                   الأشكال والعناصر الهندسية المتحركة ({elements.length}/10)
                 </span>
-                <div className="flex items-center gap-1.5">
-                  {(["arrow", "circle", "arc", "polygon"] as AnimatedShapeKind[]).map((k) => (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(["arrow", "circle", "arc", "polygon", "right_angle"] as AnimatedShapeKind[]).map((k) => (
                     <button
                       key={k}
                       type="button"
@@ -1731,9 +1996,9 @@ export function SlideEditor({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
-                    {(el.kind === "arc" || el.kind === "rect" || el.kind === "polygon") && (
+                    {(el.kind === "arc" || el.kind === "rect" || el.kind === "polygon" || el.kind === "right_angle") && (
                       <label className="flex items-center gap-1" dir="ltr">
-                        <span>{el.kind === "arc" ? "زاوية→°" : "دوران→°"}</span>
+                        <span>{el.kind === "arc" || el.kind === "right_angle" ? "زاوية→°" : "دوران→°"}</span>
                         <input
                           type="number"
                           step={15}
@@ -1754,6 +2019,21 @@ export function SlideEditor({
                           }}
                           className="w-16 px-1.5 py-0.5 rounded border border-slate-200 bg-white font-mono-num"
                         />
+                      </label>
+                    )}
+                    {el.kind === "point" && (
+                      <label className="flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(el.openDot)}
+                          onChange={(e) => {
+                            const next = [...elements];
+                            next[eIdx] = { ...next[eIdx], openDot: e.target.checked };
+                            setDiag({ elements: next });
+                          }}
+                          className="accent-[#0F172A] w-3.5 h-3.5"
+                        />
+                        <span>نقطة مفرّغة ○</span>
                       </label>
                     )}
                     <label className="flex items-center gap-1 cursor-pointer">

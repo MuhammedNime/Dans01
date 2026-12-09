@@ -2,12 +2,15 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { computeAnimatedDiagramFrame } from "../engine/animatedDiagram";
 import { getAspectRatioSpec } from "../engine/aspectRatio";
 import { computeLogoPlacement } from "../engine/brandLogoLayout";
-import { localizeMathString } from "../engine/mathNotation";
+import { localizeMathString, measureRichMathTokenX } from "../engine/mathNotation";
+import { isPureArabicText } from "../engine/katexLatex";
+import { computeLiveSolveFrame } from "../engine/liveSolveTimeline";
 import { computeMorphFrame } from "../engine/morphTimeline";
 import {
   computeNarrationCueState,
   matchLabelCue,
   matchStepCue,
+  parseTriangleSideLabel,
   resolveTriangleSideRoles,
 } from "../engine/narrationCue";
 import {
@@ -165,6 +168,9 @@ export function KatexStage({
   const overlay = brand.overlaySettings || {
     showHeader: true,
     showCounter: true,
+    showSlideTitle: true,
+    showKicker: true,
+    slideHeaderAlign: "right" as const,
     showCaptions: true,
     showProgressBar: true,
     transition: "none",
@@ -202,6 +208,7 @@ export function KatexStage({
   const showAnyLogo = overlay.showHeader && (logoCfg.showImage || logoCfg.showName);
   const logoBadgeColor = logoCfg.badgeColor || palette.accent;
   const isVerticalLogo = logoCfg.layoutDirection === "vertical";
+  const swapLogoOrder = Boolean(logoCfg.swapOrder);
 
   const handleLogoPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!onDragLogo) return;
@@ -263,8 +270,27 @@ export function KatexStage({
           }
         : undefined;
 
-  const logoTextColor = logoCfg.backdrop === "pill" ? "#FFFFFF" : palette.ink;
-  const logoSubColor = logoCfg.backdrop === "pill" ? "rgba(255,255,255,0.85)" : palette.muted;
+  const logoTextMode = logoCfg.textColorMode || "auto";
+  const logoTextColor =
+    logoTextMode === "light"
+      ? "#FFFFFF"
+      : logoTextMode === "dark"
+        ? "#0F172A"
+        : logoTextMode === "accent"
+          ? palette.accent
+          : logoCfg.backdrop === "pill"
+            ? "#FFFFFF"
+            : palette.ink;
+  const logoSubColor =
+    logoTextMode === "light"
+      ? "rgba(255,255,255,0.82)"
+      : logoTextMode === "dark"
+        ? "#475569"
+        : logoTextMode === "accent"
+          ? palette.muted
+          : logoCfg.backdrop === "pill"
+            ? "rgba(255,255,255,0.85)"
+            : palette.muted;
 
   return (
     <div ref={containerRef} dir="ltr" className="absolute inset-0 overflow-hidden select-none">
@@ -297,60 +323,98 @@ export function KatexStage({
             transformOrigin: "center center",
           }}
         >
-        {/* Top-Right Counter, Kicker & Title */}
-        <div
-          style={{
-            position: "absolute",
-            right: `${spec.headerRight}px`,
-            top: `${spec.headerTop}px`,
-            maxWidth: `${spec.headerMaxWidth}px`,
-            transform: `scale(${spec.headerScale})`,
-            transformOrigin: "top right",
-          }}
-          className="flex flex-col items-end text-right"
-        >
-          {overlay.showCounter && (
+        {/* Configurable Counter, Kicker & Title (right / center / left) */}
+        {(() => {
+          const showCounter = overlay.showCounter !== false;
+          const showKicker = overlay.showKicker !== false;
+          const showSlideTitle = overlay.showSlideTitle !== false;
+          const headerAlign = overlay.slideHeaderAlign || "right";
+          if (!showCounter && !(showKicker && slide.kicker) && !(showSlideTitle && slide.title)) {
+            return null;
+          }
+          const headerPositionStyle =
+            headerAlign === "center"
+              ? {
+                  left: "50%",
+                  top: `${spec.headerTop}px`,
+                  maxWidth: `${spec.headerMaxWidth}px`,
+                  transform: `translateX(-50%) scale(${spec.headerScale})`,
+                  transformOrigin: "top center",
+                }
+              : headerAlign === "left"
+                ? {
+                    left: `${spec.headerRight}px`,
+                    top: `${spec.headerTop}px`,
+                    maxWidth: `${spec.headerMaxWidth}px`,
+                    transform: `scale(${spec.headerScale})`,
+                    transformOrigin: "top left",
+                  }
+                : {
+                    right: `${spec.headerRight}px`,
+                    top: `${spec.headerTop}px`,
+                    maxWidth: `${spec.headerMaxWidth}px`,
+                    transform: `scale(${spec.headerScale})`,
+                    transformOrigin: "top right",
+                  };
+          const headerAlignClass =
+            headerAlign === "center"
+              ? "items-center text-center"
+              : headerAlign === "left"
+                ? "items-start text-left"
+                : "items-end text-right";
+
+          return (
             <div
               style={{
-                fontSize: "26px",
-                color: palette.muted,
-                fontFamily: "var(--font-mono)",
-                marginBottom: "18px",
+                position: "absolute",
+                ...headerPositionStyle,
               }}
-              className="font-semibold"
+              className={`flex flex-col ${headerAlignClass}`}
             >
-              {String(slideIndex + 1).padStart(2, "0")} / {String(totalSlides).padStart(2, "0")}
+              {showCounter && (
+                <div
+                  style={{
+                    fontSize: "26px",
+                    color: palette.muted,
+                    fontFamily: "var(--font-mono)",
+                    marginBottom: "18px",
+                  }}
+                  className="font-semibold"
+                >
+                  {String(slideIndex + 1).padStart(2, "0")} / {String(totalSlides).padStart(2, "0")}
+                </div>
+              )}
+              {showKicker && slide.kicker && (
+                <div
+                  dir="rtl"
+                  style={{
+                    fontSize: "30px",
+                    color: palette.muted,
+                    fontFamily: "var(--font-sans)",
+                    marginBottom: "10px",
+                  }}
+                  className="font-semibold"
+                >
+                  {slide.kicker}
+                </div>
+              )}
+              {showSlideTitle && slide.title && (
+                <div
+                  dir="rtl"
+                  style={{
+                    fontSize: "52px",
+                    color: palette.ink,
+                    fontFamily: "var(--font-display)",
+                    lineHeight: 1.2,
+                  }}
+                  className="font-extrabold"
+                >
+                  {slide.title}
+                </div>
+              )}
             </div>
-          )}
-          {slide.kicker && (
-            <div
-              dir="rtl"
-              style={{
-                fontSize: "30px",
-                color: palette.muted,
-                fontFamily: "var(--font-sans)",
-                marginBottom: "10px",
-              }}
-              className="font-semibold"
-            >
-              {slide.kicker}
-            </div>
-          )}
-          {slide.title && (
-            <div
-              dir="rtl"
-              style={{
-                fontSize: "52px",
-                color: palette.ink,
-                fontFamily: "var(--font-display)",
-                lineHeight: 1.2,
-              }}
-              className="font-extrabold"
-            >
-              {slide.title}
-            </div>
-          )}
-        </div>
+          );
+        })()}
 
         {/* Central Motion Stage (scaled uniformly from 1080x1920 virtual layout) */}
         <div
@@ -1044,7 +1108,15 @@ export function KatexStage({
           })()}
 
           {slide.layout === "equation_morph" && (() => {
-            const m = computeMorphFrame(slide, slideElapsedSec, duration, 540, stageCenterY);
+            const m = computeMorphFrame(
+              slide,
+              slideElapsedSec,
+              duration,
+              540,
+              stageCenterY,
+              (expr, tok, fSize, cx, maxW) => measureRichMathTokenX(expr, tok, fSize, cx, maxW, notationMode)
+            );
+            const quizMasked = Boolean(slide.visualData?.stepQuizMode) && progress < 0.7;
             const arrowAngle = Math.atan2(m.endY - m.ctrlY, m.endX - m.ctrlX);
             const arrowSize = 18;
             const ax1 = m.endX - arrowSize * Math.cos(arrowAngle - Math.PI / 6);
@@ -1199,19 +1271,24 @@ export function KatexStage({
                       }}
                       className="flex items-center justify-center overflow-hidden"
                     >
-                      <KatexMath
-                        expr={row.stage.expr}
-                        notationMode={notationMode}
-                        accentPart={row.highlightToken}
-                        crossOutPart={row.crossToken}
-                        accentColor={palette.accent}
-                        crossActive={row.crossActive}
-                        displayMode={false}
-                        fontSizePx={row.fontSizePx}
-                        maxWidthPx={830}
-                        maxHeightPx={Math.max(46, row.height - 18)}
-                        color={row.isFinalAnswer ? palette.accent : palette.ink}
-                      />
+                      {(() => {
+                        const hideRowForQuiz = quizMasked && row.index === m.stages.length - 1;
+                        return (
+                          <KatexMath
+                            expr={hideRowForQuiz ? "؟" : row.stage.expr}
+                            notationMode={notationMode}
+                            accentPart={hideRowForQuiz ? undefined : row.highlightToken}
+                            crossOutPart={hideRowForQuiz ? undefined : row.crossToken}
+                            accentColor={palette.accent}
+                            crossActive={row.crossActive && !hideRowForQuiz}
+                            displayMode={false}
+                            fontSizePx={row.fontSizePx}
+                            maxWidthPx={830}
+                            maxHeightPx={Math.max(46, row.height - 18)}
+                            color={row.isFinalAnswer || hideRowForQuiz ? palette.accent : palette.ink}
+                          />
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -1320,6 +1397,355 @@ export function KatexStage({
             );
           })()}
 
+          {slide.layout === "live_solve" && (() => {
+            const m = computeLiveSolveFrame(slide, slideElapsedSec, duration);
+            const activeRow = m.rows[m.activeStepIndex];
+            const isLightBoard = slide.theme === "light";
+            const sheetSurface = isLightBoard ? "rgba(255,255,255,0.92)" : palette.cardBg;
+            const rulingColor = isLightBoard ? "rgba(15, 23, 42, 0.06)" : "rgba(255, 255, 255, 0.07)";
+            const ruleStep = 58;
+            const rulingLines: number[] = [];
+            for (let y = 52; y < m.sheetHeight + 520; y += ruleStep) {
+              rulingLines.push(y);
+            }
+
+            return (
+              <>
+                {/* Pinned Original Question Box */}
+                <div
+                  style={{
+                    position: "absolute",
+                    left: "72px",
+                    right: "72px",
+                    top: `${m.questionTop}px`,
+                    height: `${m.questionHeight}px`,
+                    backgroundColor: palette.cardBg,
+                    border: `2px solid ${palette.cardBorder}`,
+                    borderRadius: "24px",
+                    opacity: m.questionRevealP,
+                    transform: `translateY(${(1 - m.questionRevealP) * 14}px)`,
+                    padding: "14px 32px",
+                  }}
+                  className="flex flex-col items-center justify-center gap-2 overflow-hidden"
+                >
+                  <div
+                    dir="rtl"
+                    style={{
+                      position: "absolute",
+                      top: "12px",
+                      right: "22px",
+                      fontSize: "20px",
+                      color: palette.accent,
+                      fontFamily: "var(--font-sans)",
+                    }}
+                    className="font-extrabold tracking-tight"
+                  >
+                    السؤال
+                  </div>
+                  <div className="flex items-center justify-center pt-2">
+                    <KatexMath
+                      expr={m.question}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                      fontSizePx={54}
+                      maxWidthPx={760}
+                      maxHeightPx={96}
+                      color={palette.ink}
+                      displayMode={false}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      width: `${Math.round(460 * m.questionUnderlineP)}px`,
+                      height: "4px",
+                      borderRadius: "9999px",
+                      backgroundColor: palette.accent,
+                      opacity: 0.78,
+                    }}
+                  />
+                </div>
+
+                {/* Live Handwritten Solving Sheet */}
+                <div
+                  style={{
+                    position: "absolute",
+                    left: "72px",
+                    right: "72px",
+                    top: `${m.sheetTop}px`,
+                    height: `${m.sheetHeight}px`,
+                    backgroundColor: sheetSurface,
+                    border: `2px solid ${palette.cardBorder}`,
+                    borderRadius: "28px",
+                    overflow: "hidden",
+                  }}
+                >
+                  {/* Scrolling Inner Sheet */}
+                  <div
+                    style={{
+                      position: "relative",
+                      width: "100%",
+                      height: "100%",
+                      transform: `translateY(-${m.scrollOffsetY}px)`,
+                    }}
+                  >
+                    {/* Faint Notebook / Chalkboard Ruling Lines */}
+                    {rulingLines.map((ry, rIdx) => (
+                      <div
+                        key={rIdx}
+                        style={{
+                          position: "absolute",
+                          left: "28px",
+                          right: "28px",
+                          top: `${ry}px`,
+                          height: "1.5px",
+                          backgroundColor: rulingColor,
+                        }}
+                      />
+                    ))}
+
+                    {m.rows.map((row) => {
+                      if (!row.started || row.rowOpacity <= 0.01) return null;
+                      const localizedExpr = localizeMathString(row.step.expr, notationMode);
+                      const isRtlExpr = isPureArabicText(localizedExpr);
+                      const propText = (row.step.propertyLabel || row.step.note || "").trim();
+                      const relTop = row.topY - m.sheetTop;
+                      const relExprTop = row.exprCenterY - row.topY;
+                      const relPropTop = row.propertyY - row.topY;
+                      const penXPercent = isRtlExpr ? (1 - row.writeP) * 100 : row.writeP * 100;
+                      const clipPath = isRtlExpr
+                        ? `inset(-12px 0px -12px ${(1 - row.writeP) * 100}%)`
+                        : `inset(-12px ${(1 - row.writeP) * 100}% -12px 0px)`;
+                      const boxW = 796;
+                      const boxH = row.height - 12;
+                      const perimeter = 2 * (boxW + boxH);
+
+                      return (
+                        <div
+                          key={row.index}
+                          style={{
+                            position: "absolute",
+                            left: "20px",
+                            right: "20px",
+                            top: `${relTop}px`,
+                            height: `${row.height}px`,
+                            opacity: row.rowOpacity,
+                          }}
+                        >
+                          {/* Subtle active row highlight */}
+                          {row.isActive && !row.isFinalAnswer && (
+                            <div
+                              style={{
+                                position: "absolute",
+                                inset: "4px 6px",
+                                borderRadius: "20px",
+                                backgroundColor: palette.accentSoft,
+                                opacity: 0.45,
+                              }}
+                            />
+                          )}
+
+                          {/* Final Answer Animated Frame */}
+                          {row.isFinalAnswer && row.finalBoxP > 0.02 && (
+                            <>
+                              <div
+                                style={{
+                                  position: "absolute",
+                                  inset: "4px 6px",
+                                  borderRadius: "22px",
+                                  backgroundColor: palette.accentSoft,
+                                  opacity: 0.55 * row.finalBoxP,
+                                }}
+                              />
+                              <svg
+                                width="100%"
+                                height="100%"
+                                viewBox={`0 0 ${boxW} ${boxH}`}
+                                style={{ position: "absolute", inset: "4px 6px", width: "calc(100% - 12px)", height: "calc(100% - 8px)", overflow: "visible" }}
+                              >
+                                <rect
+                                  x="2"
+                                  y="2"
+                                  width={boxW - 4}
+                                  height={boxH - 4}
+                                  rx="20"
+                                  fill="none"
+                                  stroke={palette.accent}
+                                  strokeWidth="4"
+                                  strokeDasharray={perimeter}
+                                  strokeDashoffset={perimeter * (1 - row.finalBoxP)}
+                                />
+                              </svg>
+                              <div
+                                dir="rtl"
+                                style={{
+                                  position: "absolute",
+                                  top: "12px",
+                                  left: "24px",
+                                  fontSize: "20px",
+                                  color: palette.accent,
+                                  fontFamily: "var(--font-sans)",
+                                  opacity: row.finalBoxP,
+                                }}
+                                className="font-extrabold"
+                              >
+                                ✓ النتيجة
+                              </div>
+                            </>
+                          )}
+
+                          {/* Step Number Badge on Right */}
+                          <div
+                            style={{
+                              position: "absolute",
+                              right: "16px",
+                              top: `${relExprTop - 21}px`,
+                              width: "42px",
+                              height: "42px",
+                              borderRadius: "12px",
+                              backgroundColor:
+                                row.isActive || row.isFinalAnswer ? palette.accent : palette.accentSoft,
+                              color: row.isActive || row.isFinalAnswer ? "#FFFFFF" : palette.accent,
+                              fontFamily: "var(--font-mono)",
+                              fontSize: "22px",
+                            }}
+                            className="flex items-center justify-center font-extrabold"
+                          >
+                            {row.index + 1}
+                          </div>
+
+                          {/* Centered Writing Area with Progressive Clip & Moving Pen Nib */}
+                          <div
+                            style={{
+                              position: "absolute",
+                              left: "36px",
+                              right: "76px",
+                              top: `${relExprTop - 44}px`,
+                              height: "88px",
+                            }}
+                            className="flex items-center justify-center"
+                          >
+                            <div className="relative inline-flex items-center justify-center">
+                              <div style={{ clipPath }}>
+                                <KatexMath
+                                  expr={row.step.expr}
+                                  notationMode={notationMode}
+                                  accentPart={row.step.accentPart}
+                                  crossOutPart={row.step.crossOutPart}
+                                  accentColor={palette.accent}
+                                  crossActive={row.crossP > 0.35}
+                                  fontSizePx={row.exprFontSize}
+                                  maxWidthPx={680}
+                                  maxHeightPx={Math.round(row.height * 0.56)}
+                                  color={row.isFinalAnswer ? palette.accent : palette.ink}
+                                  displayMode={false}
+                                />
+                              </div>
+
+                              {/* Animated Pen / Chalk Nib Following Live Stroke Front */}
+                              {row.penActive && (
+                                <div
+                                  style={{
+                                    position: "absolute",
+                                    left: `${penXPercent}%`,
+                                    top: "50%",
+                                    transform: `translate(-4px, calc(-100% + ${row.penBobY}px))`,
+                                    pointerEvents: "none",
+                                  }}
+                                >
+                                  {/* Glowing Ink Drop at Nib Tip */}
+                                  <div
+                                    style={{
+                                      position: "absolute",
+                                      left: "-4px",
+                                      bottom: "-5px",
+                                      width: "12px",
+                                      height: "12px",
+                                      borderRadius: "9999px",
+                                      backgroundColor: palette.accent,
+                                      boxShadow: `0 0 14px ${palette.accent}`,
+                                    }}
+                                  />
+                                  {/* Sleek Tilted Pen / Chalk Silhouette */}
+                                  <svg width="46" height="54" viewBox="0 0 46 54" fill="none">
+                                    <path
+                                      d="M4 50 L14 34 L36 6 C38 3 42 4 43 7 C44 9 43 12 41 14 L19 40 Z"
+                                      fill={isLightBoard ? "#0F172A" : "#F8FAFC"}
+                                      stroke={palette.accent}
+                                      strokeWidth="2.5"
+                                      strokeLinejoin="round"
+                                    />
+                                    <path d="M4 50 L14 34 L19 40 Z" fill={palette.accent} />
+                                  </svg>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Applied Mathematical Property / Rule Tag */}
+                          {propText && row.propertyP > 0.02 && (
+                            <div
+                              dir="rtl"
+                              style={{
+                                position: "absolute",
+                                left: "36px",
+                                right: "76px",
+                                top: `${relPropTop - 20}px`,
+                                opacity: row.propertyP,
+                                transform: `translateY(${(1 - row.propertyP) * 8}px)`,
+                              }}
+                              className="flex items-center justify-center"
+                            >
+                              <div
+                                style={{
+                                  fontSize: "23px",
+                                  color: row.isActive || row.isFinalAnswer ? palette.accent : palette.muted,
+                                  fontFamily: "var(--font-sans)",
+                                  backgroundColor:
+                                    row.isActive || row.isFinalAnswer ? palette.accentSoft : "transparent",
+                                  border: `1.5px solid ${
+                                    row.isActive || row.isFinalAnswer ? palette.accent : palette.cardBorder
+                                  }`,
+                                  borderRadius: "9999px",
+                                  padding: "3px 18px",
+                                }}
+                                className="font-bold truncate max-w-[660px]"
+                              >
+                                {propText}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Bottom Active Property / Step Caption Pill */}
+                {m.activeNoteText && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${m.sheetBottom + 18}px`,
+                    }}
+                    className="flex justify-center"
+                  >
+                    <StagePill
+                      text={m.activeNoteText}
+                      bgColor={activeRow?.isFinalAnswer ? palette.badgeBg : palette.accentSoft}
+                      textColor={activeRow?.isFinalAnswer ? palette.badgeText : palette.accent}
+                      borderColor={palette.accent}
+                      fontSize={29}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
           {slide.layout === "steps_list" && (
             <>
               <div
@@ -1350,6 +1776,7 @@ export function KatexStage({
                 const stepEnter = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - stepDelay) / 0.45)));
                 const ry = stageCenterY - 183 + idx * 165 + (1 - stepEnter) * 24;
                 const isLast = idx === (slide.steps?.length || 1) - 1;
+                const hideStepForQuiz = Boolean(slide.visualData?.stepQuizMode) && isLast && progress < 0.7;
                 const stepPulse = matchStepCue(step.note, step.expr, cueState);
                 const isSpokenActive = stepPulse > 0.16;
                 return (
@@ -1385,7 +1812,7 @@ export function KatexStage({
                     />
                     <div className="flex-1 flex items-center justify-center overflow-hidden pl-2">
                       <KatexMath
-                        expr={step.expr}
+                        expr={hideStepForQuiz ? "؟" : step.expr}
                         notationMode={notationMode}
                         accentColor={palette.accent}
                         fontSizePx={40}
@@ -1405,7 +1832,7 @@ export function KatexStage({
                       }}
                       className="font-semibold text-right shrink-0 line-clamp-2 overflow-hidden"
                     >
-                      {step.note}
+                      {hideStepForQuiz ? "فكّر بالنتيجة النهائية..." : step.note}
                     </div>
                     <div
                       style={{
@@ -2084,12 +2511,12 @@ export function KatexStage({
 
           {slide.layout === "right_triangle" && (() => {
             const vd = slide.visualData || {};
-            const ax = 330;
-            const ay = stageCenterY - 220;
-            const bx = 330;
-            const by = stageCenterY + 130;
+            const ax = 340;
+            const ay = stageCenterY - 300;
+            const bx = 340;
+            const by = stageCenterY + 20;
             const cxPt = 770;
-            const cyPt = stageCenterY + 130;
+            const cyPt = stageCenterY + 20;
             const drawP = easeOutCubic(Math.min(1, slideElapsedSec / 0.85));
 
             const triCx = (ax + bx + cxPt) / 3;
@@ -2104,7 +2531,7 @@ export function KatexStage({
             const vectorPulse = Math.max(cueState.cues.vector, sideAPulse * 0.65, sideBPulse * 0.65, sideCPulse * 0.65);
 
             const maxCue = Math.max(sideAPulse, sideBPulse, sideCPulse, anglePulse, circlePulse);
-            const triScale = 1 + 0.024 * Math.sin(slideElapsedSec * 2.2) + 0.036 * Math.max(maxCue, liveVoicePulse * 0.4);
+            const triScale = 1 + 0.015 * Math.sin(slideElapsedSec * 2.2) + 0.024 * Math.max(maxCue, liveVoicePulse * 0.4);
 
             // Progressive edge endpoints
             const p1t = Math.min(1, drawP * 2);
@@ -2118,15 +2545,19 @@ export function KatexStage({
             const circDraw = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.14) / 0.35)));
             const rodDraw = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.28) / 0.35)));
 
-            // Acute angle theta arc geometry
+            // Acute angle theta arc geometry (keep start/end in same continuous radian branch so thetaMid stays inside wedge)
             const thetaCx = roles.acuteVertex === "bottom_right" ? cxPt : ax;
             const thetaCy = roles.acuteVertex === "bottom_right" ? cyPt : ay;
             const thetaStartRad = roles.acuteVertex === "bottom_right" ? Math.PI : Math.PI / 2;
-            const thetaEndRad =
+            const rawEndRad =
               roles.acuteVertex === "bottom_right"
                 ? Math.atan2(ay - cyPt, ax - cxPt)
                 : Math.atan2(cyPt - ay, cxPt - ax);
-            const thetaR = 64 + 16 * anglePulse;
+            const thetaEndRad =
+              roles.acuteVertex === "bottom_right" && rawEndRad < 0
+                ? rawEndRad + Math.PI * 2
+                : rawEndRad;
+            const thetaR = 64 + 14 * anglePulse;
             const tSx = thetaCx + thetaR * Math.cos(thetaStartRad);
             const tSy = thetaCy + thetaR * Math.sin(thetaStartRad);
             const tEx = thetaCx + thetaR * Math.cos(thetaEndRad);
@@ -2138,6 +2569,10 @@ export function KatexStage({
             const sideARoleLabel = roles.sideARole === "opposite" ? "المقابل" : "المجاور";
             const sideBRoleLabel = roles.sideBRole === "opposite" ? "المقابل" : "المجاور";
             const sideCRoleLabel = "الوتر";
+
+            const parsedA = parseTriangleSideLabel(vd.sideA, "a", sideARoleLabel);
+            const parsedB = parseTriangleSideLabel(vd.sideB, "b", sideBRoleLabel);
+            const parsedC = parseTriangleSideLabel(vd.sideC, "?", sideCRoleLabel);
 
             // Helper to render each edge + glowing aura + elongating measurement rod
             const renderSideEdge = (
@@ -2160,12 +2595,12 @@ export function KatexStage({
               const uy = dy / len;
               const ex = x1 + dx * t;
               const ey = y1 + dy * t;
-              const extendPx = 18 * pulse;
+              const extendPx = 14 * pulse;
               const sxExt = x1 - ux * extendPx;
               const syExt = y1 - uy * extendPx;
               const exExt = ex + ux * extendPx;
               const eyExt = ey + uy * extendPx;
-              const rodOffset = 18 + 10 * pulse;
+              const rodOffset = 16 + 8 * pulse;
               const rx1 = sxExt + outNormalX * rodOffset;
               const ry1 = syExt + outNormalY * rodOffset;
               const rx2 = exExt + outNormalX * rodOffset;
@@ -2182,9 +2617,9 @@ export function KatexStage({
                       x2={exExt}
                       y2={eyExt}
                       stroke={glowColor}
-                      strokeWidth={14 + 20 * pulse}
+                      strokeWidth={14 + 18 * pulse}
                       strokeLinecap="round"
-                      opacity={0.42 * pulse}
+                      opacity={0.38 * pulse}
                     />
                   )}
                   <line
@@ -2193,7 +2628,7 @@ export function KatexStage({
                     x2={pulse > 0.12 ? exExt : ex}
                     y2={pulse > 0.12 ? eyExt : ey}
                     stroke={activeColor}
-                    strokeWidth={10 + 7 * pulse}
+                    strokeWidth={10 + 6 * pulse}
                     strokeLinecap="round"
                   />
                   {pulse > 0.14 && t > 0.8 && (
@@ -2216,15 +2651,18 @@ export function KatexStage({
               );
             };
 
-            const sideALabelStr = vd.sideA || "a";
-            const sideBLabelStr = vd.sideB || "b";
-            const sideCLabelStr = vd.sideC || "?";
+            const sideCardSurface = (pulse: number) => ({
+              backgroundColor: pulse > 0.18 ? "rgba(245, 158, 11, 0.16)" : palette.cardBg,
+              border: pulse > 0.18 ? `2.5px solid ${glowColor}` : `1.5px solid ${palette.cardBorder}`,
+              borderRadius: "18px",
+              boxShadow: pulse > 0.18 ? "0 6px 18px rgba(245, 158, 11, 0.16)" : "0 4px 12px rgba(15, 23, 42, 0.06)",
+            });
 
             return (
               <>
                 <svg width="1080" height="1920" className="absolute inset-0">
                   <g transform={`translate(${triCx}, ${triCy}) scale(${triScale}) translate(${-triCx}, ${-triCy})`}>
-                    {/* Auxiliary Thales circumcircle ("ينضاف لو دائرة") */}
+                    {/* Auxiliary Thales circumcircle */}
                     {circDraw > 0.02 && (
                       <g>
                         {circlePulse > 0.08 && (
@@ -2235,7 +2673,7 @@ export function KatexStage({
                             fill="none"
                             stroke={glowColor}
                             strokeWidth={12 * circlePulse}
-                            opacity={0.35 * circlePulse}
+                            opacity={0.32 * circlePulse}
                           />
                         )}
                         <circle
@@ -2243,13 +2681,13 @@ export function KatexStage({
                           cy={hypMidY}
                           r={hypR}
                           fill={circlePulse > 0.15 ? glowColor : "none"}
-                          fillOpacity={circlePulse > 0.15 ? 0.07 * circlePulse : 0}
+                          fillOpacity={circlePulse > 0.15 ? 0.06 * circlePulse : 0}
                           stroke={circlePulse > 0.2 ? glowColor : palette.muted}
-                          strokeWidth={circlePulse > 0.2 ? 4.5 : 2.5}
-                          strokeDasharray={circDraw < 0.99 ? "1" : "12 9"}
+                          strokeWidth={circlePulse > 0.2 ? 4 : 2}
+                          strokeDasharray={circDraw < 0.99 ? "1" : "10 10"}
                           pathLength={circDraw < 0.99 ? 1 : undefined}
                           strokeDashoffset={circDraw < 0.99 ? 1 - circDraw : undefined}
-                          opacity={0.26 + 0.62 * circlePulse}
+                          opacity={0.18 + 0.58 * circlePulse}
                         />
                       </g>
                     )}
@@ -2259,13 +2697,13 @@ export function KatexStage({
                       <polygon
                         points={`${ax},${ay} ${bx},${by} ${cxPt},${cyPt}`}
                         fill={palette.accent}
-                        fillOpacity={0.08 + 0.08 * liveVoicePulse}
+                        fillOpacity={0.08 + 0.06 * liveVoicePulse}
                       />
                     )}
 
-                    {/* Auxiliary radius/median rod from hypotenuse center to right angle ("ينضاف لو عود") */}
+                    {/* Auxiliary median/radius rod from hypotenuse center to right angle */}
                     {rodDraw > 0.02 && (
-                      <g opacity={0.35 + 0.65 * Math.max(vectorPulse, circlePulse)}>
+                      <g opacity={0.28 + 0.65 * Math.max(vectorPulse, circlePulse)}>
                         {vectorPulse > 0.15 && (
                           <line
                             x1={hypMidX}
@@ -2275,7 +2713,7 @@ export function KatexStage({
                             stroke={glowColor}
                             strokeWidth={12 * vectorPulse}
                             strokeLinecap="round"
-                            opacity={0.38 * vectorPulse}
+                            opacity={0.35 * vectorPulse}
                           />
                         )}
                         <line
@@ -2305,7 +2743,7 @@ export function KatexStage({
                         <path
                           d={`M ${thetaCx} ${thetaCy} L ${tSx} ${tSy} A ${thetaR} ${thetaR} 0 0 ${thetaSweep} ${tEx} ${tEy} Z`}
                           fill={anglePulse > 0.2 ? glowColor : palette.accent}
-                          fillOpacity={0.18 + 0.26 * anglePulse}
+                          fillOpacity={0.18 + 0.24 * anglePulse}
                         />
                         <path
                           d={`M ${tSx} ${tSy} A ${thetaR} ${thetaR} 0 0 ${thetaSweep} ${tEx} ${tEy}`}
@@ -2316,10 +2754,10 @@ export function KatexStage({
                         />
                         <text
                           x={thetaCx + (thetaR + 28) * Math.cos(thetaMid)}
-                          y={thetaCy + (thetaR + 28) * Math.sin(thetaMid) + 9}
+                          y={thetaCy + (thetaR + 28) * Math.sin(thetaMid) + 10}
                           textAnchor="middle"
                           fill={anglePulse > 0.2 ? glowColor : palette.accent}
-                          fontSize={anglePulse > 0.2 ? "36" : "28"}
+                          fontSize={anglePulse > 0.2 ? "38" : "32"}
                           fontFamily="var(--font-mono)"
                           fontWeight="800"
                         >
@@ -2352,120 +2790,125 @@ export function KatexStage({
                       p3t,
                       sideCPulse,
                       palette.accent,
-                      0.62,
-                      -0.78
+                      0.60,
+                      -0.80
                     )}
                   </g>
                 </svg>
 
-                {/* Side Labels in KaTeX with Voice-Synced Highlight Pill */}
+                {/* Side A Label Card (left vertical leg) */}
                 <div
                   style={{
                     position: "absolute",
-                    left: `${bx - 165}px`,
-                    top: `${(ay + by) / 2 - 52}px`,
-                    width: "130px",
-                    minHeight: "94px",
-                    transform: `scale(${1 + 0.16 * sideAPulse})`,
-                    backgroundColor: sideAPulse > 0.18 ? "rgba(245, 158, 11, 0.16)" : "transparent",
-                    border: sideAPulse > 0.18 ? `2.5px solid ${glowColor}` : "2.5px solid transparent",
-                    borderRadius: "20px",
+                    left: "94px",
+                    top: `${(ay + by) / 2 - 46}px`,
+                    width: "196px",
+                    height: "92px",
+                    transform: `scale(${1 + 0.12 * sideAPulse})`,
                     transition: "transform 90ms ease-out",
+                    ...sideCardSurface(sideAPulse),
                   }}
-                  className="flex flex-col items-center justify-center gap-0.5 px-1"
+                  className="flex flex-col items-center justify-center gap-0.5 px-2.5 overflow-hidden"
                 >
                   <KatexMath
-                    expr={sideALabelStr}
+                    expr={parsedA.expr}
                     notationMode={notationMode}
-                    fontSizePx={52}
+                    fontSizePx={46}
+                    maxWidthPx={168}
+                    noWrap
                     color={sideAPulse > 0.22 ? glowColor : palette.ink}
                     displayMode={false}
                   />
-                  {!/مقابل|مجاور/.test(sideALabelStr) && (
+                  {parsedA.roleLabel && (
                     <span
                       dir="rtl"
                       style={{
-                        fontSize: "20px",
+                        fontSize: "19px",
+                        lineHeight: 1.15,
                         color: sideAPulse > 0.2 ? glowColor : palette.muted,
                         fontFamily: "var(--font-sans)",
                       }}
-                      className="font-extrabold"
+                      className="font-extrabold whitespace-nowrap"
                     >
-                      {sideARoleLabel}
+                      {parsedA.roleLabel}
                     </span>
                   )}
                 </div>
 
+                {/* Side B Label Card (bottom horizontal leg) */}
                 <div
                   style={{
                     position: "absolute",
-                    left: `${(bx + cxPt) / 2 - 80}px`,
-                    top: `${by + 24}px`,
-                    width: "160px",
-                    minHeight: "94px",
-                    transform: `scale(${1 + 0.16 * sideBPulse})`,
-                    backgroundColor: sideBPulse > 0.18 ? "rgba(245, 158, 11, 0.16)" : "transparent",
-                    border: sideBPulse > 0.18 ? `2.5px solid ${glowColor}` : "2.5px solid transparent",
-                    borderRadius: "20px",
+                    left: `${(bx + cxPt) / 2 - 98}px`,
+                    top: `${by + 28}px`,
+                    width: "196px",
+                    height: "92px",
+                    transform: `scale(${1 + 0.12 * sideBPulse})`,
                     transition: "transform 90ms ease-out",
+                    ...sideCardSurface(sideBPulse),
                   }}
-                  className="flex flex-col items-center justify-center gap-0.5 px-1"
+                  className="flex flex-col items-center justify-center gap-0.5 px-2.5 overflow-hidden"
                 >
                   <KatexMath
-                    expr={sideBLabelStr}
+                    expr={parsedB.expr}
                     notationMode={notationMode}
-                    fontSizePx={52}
+                    fontSizePx={46}
+                    maxWidthPx={168}
+                    noWrap
                     color={sideBPulse > 0.22 ? glowColor : palette.ink}
                     displayMode={false}
                   />
-                  {!/مقابل|مجاور/.test(sideBLabelStr) && (
+                  {parsedB.roleLabel && (
                     <span
                       dir="rtl"
                       style={{
-                        fontSize: "20px",
+                        fontSize: "19px",
+                        lineHeight: 1.15,
                         color: sideBPulse > 0.2 ? glowColor : palette.muted,
                         fontFamily: "var(--font-sans)",
                       }}
-                      className="font-extrabold"
+                      className="font-extrabold whitespace-nowrap"
                     >
-                      {sideBRoleLabel}
+                      {parsedB.roleLabel}
                     </span>
                   )}
                 </div>
 
+                {/* Side C Label Card (hypotenuse, safely offset along outward normal) */}
                 <div
                   style={{
                     position: "absolute",
-                    left: `${(ax + cxPt) / 2 + 12}px`,
-                    top: `${(ay + cyPt) / 2 - 96}px`,
-                    width: "145px",
-                    minHeight: "94px",
-                    transform: `scale(${1 + 0.16 * sideCPulse})`,
-                    backgroundColor: sideCPulse > 0.18 ? "rgba(245, 158, 11, 0.18)" : "transparent",
-                    border: sideCPulse > 0.18 ? `2.5px solid ${glowColor}` : "2.5px solid transparent",
-                    borderRadius: "20px",
+                    left: "552px",
+                    top: `${hypMidY - 148}px`,
+                    width: "196px",
+                    height: "92px",
+                    transform: `scale(${1 + 0.12 * sideCPulse})`,
                     transition: "transform 90ms ease-out",
+                    ...sideCardSurface(sideCPulse),
                   }}
-                  className="flex flex-col items-center justify-center gap-0.5 px-1"
+                  className="flex flex-col items-center justify-center gap-0.5 px-2.5 overflow-hidden"
                 >
                   <KatexMath
-                    expr={sideCLabelStr}
+                    expr={parsedC.expr}
                     notationMode={notationMode}
-                    fontSizePx={56}
+                    fontSizePx={48}
+                    maxWidthPx={168}
+                    noWrap
                     color={sideCPulse > 0.22 ? glowColor : palette.accent}
                     displayMode={false}
                   />
-                  {!/وتر/.test(sideCLabelStr) && (
+                  {parsedC.roleLabel && (
                     <span
                       dir="rtl"
                       style={{
-                        fontSize: "20px",
+                        fontSize: "19px",
+                        lineHeight: 1.15,
                         color: sideCPulse > 0.2 ? glowColor : palette.accent,
                         fontFamily: "var(--font-sans)",
                       }}
-                      className="font-extrabold"
+                      className="font-extrabold whitespace-nowrap"
                     >
-                      {sideCRoleLabel}
+                      {parsedC.roleLabel}
                     </span>
                   )}
                 </div>
@@ -2475,7 +2918,7 @@ export function KatexStage({
                     position: "absolute",
                     left: "80px",
                     right: "80px",
-                    top: `${stageCenterY + 230}px`,
+                    top: `${stageCenterY + 185}px`,
                     height: "115px",
                   }}
                   className="flex items-center justify-center"
@@ -2497,7 +2940,7 @@ export function KatexStage({
                       position: "absolute",
                       left: 0,
                       right: 0,
-                      top: `${stageCenterY + 355}px`,
+                      top: `${stageCenterY + 322}px`,
                     }}
                     className="flex justify-center"
                   >
@@ -3559,13 +4002,53 @@ export function KatexStage({
                               strokeDashoffset={sh.drawFraction < 0.999 ? 1 - sh.drawFraction : undefined}
                             />
                           );
+                        } else if (sh.kind === "right_angle") {
+                          const sz = Math.max(18, Math.min(48, Math.abs(sh.widthPx) || 26));
+                          const rotDeg = (sh.rotationRad * 180) / Math.PI;
+                          labelPos = { x: sh.px + sz * 0.75, y: sh.py - sz * 0.75 };
+                          shapeEl = (
+                            <g transform={`translate(${sh.px}, ${sh.py}) rotate(${rotDeg})`}>
+                              {sh.fill && (
+                                <rect
+                                  x={0}
+                                  y={-sz}
+                                  width={sz}
+                                  height={sz}
+                                  fill={activeCol}
+                                  fillOpacity={sh.fillOpacity ?? 0.2}
+                                />
+                              )}
+                              <polyline
+                                points={`0,${-sz} ${sz},${-sz} ${sz},0`}
+                                fill="none"
+                                stroke={activeCol}
+                                strokeWidth={4.5 + 3.5 * shapePulse}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeDasharray={dashAttr}
+                              />
+                            </g>
+                          );
                         } else if (sh.kind === "point") {
                           labelPos = { x: sh.px + 22, y: sh.py - 18 };
                           shapeEl = (
                             <g>
                               <circle cx={sh.px} cy={sh.py} r={16 + 8 * shapePulse} fill={activeCol} opacity={0.22 + 0.25 * shapePulse} />
-                              <circle cx={sh.px} cy={sh.py} r={8 + 2 * shapePulse} fill={activeCol} />
-                              <circle cx={sh.px} cy={sh.py} r={3} fill="#FFFFFF" />
+                              {sh.openDot ? (
+                                <circle
+                                  cx={sh.px}
+                                  cy={sh.py}
+                                  r={9 + 2 * shapePulse}
+                                  fill={palette.bg}
+                                  stroke={activeCol}
+                                  strokeWidth={4.5 + 2 * shapePulse}
+                                />
+                              ) : (
+                                <>
+                                  <circle cx={sh.px} cy={sh.py} r={8 + 2 * shapePulse} fill={activeCol} />
+                                  <circle cx={sh.px} cy={sh.py} r={3} fill="#FFFFFF" />
+                                </>
+                              )}
                             </g>
                           );
                         }
@@ -3840,7 +4323,9 @@ export function KatexStage({
               ...backdropStyle,
             }}
             className={`flex items-center ${
-              isVerticalLogo ? "flex-col gap-[10px] text-center" : "flex-row gap-[16px]"
+              isVerticalLogo
+                ? `${swapLogoOrder ? "flex-col-reverse" : "flex-col"} gap-[10px] text-center`
+                : `${swapLogoOrder ? "flex-row-reverse" : "flex-row"} gap-[16px]`
             }`}
           >
             {logoCfg.showImage && (
@@ -3880,7 +4365,13 @@ export function KatexStage({
             {logoCfg.showName && (brand.channelName || logoCfg.subtitle) && (
               <div
                 dir="auto"
-                className={`flex flex-col ${isVerticalLogo ? "items-center" : "items-start"} leading-tight`}
+                className={`flex flex-col ${
+                  isVerticalLogo
+                    ? "items-center text-center"
+                    : swapLogoOrder
+                      ? "items-end text-right"
+                      : "items-start text-left"
+                } leading-tight`}
               >
                 {brand.channelName && (
                   <span

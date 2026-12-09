@@ -14,6 +14,7 @@ interface KatexMathProps {
   fontSizePx?: number;
   maxWidthPx?: number;
   maxHeightPx?: number;
+  noWrap?: boolean;
   color?: string;
   className?: string;
 }
@@ -75,6 +76,7 @@ export function KatexMath({
   fontSizePx = 48,
   maxWidthPx,
   maxHeightPx,
+  noWrap = false,
   color,
   className = "",
 }: KatexMathProps) {
@@ -158,7 +160,7 @@ export function KatexMath({
         transform: fitScale < 1 ? `scale(${fitScale})` : undefined,
         transformOrigin: "center center",
       }}
-      className={`inline-flex flex-wrap items-center justify-center gap-x-3 gap-y-1 font-bold ${className}`}
+      className={`inline-flex ${noWrap ? "flex-nowrap whitespace-nowrap" : "flex-wrap"} items-center justify-center gap-x-2.5 gap-y-1 font-bold ${className}`}
     >
       {segments.map((seg, idx) =>
         seg.type === "arabic" ? (

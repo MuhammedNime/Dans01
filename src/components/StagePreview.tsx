@@ -15,7 +15,14 @@ import { ASPECT_RATIO_OPTIONS, getAspectRatioSpec, resolveAspectRatio } from "..
 import { scheduleBackgroundMusic, scheduleSlideSfx } from "../engine/audioEngine";
 import { computeNarrationCueState } from "../engine/narrationCue";
 import { clampNarrationSpeed, getEffectiveSlideDuration } from "../engine/slideTiming";
-import type { AudioSettings, ChannelBrand, MathSlide, OverlaySettings, VideoAspectRatio } from "../types";
+import type {
+  AudioSettings,
+  ChannelBrand,
+  MathSlide,
+  OverlaySettings,
+  SlideHeaderAlign,
+  VideoAspectRatio,
+} from "../types";
 import { KatexStage } from "./KatexStage";
 import { SafeZoneOverlay } from "./SafeZoneOverlay";
 
@@ -126,6 +133,9 @@ export function StagePreview({
   const overlaySettings = brand.overlaySettings || {
     showHeader: true,
     showCounter: true,
+    showSlideTitle: true,
+    showKicker: true,
+    slideHeaderAlign: "right" as SlideHeaderAlign,
     showCaptions: true,
     showProgressBar: true,
   };
@@ -445,7 +455,7 @@ export function StagePreview({
   const timeToRender =
     isPlaying || localTime > 0
       ? localTime
-      : currentSlide?.layout === "equation_morph"
+      : currentSlide?.layout === "equation_morph" || currentSlide?.layout === "live_solve"
         ? Math.max(0.5, slideDuration * 0.88)
         : Math.min(slideDuration * 0.72, 1.8);
 
@@ -639,6 +649,54 @@ export function StagePreview({
           <span>الصوت: {audioReadyCount}/{slides.length}</span>
           <span aria-hidden="true">·</span>
           <span>{brand.notationMode === "arabic" ? "عربي (س، ١)" : "لاتيني (x, 1)"}</span>
+          {(() => {
+            const headerVisible =
+              overlaySettings.showCounter !== false ||
+              overlaySettings.showSlideTitle !== false ||
+              overlaySettings.showKicker !== false;
+            const currentAlign = overlaySettings.slideHeaderAlign || "right";
+            const label = !headerVisible
+              ? "العنوان: مخفي"
+              : currentAlign === "center"
+                ? "العنوان: وسط"
+                : currentAlign === "left"
+                  ? "العنوان: يسار"
+                  : "العنوان: يمين";
+            const cycleHeader = () => {
+              if (!headerVisible) {
+                onUpdateOverlaySettings({
+                  showCounter: true,
+                  showSlideTitle: true,
+                  showKicker: true,
+                  slideHeaderAlign: "right",
+                });
+              } else if (currentAlign === "right") {
+                onUpdateOverlaySettings({ slideHeaderAlign: "center" });
+              } else if (currentAlign === "center") {
+                onUpdateOverlaySettings({ slideHeaderAlign: "left" });
+              } else {
+                onUpdateOverlaySettings({
+                  showCounter: false,
+                  showSlideTitle: false,
+                  showKicker: false,
+                });
+              }
+            };
+            return (
+              <button
+                type="button"
+                onClick={cycleHeader}
+                title="تبديل موضع العنوان والعداد العلوي (يمين / وسط / يسار / إخفاء)"
+                className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
+                  headerVisible
+                    ? "bg-slate-900 border-slate-900 text-white"
+                    : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
+                }`}
+              >
+                <span>{label}</span>
+              </button>
+            );
+          })()}
           <button
             type="button"
             onClick={() => onUpdateOverlaySettings({ showCaptions: !overlaySettings.showCaptions })}
@@ -975,13 +1033,31 @@ export function StagePreview({
                 <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
                   <input
                     type="checkbox"
-                    checked={overlaySettings.showCounter}
+                    checked={overlaySettings.showCounter !== false}
                     onChange={(e) => onUpdateOverlaySettings({ showCounter: e.target.checked })}
                     className="accent-[#0F172A]"
                   />
                   <span>عداد المشاهد</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer col-span-2 min-h-[32px]">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                  <input
+                    type="checkbox"
+                    checked={overlaySettings.showSlideTitle !== false}
+                    onChange={(e) => onUpdateOverlaySettings({ showSlideTitle: e.target.checked })}
+                    className="accent-[#0F172A]"
+                  />
+                  <span>عنوان المشهد</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                  <input
+                    type="checkbox"
+                    checked={overlaySettings.showKicker !== false}
+                    onChange={(e) => onUpdateOverlaySettings({ showKicker: e.target.checked })}
+                    className="accent-[#0F172A]"
+                  />
+                  <span>الوسم التوضيحي</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={overlaySettings.showProgressBar}
@@ -990,6 +1066,31 @@ export function StagePreview({
                   />
                   <span>شريط التقدم السفلي</span>
                 </label>
+                <div className="col-span-2 flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                  <span className="font-semibold text-slate-600">موضع العنوان العلوي:</span>
+                  <div className="inline-flex items-center gap-1">
+                    {(
+                      [
+                        { id: "right", label: "يمين" },
+                        { id: "center", label: "وسط" },
+                        { id: "left", label: "يسار" },
+                      ] as { id: SlideHeaderAlign; label: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdateOverlaySettings({ slideHeaderAlign: opt.id })}
+                        className={`min-h-[26px] px-2.5 py-0.5 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          (overlaySettings.slideHeaderAlign || "right") === opt.id
+                            ? "bg-[#0F172A] text-white border-[#0F172A]"
+                            : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
           </div>

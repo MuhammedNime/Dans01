@@ -23,6 +23,7 @@ export const ALLOWED_LAYOUTS = new Set([
   "split_compare",
   "challenge_outro",
   "animated_diagram",
+  "live_solve",
 ]);
 
 export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات محترف تصمم فيديوهات تعليمية عمودية (9:16) بأسلوب الشرح العميق «من الصفر إلى الاحتراف» على السبورة المتحركة.
@@ -54,6 +55,13 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
      * motionType: أحد ("to_exponent" | "cross_equals" | "flip_sign" | "arc_up" | "cancel_merge") — استخدم "cancel_merge" فقط لاختصار حدود متعاكسة، واستخدم "arc_up" للتعويض أو الحساب مثل sin(30) إلى 0.5.
      * note: سبب الخطوة بالعربية باختصار (مثل "بأخذ الجذر التربيعي للطرفين"، "نختصر الجذر مع التربيع").
      لا تضع عنصراً واحداً فقط في morphStages أبداً؛ ضع 3 إلى 5 مراحل متكاملة حتى يصل للحل النهائي!
+   - "live_solve": **أسلوب الكتابة الحية بالقلم مع الشرح أولاً بأول!** يثبّت السؤال في أعلى الصفحة ثم يكتب سطور الحل واحداً تلو الآخر كأنه خط يد حقيقي متزامن مع الشرح الصوتي، مع إظهار الخاصية أو القاعدة المطبّقة أسفل كل سطر وشطب الحدود المختصرة وتأطير الناتج النهائي. يجب تعبئة:
+     * visualData.liveSolveQuestion: نص السؤال أو المعادلة الأصلية المثبّتة بالأعلى (مثل "8^(x-4) = 9^(x-4)" أو "√87 = ?" أو "x/6 = 4/8").
+     * visualData.liveSolveSteps: مصفوفة من 3 إلى 6 خطوات متتالية { expr, propertyLabel, note, accentPart, crossOutPart, isFinalAnswer }:
+       - expr: سطر المعادلة المكتوب في هذه الخطوة بالرموز القياسية.
+       - propertyLabel: الخاصية أو القاعدة الرياضية المطبّقة هنا بالعربية (مثل "تناسب: الضرب التبادلي" أو "خاصية: أ⁰ = 1" أو "اختصار العامل المشترك").
+       - accentPart / crossOutPart: الجزء المراد تمييزه أو شطبه تلقائياً عند الانتهاء من كتابة السطر.
+       - isFinalAnswer: true للسطر الأخير فقط لإحاطته بإطار النتيجة النهائية.
    - "step_equation": تحويل بسيط من خطوتين (أعلى ثم أسفل) مع إمكانية crossOutPart.
    - "steps_list": قائمة من 2 إلى 4 خطوات { expr, note }.
    - "radial_answer": إبراز الناتج النهائي داخل حلقة إشعاعية.
@@ -61,7 +69,7 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - "fraction_circle": دائرة كسور/نسب مئوية متحركة: يجب تعبئة كل من visualData.numerator (البسط) و visualData.denominator (المقام عدد صحيح بين 1 و 24).
    - "area_model": نموذج مساحة 2×2: يجب تعبئة جميع الحقول الثمانية (topLabelA, topLabelB, sideLabelA, sideLabelB, topLeft, topRight, bottomLeft, bottomRight) بالكامل.
    - "number_line": خط أعداد مع مؤشر متحرك (lineMin, lineMax, markerValue, markerLabel).
-   - "right_triangle": مثلث فيثاغورس قائم الزاوية (sideA, sideB, sideC).
+   - "right_triangle": مثلث فيثاغورس قائم الزاوية: ضع قيماً مختصرة ونظيفة فقط في sideA, sideB, sideC مثل "3", "4", "5" أو "x" أو "?" بدون كتابة (المقابل)/(المجاور)/(الوتر) داخل الأقواس لأن القالب يظهرها تلقائياً أسفل كل ضلع.
    - "balance_scale": ميزان المعادلات بكفتين (leftPan, rightPan).
    - "find_mistake": عرض 3 خطوات في مصفوفة steps فيها خطأ شائع + visualData.mistakeLineIndex (رقم السطر الخاطئ 0-2) + visualData.correctionText (التصحيح المختصر).
    - "split_compare": مقارنة الطريقة التقليدية بالذكية: يجب تعبئة traditionalLabel, traditionalLines (مصفوفة من سطرين أو 3 أسطر), shortcutLabel, shortcutLine.
@@ -104,7 +112,7 @@ export const slideItemSchema = {
     layout: {
       type: "STRING",
       description:
-        "One of: hero_hook, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
+        "One of: hero_hook, live_solve, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
     },
     theme: {
       type: "STRING",
@@ -185,6 +193,10 @@ export const slideItemSchema = {
           type: "STRING",
           description: "Optional final answer revealed after 3-2-1 countdown on challenge_outro",
         },
+        stepQuizMode: {
+          type: "BOOLEAN",
+          description: "Optional quiz mode for equation_morph or steps_list that masks the final step until 70% progress",
+        },
         morphStages: {
           type: "ARRAY",
           description:
@@ -211,6 +223,43 @@ export const slideItemSchema = {
               },
             },
             required: ["expr", "movingToken", "toToken", "motionType", "note"],
+          },
+        },
+        liveSolveQuestion: {
+          type: "STRING",
+          description:
+            "Required when layout is live_solve: original problem/question expression pinned at the top of the sheet.",
+        },
+        liveSolveSteps: {
+          type: "ARRAY",
+          description:
+            "Required when layout is live_solve: 3 to 6 progressive handwritten derivation rows written sequentially beneath the pinned question.",
+          items: {
+            type: "OBJECT",
+            properties: {
+              expr: { type: "STRING" },
+              propertyLabel: {
+                type: "STRING",
+                description: "Short Arabic mathematical property/rule applied on this line (e.g. خاصية التوزيع، نطرح ٤ من الطرفين)",
+              },
+              note: {
+                type: "STRING",
+                description: "Optional brief Arabic note synced with bottom caption pill",
+              },
+              accentPart: {
+                type: "STRING",
+                description: "Sub-expression inside expr to highlight in accent color",
+              },
+              crossOutPart: {
+                type: "STRING",
+                description: "Canceled sub-expression inside expr to cross out after writing",
+              },
+              isFinalAnswer: {
+                type: "BOOLEAN",
+                description: "True on the final boxed answer line",
+              },
+            },
+            required: ["expr", "propertyLabel"],
           },
         },
         animatedDiagram: {
@@ -242,6 +291,10 @@ export const slideItemSchema = {
                   fillUnderCurve: { type: "BOOLEAN" },
                   areaFromX: { type: "NUMBER" },
                   areaToX: { type: "NUMBER" },
+                  areaToExpr: {
+                    type: "STRING",
+                    description: "Optional second curve expression g(x) to shade the area between two curves",
+                  },
                   tangentDot: { type: "BOOLEAN" },
                 },
                 required: ["expr"],
@@ -254,7 +307,11 @@ export const slideItemSchema = {
                 properties: {
                   kind: {
                     type: "STRING",
-                    description: "One of: point, line, arrow, circle, arc, rect, polygon",
+                    description: "One of: point, line, arrow, circle, arc, rect, polygon, right_angle",
+                  },
+                  openDot: {
+                    type: "BOOLEAN",
+                    description: "When kind is point, draws a hollow circle for open intervals or discontinuities",
                   },
                   color: { type: "STRING", description: "One of: accent, secondary, ink, muted" },
                   x: { type: "NUMBER" },
@@ -418,12 +475,71 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
             note: String(s.badgeText || "النتيجة"),
           },
         ],
+        ...(rawVisual.stepQuizMode ? { stepQuizMode: true } : {}),
       };
     } else {
       cleanVisual = {
         morphStages: existingStages.slice(0, 5),
+        ...(rawVisual.stepQuizMode ? { stepQuizMode: true } : {}),
       };
     }
+  } else if (layout === "steps_list") {
+    if (rawVisual.stepQuizMode) {
+      cleanVisual = { stepQuizMode: true };
+    }
+  } else if (layout === "live_solve") {
+    const rawLiveSteps = Array.isArray(rawVisual.liveSolveSteps)
+      ? rawVisual.liveSolveSteps
+          .filter(
+            (st): st is Record<string, unknown> =>
+              Boolean(st && typeof st === "object" && String((st as Record<string, unknown>).expr || "").trim())
+          )
+          .slice(0, 7)
+          .map((st, stIdx, arr) => ({
+            expr: String(st.expr || "").trim(),
+            propertyLabel: String(st.propertyLabel || st.note || "").trim(),
+            note: String(st.note || "").trim(),
+            accentPart: String(st.accentPart || "").trim(),
+            crossOutPart: String(st.crossOutPart || "").trim(),
+            isFinalAnswer: Boolean(st.isFinalAnswer) || stIdx === arr.length - 1,
+          }))
+      : [];
+
+    const fallbackSteps =
+      rawLiveSteps.length >= 2
+        ? rawLiveSteps
+        : normalizedSteps.length >= 2
+          ? normalizedSteps.map((st, stIdx, arr) => ({
+              expr: st.expr,
+              propertyLabel: st.note,
+              note: st.note,
+              accentPart: "",
+              crossOutPart: "",
+              isFinalAnswer: stIdx === arr.length - 1,
+            }))
+          : [
+              {
+                expr: mainExpr || "2x + 4 = 14",
+                propertyLabel: String(s.title || "نكتب المعطى"),
+                note: "",
+                accentPart: String(s.accentPart || ""),
+                crossOutPart: String(s.crossOutPart || ""),
+                isFinalAnswer: false,
+              },
+              {
+                expr: secExpr && secExpr !== mainExpr ? secExpr : "x = 5",
+                propertyLabel: String(s.badgeText || "الناتج النهائي"),
+                note: "",
+                accentPart: "",
+                crossOutPart: "",
+                isFinalAnswer: true,
+              },
+            ];
+
+    cleanVisual = {
+      liveSolveQuestion: String(rawVisual.liveSolveQuestion || mainExpr || s.title || "").trim(),
+      liveSolveSteps: fallbackSteps,
+    };
   } else if (layout === "fraction_circle") {
     const parsedFrac = parseFractionFromExpr(mainExpr) || parseFractionFromExpr(secExpr);
     const rawDen = Number(rawVisual.denominator);
@@ -716,16 +832,19 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
   }
 
   const morphCount = Array.isArray(cleanVisual?.morphStages) ? cleanVisual.morphStages.length : 0;
+  const liveSolveCount = Array.isArray(cleanVisual?.liveSolveSteps) ? cleanVisual.liveSolveSteps.length : 0;
   const wordCount = String(s.narration || "").split(/\s+/).filter(Boolean).length;
   const baseDur = Math.max(2.8, Math.min(11, wordCount * 0.45 + 1.0));
   const durationSec =
-    layout === "equation_morph" && morphCount >= 2
-      ? Math.min(15, Math.max(baseDur, morphCount * 2.25))
-      : layout === "animated_diagram"
-        ? Math.max(baseDur, 4.8)
-        : layout === "challenge_outro" && cleanVisual?.challengeAnswer
-          ? Math.max(baseDur, 5.2)
-          : baseDur;
+    layout === "live_solve" && liveSolveCount >= 2
+      ? Math.min(18, Math.max(baseDur, liveSolveCount * 2.35 + 1.2))
+      : layout === "equation_morph" && morphCount >= 2
+        ? Math.min(15, Math.max(baseDur, morphCount * 2.25))
+        : layout === "animated_diagram"
+          ? Math.max(baseDur, 4.8)
+          : layout === "challenge_outro" && cleanVisual?.challengeAnswer
+            ? Math.max(baseDur, 5.2)
+            : baseDur;
 
   return {
     id: existingId || `slide-${Date.now()}-${idx}`,
@@ -800,6 +919,51 @@ export function splitTextForTtsChunks(text: string, maxChunkLen = 420): string[]
   return chunks;
 }
 
+export function normalizeNarrationForTts(text: string): string {
+  if (!text) return "";
+  let s = text
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "$1 على $2 ")
+    .replace(/\\sqrt(?:\[([^\]]+)\])?\{([^{}]+)\}/g, (_, root, inner) =>
+      root ? ` الجذر رقم ${root} لـ ${inner} ` : ` الجذر التربيعي لـ ${inner} `
+    )
+    .replace(/√\(([^)]+)\)/g, " الجذر التربيعي لـ $1 ")
+    .replace(/√([0-9٠-٩A-Za-zسصع]+)/g, " الجذر التربيعي لـ $1 ")
+    .replace(/(\S+)\^2|\b(\S+)²/g, (_, a, b) => ` ${a || b} تربيع `)
+    .replace(/(\S+)\^3|\b(\S+)³/g, (_, a, b) => ` ${a || b} تكعيب `)
+    .replace(/([A-Za-z0-9٠-٩سصعن]+)\^\(([^)]+)\)/g, " $1 أس $2 ")
+    .replace(/([A-Za-z0-9٠-٩سصعن]+)\^([A-Za-z0-9٠-٩سصعن]+)/g, " $1 أس $2 ")
+    .replace(/([0-9٠-٩]+)\s*°/g, "$1 درجة")
+    .replace(/\b(\d+)\s*\/\s*(\d+)\b/g, "$1 على $2")
+    .replace(/≠/g, " لا يساوي ")
+    .replace(/≈/g, " يساوي تقريباً ")
+    .replace(/≤/g, " أصغر من أو يساوي ")
+    .replace(/≥/g, " أكبر من أو يساوي ")
+    .replace(/±/g, " زائد أو ناقص ")
+    .replace(/∞/g, " ما لا نهاية ")
+    .replace(/π/g, " باي ")
+    .replace(/θ/g, " ثيتا ")
+    .replace(/×/g, " ضرب ")
+    .replace(/÷/g, " قسمة ")
+    .replace(/%/g, " بالمئة ")
+    .replace(/\s*=\s*/g, " يساوي ")
+    .replace(/\s+\+\s+/g, " زائد ")
+    .replace(/(?<=\d|[A-Za-zسصع])\s*-\s*(?=\d|[A-Za-zسصع])/g, " ناقص ")
+    .replace(/\\(sin|cos|tan|log|ln)\b/g, (_, fn) =>
+      fn === "sin"
+        ? " جا "
+        : fn === "cos"
+          ? " جتا "
+          : fn === "tan"
+            ? " ظا "
+            : fn === "log"
+              ? " لوغاريتم "
+              : " اللوغاريتم الطبيعي "
+    )
+    .replace(/[{}\\]/g, " ");
+
+  return s.replace(/\s+/g, " ").trim();
+}
+
 export function buildLessonPrompt(params: {
   topic: string;
   hasImage: boolean;
@@ -810,6 +974,8 @@ export function buildLessonPrompt(params: {
   formatStyle: string;
   includeVisualDiagrams: boolean;
   includeChallengeOutro: boolean;
+  gradeLevel?: string;
+  accuracyMode?: string;
 }): string {
   const {
     topic,
@@ -821,6 +987,8 @@ export function buildLessonPrompt(params: {
     formatStyle,
     includeVisualDiagrams,
     includeChallengeOutro,
+    gradeLevel = "general",
+    accuracyMode = "standard",
   } = params;
 
   const themeGuidance =
@@ -836,11 +1004,26 @@ export function buildLessonPrompt(params: {
 
   const formatGuidanceMap: Record<string, string> = {
     trick: "ركّز على الحيلة الذهنية السريعة مع بداية خطافية (hero_hook) وخطوات واضحة وإجابة إشعاعية (radial_answer).",
+    live_solve:
+      "أسلوب الكتابة الحية بالقلم (مثل شورتس الحل المباشر على السبورة): اجعل المشاهد الأساسية بتخطيط \"live_solve\" بحيث يظهر السؤال مثبّتاً في أعلى اللوحة (liveSolveQuestion) ثم تُكتب تحته 3 إلى 6 خطوات حل متتالية (liveSolveSteps) بالترتيب مع كتابة الخاصية/القاعدة الرياضية تحت كل سطر (propertyLabel) وشطب الاختصارات (crossOutPart) وتمييز الناتج النهائي (isFinalAnswer: true)، واجعل narration يشرح كل سطر لحظة كتابته أولاً بأول.",
     find_mistake: "ابدأ بفخ مشهور في الشريحة الأولى، ثم استخدم تخطيط find_mistake لإبراز السطر الخاطئ وتصحيحه، وأتبعها بإثبات بصري.",
     compare: "استخدم تخطيط split_compare للمقارنة بين الطريقة التقليدية الطويلة والطريقة الذكية السريعة.",
     visual_proof: "ركّز على الرسوم البصرية الهندسية المناسبة للمسألة لتوضيح السبب وليس الحفظ فقط.",
     challenge: "قدّم لغزاً رياضياً مشوقاً مع خطوات التفكير ثم الحل.",
   };
+
+  const gradeGuidanceMap: Record<string, string> = {
+    general: "المستوى الدراسي: عام ومتدرج يناسب جمهور يوتيوب شورتس مع شرح واضح وممتع.",
+    elementary: "المستوى الدراسي: ابتدائي — استخدم لغة مبسطة وأمثلة ملموسة ونماذج المساحة ودوائر الكسور وخطوط الأعداد وتجنب الرموز المعقدة.",
+    middle: "المستوى الدراسي: متوسط (إعدادي) — ركّز على المعادلات الخطية والتناسب والنسب المئوية وفيثاغورس والتبسيط المتدرج.",
+    high: "المستوى الدراسي: ثانوي — استخدم الدوال والمنحنيات البيانية والمشتقات والمماسات وحساب المثلثات والمتجهات والفترات بدقة.",
+    university: "المستوى الدراسي: جامعي — استعمل الترميز الأكاديمي الدقيق عند اللزوم مثل التكامل المحدود \\int_a^b والنهايات \\lim والمصفوفات \\begin{pmatrix}...\\end{pmatrix} واشتقاق البرهان.",
+  };
+
+  const accuracyRule =
+    accuracyMode === "deep"
+      ? "تدقيق رياضي عميق إلزامي: راجع حساب كل سطر وتحقق من تساوي الطرفين وعوض الحل النهائي في المعادلة الأصلية ذهنياً قبل كتابة النتيجة، واكتب كل خطوة انتقالية بدون أي قفز حسابي."
+      : "";
 
   const aspectGuidance =
     aspectRatio === "16:9"
@@ -854,6 +1037,7 @@ export function buildLessonPrompt(params: {
     : `أنشئ سيناريو درس رياضيات متكامل من الصفر للاحتراف مكون من ${slideCount} مشاهد بالضبط حول الموضوع التالي:`;
 
   const formatGuidance = formatGuidanceMap[formatStyle] || formatGuidanceMap.trick;
+  const gradeGuidance = gradeGuidanceMap[gradeLevel] || gradeGuidanceMap.general;
   const visualRule = includeVisualDiagrams
     ? "استخدم الرسوم الهندسية والبيانية المتحركة (animated_diagram للدوال والهندسة المتحركة والدوران والانزلاق، بالإضافة إلى fraction_circle, area_model, number_line, right_triangle, balance_scale) كلما ساعد تحريك الرسم على فهم الفكرة."
     : "لا تستخدم تخطيطات الرسوم الهندسية؛ اكتفِ بالتخطيطات النصية والمعادلات (hero_hook, step_equation, steps_list, radial_answer, number_strip).";
@@ -869,7 +1053,8 @@ export function buildLessonPrompt(params: {
 ${imagePromptPart}
 
 ${aspectGuidance}
-توجيه الأسلوب: ${formatGuidance}
+${gradeGuidance}
+${accuracyRule ? `${accuracyRule}\n` : ""}توجيه الأسلوب: ${formatGuidance}
 ${visualRule}
 ${outroRule}
 ${themeGuidance}
@@ -884,11 +1069,13 @@ export function buildImproveSlidePrompt(
   const modeInstruction =
     mode === "expand_steps"
       ? 'حوّل هذه الشريحة إلى تخطيط "equation_morph" (إن كان فيها حل معادلة) وافرد خطوات الحل بالتفصيل من الصفر سطراً تلو الآخر (3 إلى 5 مراحل في visualData.morphStages) مع سبب كل خطوة بالعربية وحركة الرموز، واكتب تعليقاً صوتياً واضحاً يشرح كل سطر بالترتيب.'
-      : mode === "animate_diagram"
-        ? 'حوّل هذه الشريحة إلى تخطيط "animated_diagram" لتشرح المفهوم برسم هندسي أو بياني متحرك (منحنى دالة مع نقطة متحركة، أو تدوير مضلع/مثلث، أو زاوية وسهم متحرك، أو متجهات منزلقة) عبر تعبئة visualData.animatedDiagram بدقة مع تعليق صوتي يصف ما يتحرك في الرسم.'
-        : mode === "simplify"
-          ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الإبقاء على نفس التخطيط أو ما يناسبه، وتوضيح السبب في التعليق الصوتي."
-          : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ على المعادلات كما هي.";
+      : mode === "live_solve"
+        ? 'حوّل هذه الشريحة إلى تخطيط "live_solve" (كتابة وحل مباشر بالقلم خطوة بخطوة): ضع السؤال في visualData.liveSolveQuestion ثم عبّئ visualData.liveSolveSteps بـ 3 إلى 6 خطوات متتالية فيها { expr, propertyLabel, accentPart, crossOutPart, isFinalAnswer } مع تعليق صوتي يشرح كل سطر أولاً بأول.'
+        : mode === "animate_diagram"
+          ? 'حوّل هذه الشريحة إلى تخطيط "animated_diagram" لتشرح المفهوم برسم هندسي أو بياني متحرك (منحنى دالة مع نقطة متحركة، أو تدوير مضلع/مثلث، أو زاوية وسهم متحرك، أو متجهات منزلقة) عبر تعبئة visualData.animatedDiagram بدقة مع تعليق صوتي يصف ما يتحرك في الرسم.'
+          : mode === "simplify"
+            ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الإبقاء على نفس التخطيط أو ما يناسبه، وتوضيح السبب في التعليق الصوتي."
+            : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ على المعادلات كما هي.";
 
   return `سياق الدرس: "${projectTitle || "درس رياضيات"}"
 المطلوب: ${modeInstruction}

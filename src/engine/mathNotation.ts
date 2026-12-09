@@ -31,36 +31,67 @@ const SUPERSCRIPT_MAP: Record<string, string> = {
 export function localizeMathString(expr: string, mode: NotationMode): string {
   if (!expr) return "";
   // Normalize unicode superscripts to ^digit so parser handles them uniformly
-  let normalized = expr.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (m) => {
+  const normalized = expr.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (m) => {
     const digits = m
       .split("")
       .map((ch) => SUPERSCRIPT_MAP[ch] ?? ch)
       .join("");
-    return `^${digits}`;
+    return digits.length > 1 ? `^(${digits})` : `^${digits}`;
   });
 
   if (mode === "latin") return normalized;
 
-  // Convert Latin digits & standard algebra variables to Arabic equivalents
-  normalized = normalized.replace(/[0-9]/g, (d) => ARABIC_DIGITS[Number(d)] ?? d);
-  normalized = normalized.replace(/\b([xXyYzZabcn])\b|(?<=[0-9٠-٩)])([xXyYzZabcn])|([xXyYzZabcn])(?=[\^²³0-9٠-٩+\-*/=()])/g, (m) => {
-    return VAR_MAP[m] ?? m;
+  // Protect LaTeX commands & environments (\frac, \begin{pmatrix}, \\, etc.) before replacing digits/letters
+  const placeholders: string[] = [];
+  const shielded = normalized.replace(/\\(?:begin|end)\{[^}]+\}|\\\\|\\[a-zA-Z]+/g, (cmd) => {
+    const idx = placeholders.length;
+    placeholders.push(cmd);
+    return `@@MCMD${idx}@@`;
   });
-  return normalized;
+
+  let localized = shielded.replace(/[0-9]/g, (d) => ARABIC_DIGITS[Number(d)] ?? d);
+  localized = localized.replace(
+    /\b([xXyYzZabcn])\b|(?<=[0-9٠-٩)_])([xXyYzZabcn])|([xXyYzZabcn])(?=[\^_²³0-9٠-٩+\-*/=()])/g,
+    (m) => VAR_MAP[m] ?? m
+  );
+  return localized.replace(/@@MCMD(\d+)@@/g, (_, idxStr) => placeholders[Number(idxStr)] || "");
 }
 
 export type MathNode =
   | { type: "text"; value: string; highlight?: boolean; crossOut?: boolean }
   | { type: "frac"; num: MathNode[]; den: MathNode[]; highlight?: boolean; crossOut?: boolean }
-  | { type: "sqrt"; inner: MathNode[]; highlight?: boolean; crossOut?: boolean }
-  | { type: "sup"; base: MathNode[]; exp: MathNode[]; highlight?: boolean; crossOut?: boolean };
+  | { type: "sqrt"; inner: MathNode[]; root?: MathNode[]; highlight?: boolean; crossOut?: boolean }
+  | { type: "sup"; base: MathNode[]; exp: MathNode[]; highlight?: boolean; crossOut?: boolean }
+  | { type: "sub"; base: MathNode[]; sub: MathNode[]; highlight?: boolean; crossOut?: boolean }
+  | {
+      type: "bigop";
+      symbol: string;
+      lower?: MathNode[];
+      upper?: MathNode[];
+      highlight?: boolean;
+      crossOut?: boolean;
+    }
+  | {
+      type: "accent";
+      kind: "vec" | "overline" | "hat";
+      inner: MathNode[];
+      highlight?: boolean;
+      crossOut?: boolean;
+    }
+  | {
+      type: "matrix";
+      delim: "pmatrix" | "bmatrix" | "vmatrix";
+      rows: MathNode[][][];
+      highlight?: boolean;
+      crossOut?: boolean;
+    };
 
 function readBalanced(str: string, start: number): { content: string; end: number } {
-  if (str[start] !== "(" && str[start] !== "{") {
+  if (str[start] !== "(" && str[start] !== "{" && str[start] !== "[") {
     return { content: "", end: start };
   }
   const open = str[start];
-  const close = open === "(" ? ")" : "}";
+  const close = open === "(" ? ")" : open === "{" ? "}" : "]";
   let depth = 0;
   for (let i = start; i < str.length; i++) {
     if (str[i] === open) depth++;
@@ -113,10 +144,8 @@ function normalizeLatexForCanvas(expr: string): string {
     .replace(/\\text\{([^}]*)\}/g, "$1")
     .replace(/\\mathrm\{([^}]*)\}/g, "$1")
     .replace(/\\boxed\{([^}]*)\}/g, "[$1]")
-    .replace(/\\overline\{([^}]*)\}/g, "$1")
     .replace(/\\underline\{([^}]*)\}/g, "$1")
     .replace(/\\cancel\{([^}]*)\}/g, "$1")
-    .replace(/\\sqrt\[([^\]]*)\]\{/g, "\\sqrt{")
     .replace(/\^\{\\circ\}|\\circ|\\degree/g, "°")
     .replace(/\\cdot/g, "·")
     .replace(/\\times/g, "×")
@@ -138,12 +167,40 @@ function normalizeLatexForCanvas(expr: string): string {
     .replace(/\\leftarrow/g, "←")
     .replace(/\\Rightarrow/g, "⇒")
     .replace(/\\checkmark/g, "✓")
-    .replace(/\\(log|ln|sin|cos|tan|lim)\b/g, "$1")
-    .replace(/\\sum/g, "Σ")
-    .replace(/\\int/g, "∫")
+    .replace(/\\(log|ln|sin|cos|tan)\b/g, "$1")
     .replace(/\\%/g, "%")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function readBigOpLimits(
+  str: string,
+  cursorStart: number,
+  accentPart?: string,
+  crossOutPart?: string
+): { lower?: MathNode[]; upper?: MathNode[]; end: number } {
+  let cursor = cursorStart;
+  let lower: MathNode[] | undefined;
+  let upper: MathNode[] | undefined;
+
+  for (let pass = 0; pass < 2; pass++) {
+    while (str[cursor] === " ") cursor++;
+    if (str[cursor] === "_" && !lower) {
+      const grp = readSimpleAtomForward(str, cursor + 1);
+      lower = parseMathNodes(grp.content, accentPart, crossOutPart);
+      cursor = grp.end;
+      continue;
+    }
+    if (str[cursor] === "^" && !upper) {
+      const grp = readSimpleAtomForward(str, cursor + 1);
+      upper = parseMathNodes(grp.content, accentPart, crossOutPart);
+      cursor = grp.end;
+      continue;
+    }
+    break;
+  }
+
+  return { lower, upper, end: cursor };
 }
 
 export function parseMathNodes(
@@ -161,6 +218,29 @@ export function parseMathNodes(
   };
 
   while (i < rawExpr.length) {
+    // Handle \begin{pmatrix|bmatrix|vmatrix} ... \end{...}
+    const matMatch = rawExpr.slice(i).match(/^\\begin\{(pmatrix|bmatrix|vmatrix)\}/);
+    if (matMatch) {
+      const delim = matMatch[1] as "pmatrix" | "bmatrix" | "vmatrix";
+      const endTag = `\\end{${delim}}`;
+      const bodyStart = i + matMatch[0].length;
+      const bodyEnd = rawExpr.indexOf(endTag, bodyStart);
+      if (bodyEnd !== -1) {
+        const body = rawExpr.slice(bodyStart, bodyEnd).trim();
+        const rowStrs = body.split(/\\\\/).map((r) => r.trim());
+        const rows = rowStrs
+          .filter((r) => r.length > 0)
+          .map((r) =>
+            r.split("&").map((cell) => parseMathNodes(cell.trim() || " ", accentPart, crossOutPart))
+          );
+        if (rows.length > 0) {
+          nodes.push({ type: "matrix", delim, rows });
+          i = bodyEnd + endTag.length;
+          continue;
+        }
+      }
+    }
+
     // Handle \frac{a}{b}
     if (rawExpr.startsWith("\\frac", i)) {
       let cursor = i + 5;
@@ -169,28 +249,81 @@ export function parseMathNodes(
       cursor = numGrp.end;
       while (rawExpr[cursor] === " ") cursor++;
       const denGrp = readBalanced(rawExpr, cursor);
-      if (numGrp.content && denGrp.content) {
+      if (numGrp.end > i + 5 && denGrp.end > numGrp.end) {
         nodes.push({
           type: "frac",
-          num: parseMathNodes(numGrp.content, accentPart, crossOutPart),
-          den: parseMathNodes(denGrp.content, accentPart, crossOutPart),
+          num: parseMathNodes(numGrp.content || " ", accentPart, crossOutPart),
+          den: parseMathNodes(denGrp.content || " ", accentPart, crossOutPart),
         });
         i = denGrp.end;
         continue;
       }
     }
 
-    // Handle \sqrt{...}
+    // Handle \sqrt[n]{...} and \sqrt{...}
     if (rawExpr.startsWith("\\sqrt", i)) {
       let cursor = i + 5;
       while (rawExpr[cursor] === " ") cursor++;
+      let rootNodes: MathNode[] | undefined;
+      if (rawExpr[cursor] === "[") {
+        const rootGrp = readBalanced(rawExpr, cursor);
+        if (rootGrp.end > cursor) {
+          rootNodes = parseMathNodes(rootGrp.content || " ", accentPart, crossOutPart);
+          cursor = rootGrp.end;
+          while (rawExpr[cursor] === " ") cursor++;
+        }
+      }
       const innerGrp = readBalanced(rawExpr, cursor);
       if (innerGrp.end > cursor) {
         nodes.push({
           type: "sqrt",
           inner: parseMathNodes(innerGrp.content || "?", accentPart, crossOutPart),
+          root: rootNodes,
         });
         i = innerGrp.end;
+        continue;
+      }
+    }
+
+    // Handle \vec{...}, \overline{...}, \hat{...}
+    const accentMatch = rawExpr.slice(i).match(/^\\(vec|overline|hat)\b/);
+    if (accentMatch) {
+      const kind = accentMatch[1] as "vec" | "overline" | "hat";
+      let cursor = i + accentMatch[0].length;
+      while (rawExpr[cursor] === " ") cursor++;
+      const grp = readBalanced(rawExpr, cursor);
+      if (grp.end > cursor) {
+        nodes.push({
+          type: "accent",
+          kind,
+          inner: parseMathNodes(grp.content || " ", accentPart, crossOutPart),
+        });
+        i = grp.end;
+        continue;
+      }
+    }
+
+    // Handle big operators: \int, \sum, \prod, \lim (or unicode ∫, Σ) with optional _ / ^ limits
+    const bigOpMatch = rawExpr.slice(i).match(/^(\\(?:int|sum|prod|lim)\b|[∫Σ])/);
+    if (bigOpMatch) {
+      const rawSym = bigOpMatch[1];
+      const sym =
+        rawSym === "\\int" || rawSym === "∫"
+          ? "∫"
+          : rawSym === "\\sum" || rawSym === "Σ"
+            ? "Σ"
+            : rawSym === "\\prod"
+              ? "Π"
+              : "lim";
+      const limits = readBigOpLimits(rawExpr, i + rawSym.length, accentPart, crossOutPart);
+      if (limits.lower || limits.upper || sym === "∫" || sym === "Σ" || sym === "Π") {
+        nodes.push({
+          type: "bigop",
+          symbol: sym,
+          lower: limits.lower,
+          upper: limits.upper,
+        });
+        i = limits.end;
         continue;
       }
     }
@@ -221,7 +354,22 @@ export function parseMathNodes(
       continue;
     }
 
-    // Handle inline fraction A/B when '/' has no surrounding spaces (or is a clear math division)
+    // Handle subscript _ (when attached to variable/term without surrounding blank placeholder)
+    if (rawExpr[i] === "_" && nodes.length > 0 && rawExpr[i - 1] !== " " && rawExpr[i + 1] !== " ") {
+      const { atom, rest } = readSimpleAtomBackward(nodes);
+      const next = readSimpleAtomForward(rawExpr, i + 1);
+      nodes.length = 0;
+      nodes.push(...rest);
+      nodes.push({
+        type: "sub",
+        base: atom.length > 0 ? atom : [{ type: "text", value: "" }],
+        sub: parseMathNodes(next.content, accentPart, crossOutPart),
+      });
+      i = next.end;
+      continue;
+    }
+
+    // Handle inline fraction A/B when '/' has no surrounding date format
     if (rawExpr[i] === "/" && nodes.length > 0) {
       const prevChar = rawExpr[i - 1];
       const nextChar = rawExpr[i + 1];
@@ -245,15 +393,26 @@ export function parseMathNodes(
       }
     }
 
-    // Read plain text until next special token (^, /, √, \frac, \sqrt)
+    // Read plain text until next special token
     let j = i + 1;
     while (
       j < rawExpr.length &&
       rawExpr[j] !== "^" &&
+      rawExpr[j] !== "_" &&
       rawExpr[j] !== "/" &&
       rawExpr[j] !== "√" &&
+      rawExpr[j] !== "∫" &&
+      rawExpr[j] !== "Σ" &&
       !rawExpr.startsWith("\\frac", j) &&
-      !rawExpr.startsWith("\\sqrt", j)
+      !rawExpr.startsWith("\\sqrt", j) &&
+      !rawExpr.startsWith("\\vec", j) &&
+      !rawExpr.startsWith("\\overline", j) &&
+      !rawExpr.startsWith("\\hat", j) &&
+      !rawExpr.startsWith("\\int", j) &&
+      !rawExpr.startsWith("\\sum", j) &&
+      !rawExpr.startsWith("\\prod", j) &&
+      !rawExpr.startsWith("\\lim", j) &&
+      !rawExpr.startsWith("\\begin{", j)
     ) {
       j++;
     }
@@ -279,7 +438,6 @@ function applyInlineAnnotations(
     return;
   }
 
-  // Prefer crossOut splitting first, then accent splitting
   let segments: { txt: string; cross: boolean }[] = [{ txt: chunk, cross: false }];
   if (cross) {
     segments = [];
@@ -322,6 +480,45 @@ interface BoxMetrics {
   descent: number;
 }
 
+function measureMatrixLayout(
+  ctx: CanvasRenderingContext2D,
+  rows: MathNode[][][],
+  fontSize: number
+) {
+  const cellSize = Math.round(fontSize * 0.78);
+  const colCount = Math.max(...rows.map((r) => r.length), 1);
+  const colWidths = new Array(colCount).fill(cellSize * 0.7);
+  const rowHeights = rows.map(() => cellSize * 1.15);
+
+  const cellMetrics = rows.map((row, rIdx) =>
+    row.map((cellNodes, cIdx) => {
+      const m = measureNodes(ctx, cellNodes, cellSize);
+      colWidths[cIdx] = Math.max(colWidths[cIdx], m.width + cellSize * 0.2);
+      rowHeights[rIdx] = Math.max(rowHeights[rIdx], m.height + cellSize * 0.14);
+      return m;
+    })
+  );
+
+  const colGap = cellSize * 0.45;
+  const rowGap = cellSize * 0.28;
+  const bracketW = Math.max(10, fontSize * 0.26);
+  const innerW = colWidths.reduce((a, b) => a + b, 0) + Math.max(0, colCount - 1) * colGap;
+  const totalH = rowHeights.reduce((a, b) => a + b, 0) + Math.max(0, rows.length - 1) * rowGap + cellSize * 0.2;
+
+  return {
+    cellSize,
+    colWidths,
+    rowHeights,
+    cellMetrics,
+    colGap,
+    rowGap,
+    bracketW,
+    innerW,
+    totalW: innerW + bracketW * 2 + fontSize * 0.14,
+    totalH,
+  };
+}
+
 function measureNodes(
   ctx: CanvasRenderingContext2D,
   nodes: MathNode[],
@@ -341,6 +538,12 @@ function measureNodes(
       width += baseM.width + expM.width + fontSize * 0.04;
       ascent = Math.max(ascent, baseM.ascent + expM.height * 0.55);
       descent = Math.max(descent, baseM.descent);
+    } else if (node.type === "sub") {
+      const baseM = measureNodes(ctx, node.base, fontSize);
+      const subM = measureNodes(ctx, node.sub, Math.round(fontSize * 0.54));
+      width += baseM.width + subM.width + fontSize * 0.04;
+      ascent = Math.max(ascent, baseM.ascent);
+      descent = Math.max(descent, baseM.descent + subM.height * 0.42);
     } else if (node.type === "frac") {
       const subSize = Math.round(fontSize * 0.72);
       const numM = measureNodes(ctx, node.num, subSize);
@@ -351,10 +554,34 @@ function measureNodes(
       descent = Math.max(descent, denM.height + fontSize * 0.18);
     } else if (node.type === "sqrt") {
       const innerM = measureNodes(ctx, node.inner, fontSize);
-      const hookW = fontSize * 0.62;
+      const rootW = node.root
+        ? Math.max(fontSize * 0.24, measureNodes(ctx, node.root, Math.round(fontSize * 0.44)).width + fontSize * 0.06)
+        : 0;
+      const hookW = fontSize * 0.62 + rootW * 0.45;
       width += hookW + innerM.width + fontSize * 0.22;
-      ascent = Math.max(ascent, innerM.ascent + fontSize * 0.24);
+      ascent = Math.max(ascent, innerM.ascent + fontSize * 0.28);
       descent = Math.max(descent, innerM.descent);
+    } else if (node.type === "accent") {
+      const innerM = measureNodes(ctx, node.inner, fontSize);
+      width += innerM.width + fontSize * 0.06;
+      ascent = Math.max(ascent, innerM.ascent + fontSize * 0.28);
+      descent = Math.max(descent, innerM.descent);
+    } else if (node.type === "bigop") {
+      const opSize = node.symbol === "lim" ? Math.round(fontSize * 0.86) : Math.round(fontSize * 1.24);
+      const limSize = Math.round(fontSize * 0.46);
+      ctx.font = `800 ${opSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      const symW = ctx.measureText(node.symbol).width;
+      const lowM = node.lower ? measureNodes(ctx, node.lower, limSize) : null;
+      const upM = node.upper ? measureNodes(ctx, node.upper, limSize) : null;
+      const colW = Math.max(symW, lowM?.width || 0, upM?.width || 0) + fontSize * 0.18;
+      width += colW;
+      ascent = Math.max(ascent, opSize * 0.55 + (upM ? upM.height + fontSize * 0.08 : 0));
+      descent = Math.max(descent, opSize * 0.48 + (lowM ? lowM.height + fontSize * 0.08 : 0));
+    } else if (node.type === "matrix") {
+      const mat = measureMatrixLayout(ctx, node.rows, fontSize);
+      width += mat.totalW;
+      ascent = Math.max(ascent, mat.totalH / 2 + fontSize * 0.1);
+      descent = Math.max(descent, mat.totalH / 2 + fontSize * 0.1);
     }
   }
 
@@ -414,11 +641,34 @@ function drawNodes(
         cursorX + baseW + fontSize * 0.03,
         baselineY - fontSize * 0.42,
         expSize,
-        node.highlight ? accentColor : accentColor,
+        accentColor,
         accentColor,
         crossProgress
       );
       cursorX += baseW + expW + fontSize * 0.06;
+    } else if (node.type === "sub") {
+      const baseW = drawNodes(
+        ctx,
+        node.base,
+        cursorX,
+        baselineY,
+        fontSize,
+        inkColor,
+        accentColor,
+        crossProgress
+      );
+      const subSize = Math.round(fontSize * 0.54);
+      const subW = drawNodes(
+        ctx,
+        node.sub,
+        cursorX + baseW + fontSize * 0.02,
+        baselineY + fontSize * 0.34,
+        subSize,
+        inkColor,
+        accentColor,
+        crossProgress
+      );
+      cursorX += baseW + subW + fontSize * 0.05;
     } else if (node.type === "frac") {
       const subSize = Math.round(fontSize * 0.72);
       const numM = measureNodes(ctx, node.num, subSize);
@@ -426,7 +676,6 @@ function drawNodes(
       const barW = Math.max(numM.width, denM.width) + fontSize * 0.36;
       const centerX = cursorX + fontSize * 0.07 + barW / 2;
 
-      // Numerator above bar
       drawNodes(
         ctx,
         node.num,
@@ -438,7 +687,6 @@ function drawNodes(
         crossProgress
       );
 
-      // Fraction bar
       ctx.save();
       ctx.strokeStyle = inkColor;
       ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.065));
@@ -449,7 +697,6 @@ function drawNodes(
       ctx.stroke();
       ctx.restore();
 
-      // Denominator below bar
       drawNodes(
         ctx,
         node.den,
@@ -464,21 +711,36 @@ function drawNodes(
       cursorX += barW + fontSize * 0.14;
     } else if (node.type === "sqrt") {
       const innerM = measureNodes(ctx, node.inner, fontSize);
-      const hookW = fontSize * 0.58;
+      const rootSize = Math.round(fontSize * 0.44);
+      const rootM = node.root ? measureNodes(ctx, node.root, rootSize) : null;
+      const rootOffset = rootM ? Math.max(fontSize * 0.12, rootM.width * 0.45) : 0;
+      const hookW = fontSize * 0.58 + rootOffset;
       const padR = fontSize * 0.14;
       const topY = baselineY - innerM.ascent - fontSize * 0.08;
       const botY = baselineY + innerM.descent * 0.72;
 
-      // Vector radical symbol + extended overbar
+      if (node.root && rootM) {
+        drawNodes(
+          ctx,
+          node.root,
+          cursorX + Math.max(0, hookW * 0.44 - rootM.width),
+          baselineY - fontSize * 0.24,
+          rootSize,
+          accentColor,
+          accentColor,
+          crossProgress
+        );
+      }
+
       ctx.save();
       ctx.strokeStyle = inkColor;
       ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.075));
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.beginPath();
-      ctx.moveTo(cursorX + hookW * 0.08, baselineY + fontSize * 0.06);
-      ctx.lineTo(cursorX + hookW * 0.34, baselineY + fontSize * 0.06);
-      ctx.lineTo(cursorX + hookW * 0.56, botY);
+      ctx.moveTo(cursorX + rootOffset + (hookW - rootOffset) * 0.08, baselineY + fontSize * 0.06);
+      ctx.lineTo(cursorX + rootOffset + (hookW - rootOffset) * 0.34, baselineY + fontSize * 0.06);
+      ctx.lineTo(cursorX + rootOffset + (hookW - rootOffset) * 0.56, botY);
       ctx.lineTo(cursorX + hookW * 0.94, topY);
       ctx.lineTo(cursorX + hookW + innerM.width + padR, topY);
       ctx.stroke();
@@ -496,6 +758,159 @@ function drawNodes(
       );
 
       cursorX += hookW + innerM.width + padR + fontSize * 0.08;
+    } else if (node.type === "accent") {
+      const innerM = measureNodes(ctx, node.inner, fontSize);
+      const startNodeX = cursorX + fontSize * 0.03;
+      const w = drawNodes(
+        ctx,
+        node.inner,
+        startNodeX,
+        baselineY,
+        fontSize,
+        inkColor,
+        accentColor,
+        crossProgress
+      );
+      const topY = baselineY - innerM.ascent - fontSize * 0.12;
+      const endNodeX = startNodeX + w;
+
+      ctx.save();
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = Math.max(2.5, fontSize * 0.06);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      if (node.kind === "hat") {
+        const midX = (startNodeX + endNodeX) / 2;
+        ctx.moveTo(startNodeX, topY + fontSize * 0.08);
+        ctx.lineTo(midX, topY - fontSize * 0.08);
+        ctx.lineTo(endNodeX, topY + fontSize * 0.08);
+      } else if (node.kind === "vec") {
+        ctx.moveTo(startNodeX, topY);
+        ctx.lineTo(endNodeX, topY);
+        ctx.moveTo(endNodeX - fontSize * 0.12, topY - fontSize * 0.09);
+        ctx.lineTo(endNodeX, topY);
+        ctx.lineTo(endNodeX - fontSize * 0.12, topY + fontSize * 0.09);
+      } else {
+        ctx.moveTo(startNodeX, topY);
+        ctx.lineTo(endNodeX, topY);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      cursorX += w + fontSize * 0.06;
+    } else if (node.type === "bigop") {
+      const opSize = node.symbol === "lim" ? Math.round(fontSize * 0.86) : Math.round(fontSize * 1.24);
+      const limSize = Math.round(fontSize * 0.46);
+      ctx.font = `800 ${opSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      const symW = ctx.measureText(node.symbol).width;
+      const lowM = node.lower ? measureNodes(ctx, node.lower, limSize) : null;
+      const upM = node.upper ? measureNodes(ctx, node.upper, limSize) : null;
+      const colW = Math.max(symW, lowM?.width || 0, upM?.width || 0) + fontSize * 0.18;
+      const centerX = cursorX + colW / 2;
+
+      ctx.save();
+      ctx.fillStyle = inkColor;
+      ctx.font = `800 ${opSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.direction = "ltr";
+      ctx.fillText(node.symbol, centerX, baselineY);
+      ctx.restore();
+
+      if (node.upper && upM) {
+        drawNodes(
+          ctx,
+          node.upper,
+          centerX - upM.width / 2,
+          baselineY - opSize * 0.56 - upM.height * 0.25,
+          limSize,
+          accentColor,
+          accentColor,
+          crossProgress
+        );
+      }
+      if (node.lower && lowM) {
+        drawNodes(
+          ctx,
+          node.lower,
+          centerX - lowM.width / 2,
+          baselineY + opSize * 0.54 + lowM.height * 0.25,
+          limSize,
+          accentColor,
+          accentColor,
+          crossProgress
+        );
+      }
+
+      cursorX += colW;
+    } else if (node.type === "matrix") {
+      const mat = measureMatrixLayout(ctx, node.rows, fontSize);
+      const leftX = cursorX + fontSize * 0.07;
+      const rightX = leftX + mat.bracketW * 2 + mat.innerW;
+      const topY = baselineY - mat.totalH / 2;
+      const botY = baselineY + mat.totalH / 2;
+
+      // Draw enclosing brackets/parentheses/bars
+      ctx.save();
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = Math.max(3, fontSize * 0.065);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      if (node.delim === "vmatrix") {
+        ctx.beginPath();
+        ctx.moveTo(leftX + mat.bracketW * 0.5, topY);
+        ctx.lineTo(leftX + mat.bracketW * 0.5, botY);
+        ctx.moveTo(rightX - mat.bracketW * 0.5, topY);
+        ctx.lineTo(rightX - mat.bracketW * 0.5, botY);
+        ctx.stroke();
+      } else if (node.delim === "bmatrix") {
+        const cap = mat.bracketW * 0.72;
+        ctx.beginPath();
+        ctx.moveTo(leftX + cap, topY);
+        ctx.lineTo(leftX + 2, topY);
+        ctx.lineTo(leftX + 2, botY);
+        ctx.lineTo(leftX + cap, botY);
+        ctx.moveTo(rightX - cap, topY);
+        ctx.lineTo(rightX - 2, topY);
+        ctx.lineTo(rightX - 2, botY);
+        ctx.lineTo(rightX - cap, botY);
+        ctx.stroke();
+      } else {
+        const curve = mat.bracketW * 0.85;
+        ctx.beginPath();
+        ctx.moveTo(leftX + curve, topY);
+        ctx.quadraticCurveTo(leftX - curve * 0.3, baselineY, leftX + curve, botY);
+        ctx.moveTo(rightX - curve, topY);
+        ctx.quadraticCurveTo(rightX + curve * 0.3, baselineY, rightX - curve, botY);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      let curRowY = topY + mat.cellSize * 0.1;
+      node.rows.forEach((row, rIdx) => {
+        const rh = mat.rowHeights[rIdx];
+        const cellMidY = curRowY + rh / 2;
+        let curColX = leftX + mat.bracketW;
+        row.forEach((cellNodes, cIdx) => {
+          const cw = mat.colWidths[cIdx];
+          const cm = mat.cellMetrics[rIdx][cIdx];
+          drawNodes(
+            ctx,
+            cellNodes,
+            curColX + (cw - cm.width) / 2,
+            cellMidY,
+            mat.cellSize,
+            inkColor,
+            accentColor,
+            crossProgress
+          );
+          curColX += cw + mat.colGap;
+        });
+        curRowY += rh + mat.rowGap;
+      });
+
+      cursorX += mat.totalW;
     }
   }
 
@@ -526,6 +941,175 @@ function drawAnimatedCrossOut(
   ctx.lineTo(x1 + (x2 - x1) * p, y1 + (y2 - y1) * p);
   ctx.stroke();
   ctx.restore();
+}
+
+let cachedMeasureCtx: CanvasRenderingContext2D | null = null;
+function getOffscreenMeasureCtx(): CanvasRenderingContext2D | null {
+  if (cachedMeasureCtx) return cachedMeasureCtx;
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = 16;
+  c.height = 16;
+  cachedMeasureCtx = c.getContext("2d");
+  return cachedMeasureCtx;
+}
+
+/**
+ * Computes exact pixel X center of `token` within `rawExpr` when centered at `centerX`.
+ * Returns null if token cannot be matched in rendered math nodes.
+ */
+export function measureRichMathTokenX(
+  rawExpr: string,
+  token: string | undefined,
+  fontSizeBase: number,
+  centerX = 540,
+  maxWidth = 830,
+  notationMode: NotationMode = "latin",
+  ctxOverride?: CanvasRenderingContext2D | null
+): number | null {
+  if (!rawExpr || !token?.trim()) return null;
+  const ctx = ctxOverride ?? getOffscreenMeasureCtx();
+  if (!ctx) return null;
+
+  const expr = localizeMathString(rawExpr, notationMode);
+  const tok = localizeMathString(token.trim(), notationMode);
+  const segments = splitMixedArabicAndMath(expr, notationMode);
+
+  // Unified math formula path (the common case for equation_morph)
+  if (segments.length <= 1 && (!segments[0] || segments[0].type === "math")) {
+    const nodes = parseMathNodes(expr, tok, undefined);
+    let fontSize = fontSizeBase;
+    let metrics = measureNodes(ctx, nodes, fontSize);
+    while (metrics.width > maxWidth && fontSize > 24) {
+      fontSize -= 4;
+      metrics = measureNodes(ctx, nodes, fontSize);
+    }
+
+    const startX = centerX - metrics.width / 2;
+    const findHighlightCenter = (list: MathNode[], sx: number, sz: number): number | null => {
+      let cx = sx;
+      for (const n of list) {
+        const m = measureNodes(ctx, [n], sz);
+        if (n.type === "text") {
+          if (n.highlight) return cx + m.width / 2;
+        } else if (n.type === "sup") {
+          const baseM = measureNodes(ctx, n.base, sz);
+          const cleanTok = tok.replace(/^\^/, "").replace(/[{}()]/g, "");
+          const expNorm = normalizeLatexForCanvas(token.replace(/^\^/, ""));
+          if (tok.startsWith("^") && (cleanTok || expNorm)) {
+            return cx + baseM.width + (m.width - baseM.width) / 2;
+          }
+          const inBase = findHighlightCenter(n.base, cx, sz);
+          if (inBase !== null) return inBase;
+          const inExp = findHighlightCenter(n.exp, cx + baseM.width + sz * 0.03, Math.round(sz * 0.56));
+          if (inExp !== null) return inExp;
+        } else if (n.type === "sub") {
+          const baseM = measureNodes(ctx, n.base, sz);
+          const inBase = findHighlightCenter(n.base, cx, sz);
+          if (inBase !== null) return inBase;
+          const inSub = findHighlightCenter(n.sub, cx + baseM.width + sz * 0.02, Math.round(sz * 0.54));
+          if (inSub !== null) return inSub;
+        } else if (n.type === "frac") {
+          const subSz = Math.round(sz * 0.72);
+          const numM = measureNodes(ctx, n.num, subSz);
+          const denM = measureNodes(ctx, n.den, subSz);
+          const barW = Math.max(numM.width, denM.width) + sz * 0.36;
+          const fracCenter = cx + sz * 0.07 + barW / 2;
+          const inNum = findHighlightCenter(n.num, fracCenter - numM.width / 2, subSz);
+          if (inNum !== null) return inNum;
+          const inDen = findHighlightCenter(n.den, fracCenter - denM.width / 2, subSz);
+          if (inDen !== null) return inDen;
+        } else if (n.type === "sqrt") {
+          const hookW = sz * 0.58;
+          const inSqrt = findHighlightCenter(n.inner, cx + hookW + sz * 0.04, sz);
+          if (inSqrt !== null) return inSqrt;
+        }
+        cx += m.width;
+      }
+      return null;
+    };
+
+    const exact = findHighlightCenter(nodes, startX, fontSize);
+    if (exact !== null) return exact;
+  }
+
+  return null;
+}
+
+export function measureRichMathBox(
+  ctx: CanvasRenderingContext2D,
+  rawExpr: string,
+  opts: {
+    baseSize: number;
+    maxWidth?: number;
+    maxHeight?: number;
+    notationMode?: NotationMode;
+  }
+): { width: number; height: number; isRtl: boolean } {
+  if (!rawExpr) return { width: 0, height: opts.baseSize, isRtl: false };
+  const mode = opts.notationMode || "latin";
+  const expr = localizeMathString(rawExpr, mode);
+  const maxW = opts.maxWidth ?? 900;
+  const maxH = opts.maxHeight ?? 9999;
+
+  if (isPureArabicText(expr)) {
+    let sz = opts.baseSize;
+    ctx.save();
+    ctx.font = `700 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+    let w = ctx.measureText(expr).width;
+    while ((w > maxW || sz * 1.3 > maxH) && sz > 26) {
+      sz -= 4;
+      ctx.font = `700 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      w = ctx.measureText(expr).width;
+    }
+    ctx.restore();
+    return { width: w, height: sz * 1.35, isRtl: true };
+  }
+
+  const segments = splitMixedArabicAndMath(expr, mode);
+  if (segments.length > 1 || (segments.length === 1 && segments[0].type === "arabic")) {
+    let fontSize = Math.round(opts.baseSize * 0.88);
+    const measureMixed = (sz: number) => {
+      const gap = Math.max(10, sz * 0.25);
+      let total = 0;
+      let maxSegH = sz * 1.25;
+      for (const seg of segments) {
+        if (seg.type === "arabic") {
+          ctx.font = `700 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+          total += ctx.measureText(seg.value).width;
+        } else {
+          const m = measureNodes(ctx, parseMathNodes(seg.value), sz);
+          total += m.width;
+          maxSegH = Math.max(maxSegH, m.height);
+        }
+      }
+      total += gap * Math.max(0, segments.length - 1);
+      return { total, maxSegH };
+    };
+    ctx.save();
+    let layout = measureMixed(fontSize);
+    while ((layout.total > maxW || layout.maxSegH > maxH) && fontSize > 24) {
+      fontSize -= 4;
+      layout = measureMixed(fontSize);
+    }
+    ctx.restore();
+    return {
+      width: layout.total,
+      height: layout.maxSegH,
+      isRtl: segments.some((s) => s.type === "arabic"),
+    };
+  }
+
+  ctx.save();
+  const nodes = parseMathNodes(expr);
+  let fontSize = opts.baseSize;
+  let metrics = measureNodes(ctx, nodes, fontSize);
+  while ((metrics.width > maxW || metrics.height > maxH) && fontSize > 24) {
+    fontSize -= 4;
+    metrics = measureNodes(ctx, nodes, fontSize);
+  }
+  ctx.restore();
+  return { width: metrics.width, height: metrics.height, isRtl: false };
 }
 
 export interface RichMathOptions {

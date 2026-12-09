@@ -5,6 +5,89 @@ import { scheduleBackgroundMusic, scheduleCustomMusicBuffer, scheduleSlideSfx } 
 import { renderSlideFrame } from "./canvasRenderer";
 import { clampNarrationSpeed } from "./slideTiming";
 
+function easeOutCubicFade(x: number): number {
+  const c = Math.max(0, Math.min(1, x));
+  return 1 - Math.pow(1 - c, 3);
+}
+
+function renderFrameWithCrossFade(
+  ctx: CanvasRenderingContext2D,
+  fadeScratchCanvas: HTMLCanvasElement | null,
+  dims: { width: number; height: number; scaleX: number; scaleY: number },
+  project: MathProject,
+  slideTimings: SlideTiming[],
+  activeIdx: number,
+  localElapsed: number,
+  totalElapsed: number,
+  avatarImage: HTMLImageElement | null
+) {
+  const isFade =
+    (project.brand.overlaySettings?.transition || "none") === "fade" &&
+    activeIdx > 0 &&
+    localElapsed < 0.38 &&
+    fadeScratchCanvas !== null;
+
+  if (isFade && fadeScratchCanvas) {
+    const prevIdx = activeIdx - 1;
+    const prevDur = slideTimings[prevIdx]?.duration ?? project.slides[prevIdx].durationSec ?? 4;
+    ctx.save();
+    ctx.scale(dims.scaleX, dims.scaleY);
+    renderSlideFrame(
+      ctx,
+      project.slides[prevIdx],
+      prevIdx,
+      project.slides.length,
+      project.brand,
+      prevDur,
+      avatarImage,
+      totalElapsed,
+      project.aspectRatio
+    );
+    ctx.restore();
+
+    const sCtx = fadeScratchCanvas.getContext("2d");
+    if (sCtx) {
+      sCtx.clearRect(0, 0, dims.width, dims.height);
+      sCtx.save();
+      sCtx.scale(dims.scaleX, dims.scaleY);
+      renderSlideFrame(
+        sCtx,
+        project.slides[activeIdx],
+        activeIdx,
+        project.slides.length,
+        project.brand,
+        localElapsed,
+        avatarImage,
+        totalElapsed,
+        project.aspectRatio
+      );
+      sCtx.restore();
+
+      const alpha = easeOutCubicFade(localElapsed / 0.38);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(fadeScratchCanvas, 0, 0);
+      ctx.restore();
+      return;
+    }
+  }
+
+  ctx.save();
+  ctx.scale(dims.scaleX, dims.scaleY);
+  renderSlideFrame(
+    ctx,
+    project.slides[activeIdx],
+    activeIdx,
+    project.slides.length,
+    project.brand,
+    localElapsed,
+    avatarImage,
+    totalElapsed,
+    project.aspectRatio
+  );
+  ctx.restore();
+}
+
 function applyMusicDuckingEnvelope(
   gainParam: AudioParam,
   baseStart: number,
@@ -311,6 +394,13 @@ async function exportWithWebCodecsMp4(
     throw new Error("تعذّر تهيئة محرك الرسم للتصدير.");
   }
 
+  const fadeScratchCanvas =
+    project.brand.overlaySettings?.transition === "fade" ? document.createElement("canvas") : null;
+  if (fadeScratchCanvas) {
+    fadeScratchCanvas.width = dims.width;
+    fadeScratchCanvas.height = dims.height;
+  }
+
   const totalFrames = Math.max(1, Math.ceil(totalDuration * fps));
   const frameDurationUs = Math.round(1_000_000 / fps);
 
@@ -324,20 +414,17 @@ async function exportWithWebCodecsMp4(
     }
     const localElapsed = t - slideTimings[activeIdx].start;
 
-    ctx.save();
-    ctx.scale(dims.scaleX, dims.scaleY);
-    renderSlideFrame(
+    renderFrameWithCrossFade(
       ctx,
-      project.slides[activeIdx],
+      fadeScratchCanvas,
+      dims,
+      project,
+      slideTimings,
       activeIdx,
-      project.slides.length,
-      project.brand,
       localElapsed,
-      avatarImage,
       t,
-      project.aspectRatio
+      avatarImage
     );
-    ctx.restore();
 
     const videoFrame = new VideoFrame(canvas, {
       timestamp: Math.round(t * 1_000_000),
@@ -536,6 +623,13 @@ async function exportWithMediaRecorder(
     }
   }
 
+  const fadeScratchCanvas =
+    project.brand.overlaySettings?.transition === "fade" ? document.createElement("canvas") : null;
+  if (fadeScratchCanvas) {
+    fadeScratchCanvas.width = dims.width;
+    fadeScratchCanvas.height = dims.height;
+  }
+
   recorder.start(250);
   const startWall = performance.now();
 
@@ -569,20 +663,17 @@ async function exportWithMediaRecorder(
         if (elapsed >= slideTimings[i].start) activeIdx = i;
       }
       const localElapsed = elapsed - slideTimings[activeIdx].start;
-      ctx.save();
-      ctx.scale(dims.scaleX, dims.scaleY);
-      renderSlideFrame(
+      renderFrameWithCrossFade(
         ctx,
-        project.slides[activeIdx],
+        fadeScratchCanvas,
+        dims,
+        project,
+        slideTimings,
         activeIdx,
-        project.slides.length,
-        project.brand,
         localElapsed,
-        avatarImage,
         elapsed,
-        project.aspectRatio
+        avatarImage
       );
-      ctx.restore();
 
       const pct = Math.min(97, Math.max(12, Math.round(12 + (elapsed / totalDuration) * 85)));
       onProgress(pct, `جارٍ التصيير: المشهد ${activeIdx + 1} من ${project.slides.length}`);

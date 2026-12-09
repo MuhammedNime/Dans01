@@ -9,6 +9,7 @@ import type {
   LogoPositionPreset,
   LogoSettings,
   LogoShapeType,
+  LogoTextColorMode,
 } from "../types";
 
 interface BrandLogoStudioProps {
@@ -44,9 +45,23 @@ const SHAPE_OPTIONS: { value: LogoShapeType; label: string }[] = [
   { value: "free", label: "حر (PNG)" },
 ];
 
-const LAYOUT_DIR_OPTIONS: { value: LogoLayoutDirection; label: string }[] = [
-  { value: "horizontal", label: "أفقي" },
-  { value: "vertical", label: "عمودي" },
+const WORD_PLACEMENT_OPTIONS: {
+  id: string;
+  direction: LogoLayoutDirection;
+  swapOrder: boolean;
+  label: string;
+}[] = [
+  { id: "h_right", direction: "horizontal", swapOrder: false, label: "يمين الأيقونة" },
+  { id: "h_left", direction: "horizontal", swapOrder: true, label: "يسار الأيقونة" },
+  { id: "v_bottom", direction: "vertical", swapOrder: false, label: "أسفل الأيقونة" },
+  { id: "v_top", direction: "vertical", swapOrder: true, label: "أعلى الأيقونة" },
+];
+
+const TEXT_COLOR_OPTIONS: { value: LogoTextColorMode; label: string }[] = [
+  { value: "auto", label: "تلقائي" },
+  { value: "light", label: "أبيض" },
+  { value: "dark", label: "داكن" },
+  { value: "accent", label: "بلون التمييز" },
 ];
 
 const BACKDROP_OPTIONS: { value: LogoBackdropStyle; label: string }[] = [
@@ -229,17 +244,47 @@ export function BrandLogoStudio({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="flex flex-col gap-1">
+          <span className="font-semibold text-slate-700">موضع اسم القناة بالنسبة للأيقونة</span>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl">
+            {WORD_PLACEMENT_OPTIONS.map((opt) => {
+              const active =
+                logo.layoutDirection === opt.direction &&
+                Boolean(logo.swapOrder) === opt.swapOrder;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    updateLogo({
+                      layoutDirection: opt.direction,
+                      swapOrder: opt.swapOrder,
+                    })
+                  }
+                  className={`min-h-[32px] px-1.5 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                    active
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div className="flex flex-col gap-1">
-            <span className="font-semibold text-slate-700">ترتيب الشعار والاسم</span>
-            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
-              {LAYOUT_DIR_OPTIONS.map((opt) => (
+            <span className="font-semibold text-slate-700">لون اسم الشعار</span>
+            <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl">
+              {TEXT_COLOR_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
-                  onClick={() => updateLogo({ layoutDirection: opt.value })}
-                  className={`min-h-[32px] text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                    logo.layoutDirection === opt.value
+                  onClick={() => updateLogo({ textColorMode: opt.value })}
+                  className={`min-h-[30px] px-1 text-[10px] font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                    (logo.textColorMode || "auto") === opt.value
                       ? "bg-white text-slate-900 shadow-sm"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
@@ -255,7 +300,7 @@ export function BrandLogoStudio({
             <select
               value={logo.backdrop}
               onChange={(e) => updateLogo({ backdrop: e.target.value as LogoBackdropStyle })}
-              className="w-full min-h-[40px] px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white font-semibold"
+              className="w-full min-h-[38px] px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white font-semibold"
             >
               {BACKDROP_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -387,6 +432,9 @@ export function BrandLogoStudio({
             </div>
           </div>
         )}
+        <p className="text-[11px] text-slate-500">
+          تلميح: يمكنك سحب الشعار مباشرة بإصبعك أو الفأرة فوق شاشة المعاينة لنقله لأي نقطة.
+        </p>
       </div>
 
       {/* Motion Above Video */}

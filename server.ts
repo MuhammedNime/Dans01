@@ -11,8 +11,11 @@ import {
   isRotatableKeyErrorText,
   isTransientErrorText,
   LESSON_SYSTEM_INSTRUCTION,
+  lessonResponseSchema,
+  normalizeNarrationForTts,
   normalizeSlidePayload,
   parseApiKeyList,
+  slideItemSchema,
   splitTextForTtsChunks,
 } from "./src/engine/lessonSchema.ts";
 
@@ -247,6 +250,8 @@ async function startServer() {
         : "9:16";
       const styleMode = typeof req.body?.styleMode === "string" ? req.body.styleMode : "alternating";
       const formatStyle = typeof req.body?.formatStyle === "string" ? req.body.formatStyle : "trick";
+      const gradeLevel = typeof req.body?.gradeLevel === "string" ? req.body.gradeLevel : "general";
+      const accuracyMode = req.body?.accuracyMode === "deep" ? "deep" : "standard";
       const includeVisualDiagrams = req.body?.includeVisualDiagrams !== false;
       const includeChallengeOutro = req.body?.includeChallengeOutro !== false;
 
@@ -271,6 +276,8 @@ async function startServer() {
         formatStyle,
         includeVisualDiagrams,
         includeChallengeOutro,
+        gradeLevel,
+        accuracyMode,
       });
 
       const contentsPayload = hasImage
@@ -283,27 +290,48 @@ async function startServer() {
         : prompt;
 
       const isLargeLesson = isAutoSlideCount || slideCount > 15;
-      const primaryTimeoutMs = isLargeLesson ? 55000 : hasImage ? 35000 : 30000;
-      const fallbackTimeoutMs = isLargeLesson ? 75000 : 50000;
+      const isDeep = accuracyMode === "deep";
+      const primaryTimeoutMs = isLargeLesson || isDeep ? 70000 : hasImage ? 38000 : 32000;
+      const fallbackTimeoutMs = isLargeLesson || isDeep ? 80000 : 50000;
 
-      const invokeLessonModel = async (model: string, useLowThinking: boolean, timeoutMs: number) =>
+      const invokeLessonModel = async (
+        model: string,
+        thinkingLevel: ThinkingLevel | null,
+        timeoutMs: number,
+        useSchema = true
+      ) =>
         runWithServerKeyRotation(role, async (apiKey) => {
           const startedAt = Date.now();
           const ai = createServerAiClient(apiKey);
-          const callPromise = ai.models.generateContent({
-            model,
-            contents: contentsPayload,
-            config: {
-              systemInstruction: LESSON_SYSTEM_INSTRUCTION,
-              responseMimeType: "application/json",
-              ...(useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-            },
-          });
-          const timeoutPromise = new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
-          );
+          const executeCall = async (withSchema: boolean) => {
+            const callPromise = ai.models.generateContent({
+              model,
+              contents: contentsPayload,
+              config: {
+                systemInstruction: LESSON_SYSTEM_INSTRUCTION,
+                responseMimeType: "application/json",
+                ...(withSchema ? { responseSchema: lessonResponseSchema as Record<string, unknown> } : {}),
+                ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+              },
+            });
+            const timeoutPromise = new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
+            );
+            return Promise.race([callPromise, timeoutPromise]);
+          };
+
           try {
-            const response = await Promise.race([callPromise, timeoutPromise]);
+            let response;
+            try {
+              response = await executeCall(useSchema);
+            } catch (schemaErr) {
+              const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+              if (useSchema && (sm.includes("400") || sm.includes("INVALID_ARGUMENT"))) {
+                response = await executeCall(false);
+              } else {
+                throw schemaErr;
+              }
+            }
             const rawText = (response.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
             if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
             const parsed = JSON.parse(rawText);
@@ -324,7 +352,12 @@ async function startServer() {
 
       let generated: { parsed: Record<string, unknown>; rawSlides: Record<string, unknown>[] };
       try {
-        generated = await invokeLessonModel("gemini-4-hydrogen", true, primaryTimeoutMs);
+        generated = await invokeLessonModel(
+          "gemini-4-hydrogen",
+          isDeep ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
+          primaryTimeoutMs,
+          true
+        );
       } catch (primaryErr) {
         const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
         const canFallback =
@@ -334,7 +367,7 @@ async function startServer() {
         if (!canFallback) {
           throw primaryErr;
         }
-        generated = await invokeLessonModel("gemini-3.1-flash-lite", false, fallbackTimeoutMs);
+        generated = await invokeLessonModel("gemini-3.1-flash-lite", null, fallbackTimeoutMs, true);
       }
 
       const { parsed, rawSlides } = generated;
@@ -376,19 +409,34 @@ async function startServer() {
       const invokeImprove = async (model: string, useLowThinking: boolean, timeoutMs: number) =>
         runWithServerKeyRotation("ai", async (apiKey) => {
           const ai = createServerAiClient(apiKey);
-          const callPromise = ai.models.generateContent({
-            model,
-            contents: prompt,
-            config: {
-              systemInstruction: `${LESSON_SYSTEM_INSTRUCTION}\nأعد كائن JSON لشريحة واحدة فقط (slide object) وليس مصفوفة.`,
-              responseMimeType: "application/json",
-              ...(useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-            },
-          });
-          const timeoutPromise = new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
-          );
-          const response = await Promise.race([callPromise, timeoutPromise]);
+          const executeImprove = async (withSchema: boolean) => {
+            const callPromise = ai.models.generateContent({
+              model,
+              contents: prompt,
+              config: {
+                systemInstruction: `${LESSON_SYSTEM_INSTRUCTION}\nأعد كائن JSON لشريحة واحدة فقط (slide object) وليس مصفوفة.`,
+                responseMimeType: "application/json",
+                ...(withSchema ? { responseSchema: slideItemSchema as Record<string, unknown> } : {}),
+                ...(useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+              },
+            });
+            const timeoutPromise = new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
+            );
+            return Promise.race([callPromise, timeoutPromise]);
+          };
+
+          let response;
+          try {
+            response = await executeImprove(true);
+          } catch (schemaErr) {
+            const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+            if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+              response = await executeImprove(false);
+            } else {
+              throw schemaErr;
+            }
+          }
           const rawText = (response.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
           if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
           return JSON.parse(rawText) as Record<string, unknown>;
@@ -443,6 +491,7 @@ async function startServer() {
       let bitsPerSample = 16;
 
       for (const chunkText of chunks) {
+        const spokenChunk = normalizeNarrationForTts(chunkText) || chunkText;
         const response = await callWithRetry(
           () =>
             runWithServerKeyRotation("tts", async (apiKey) => {
@@ -454,7 +503,7 @@ async function startServer() {
                     role: "user",
                     parts: [
                       {
-                        text: chunkText,
+                        text: spokenChunk,
                         speechMetadata: {
                           style,
                         },

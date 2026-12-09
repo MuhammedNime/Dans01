@@ -13,6 +13,7 @@ export type SlideLayout =
   | "find_mistake"
   | "split_compare"
   | "animated_diagram"
+  | "live_solve"
   | "challenge_outro";
 
 export type SlideTheme = "light" | "dark" | "navy" | "chalkboard";
@@ -28,6 +29,7 @@ export type VideoFormatStyle =
   | "find_mistake"
   | "compare"
   | "visual_proof"
+  | "live_solve"
   | "challenge";
 
 export type TemplateCategory = "tricks" | "geometry" | "algebra" | "mistakes_compare";
@@ -45,6 +47,15 @@ export interface MorphStage {
   toToken?: string;
   motionType?: MorphMotionType;
   note?: string;
+}
+
+export interface LiveSolveStep {
+  expr: string;
+  propertyLabel?: string;
+  note?: string;
+  accentPart?: string;
+  crossOutPart?: string;
+  isFinalAnswer?: boolean;
 }
 
 export interface SlideStep {
@@ -66,6 +77,10 @@ export type HookVisualStyle =
   | "blueprint_grid";
 
 export type TemplateVisualTone = "clean" | "bold_accent" | "editorial" | "tech_grid";
+
+export type GradeLevel = "general" | "elementary" | "middle" | "high" | "university";
+
+export type MathAccuracyMode = "standard" | "deep";
 
 export interface SlideVisualData {
   hookStyle?: HookVisualStyle;
@@ -96,7 +111,10 @@ export interface SlideVisualData {
   traditionalLabel?: string;
   shortcutLabel?: string;
   challengeAnswer?: string;
+  stepQuizMode?: boolean;
   morphStages?: MorphStage[];
+  liveSolveQuestion?: string;
+  liveSolveSteps?: LiveSolveStep[];
   animatedDiagram?: AnimatedDiagramData;
 }
 
@@ -116,10 +134,19 @@ export interface AnimatedFunctionCurve {
   fillUnderCurve?: boolean;
   areaFromX?: number;
   areaToX?: number;
+  areaToExpr?: string;
   tangentDot?: boolean;
 }
 
-export type AnimatedShapeKind = "point" | "line" | "arrow" | "circle" | "arc" | "rect" | "polygon";
+export type AnimatedShapeKind =
+  | "point"
+  | "line"
+  | "arrow"
+  | "circle"
+  | "arc"
+  | "rect"
+  | "polygon"
+  | "right_angle";
 
 export interface AnimatedShapeElement {
   kind: AnimatedShapeKind;
@@ -128,6 +155,7 @@ export interface AnimatedShapeElement {
   dashed?: boolean;
   fill?: boolean;
   fillOpacity?: number;
+  openDot?: boolean;
   x: number;
   y: number;
   x2?: number;
@@ -216,10 +244,14 @@ export interface AudioSettings {
 
 export type CaptionPosition = "bottom" | "middle" | "top";
 export type CaptionHighlightStyle = "pill" | "text";
+export type SlideHeaderAlign = "right" | "center" | "left";
 
 export interface OverlaySettings {
   showHeader: boolean;
   showCounter: boolean;
+  showSlideTitle?: boolean;
+  showKicker?: boolean;
+  slideHeaderAlign?: SlideHeaderAlign;
   showCaptions: boolean;
   showProgressBar: boolean;
   transition?: SlideTransitionType;
@@ -249,6 +281,7 @@ export type LogoMotionType =
 export type LogoShapeType = "circle" | "rounded" | "square" | "free";
 export type LogoLayoutDirection = "horizontal" | "vertical";
 export type LogoBackdropStyle = "none" | "glass" | "pill";
+export type LogoTextColorMode = "auto" | "light" | "dark" | "accent";
 
 export interface LogoSettings {
   showImage: boolean;
@@ -261,6 +294,8 @@ export interface LogoSettings {
   opacity: number; // 0.1 to 1.0
   shape: LogoShapeType;
   layoutDirection: LogoLayoutDirection;
+  swapOrder?: boolean;
+  textColorMode?: LogoTextColorMode;
   backdrop: LogoBackdropStyle;
   badgeColor?: string;
   motion: LogoMotionType;

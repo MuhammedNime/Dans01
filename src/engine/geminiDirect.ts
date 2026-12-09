@@ -6,8 +6,11 @@ import {
   isRotatableKeyErrorText,
   isTransientErrorText,
   LESSON_SYSTEM_INSTRUCTION,
+  lessonResponseSchema,
+  normalizeNarrationForTts,
   normalizeSlidePayload,
   parseApiKeyList,
+  slideItemSchema,
   splitTextForTtsChunks,
 } from "./lessonSchema";
 
@@ -305,11 +308,14 @@ export async function generateLessonDirect(params: {
   formatStyle: string;
   includeVisualDiagrams: boolean;
   includeChallengeOutro: boolean;
+  gradeLevel?: string;
+  accuracyMode?: string;
 }): Promise<{ title: string; hashtags: string; description: string; slides: MathSlide[] }> {
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
   const role: ApiKeyRole = hasImage ? "vision" : "ai";
   const isAutoSlideCount = params.slideCount === "auto" || params.slideCount === 0;
   const numericCount = isAutoSlideCount ? 0 : Math.min(80, Math.max(3, Number(params.slideCount) || 10));
+  const isDeep = params.accuracyMode === "deep";
 
   const prompt = buildLessonPrompt({
     topic: params.topic,
@@ -321,6 +327,8 @@ export async function generateLessonDirect(params: {
     formatStyle: params.formatStyle,
     includeVisualDiagrams: params.includeVisualDiagrams,
     includeChallengeOutro: params.includeChallengeOutro,
+    gradeLevel: params.gradeLevel,
+    accuracyMode: params.accuracyMode,
   });
 
   const parts = hasImage
@@ -331,24 +339,37 @@ export async function generateLessonDirect(params: {
     : [{ text: prompt }];
 
   const isLarge = isAutoSlideCount || numericCount > 15;
-  const primaryTimeoutMs = isLarge ? 55000 : hasImage ? 35000 : 30000;
-  const fallbackTimeoutMs = isLarge ? 75000 : 50000;
+  const primaryTimeoutMs = isLarge || isDeep ? 70000 : hasImage ? 38000 : 32000;
+  const fallbackTimeoutMs = isLarge || isDeep ? 80000 : 50000;
 
-  const invoke = async (model: string, useLowThinking: boolean, timeoutMs: number) =>
+  const invoke = async (model: string, thinkingLevel: "LOW" | "MEDIUM" | null, timeoutMs: number) =>
     runWithKeyRotation(role, async (apiKey) => {
-      const resp = await callGeminiRest(
-        apiKey,
-        model,
-        {
-          systemInstruction: { parts: [{ text: LESSON_SYSTEM_INSTRUCTION }] },
-          contents: [{ role: "user", parts }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            ...(useLowThinking ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
+      const execute = async (withSchema: boolean) =>
+        callGeminiRest(
+          apiKey,
+          model,
+          {
+            systemInstruction: { parts: [{ text: LESSON_SYSTEM_INSTRUCTION }] },
+            contents: [{ role: "user", parts }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              ...(withSchema ? { responseSchema: lessonResponseSchema } : {}),
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+            },
           },
-        },
-        timeoutMs
-      );
+          timeoutMs
+        );
+      let resp;
+      try {
+        resp = await execute(true);
+      } catch (schemaErr) {
+        const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+        if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+          resp = await execute(false);
+        } else {
+          throw schemaErr;
+        }
+      }
       const rawText = extractRestText(resp);
       if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
       const parsed = JSON.parse(rawText);
@@ -364,7 +385,7 @@ export async function generateLessonDirect(params: {
   try {
     let generated: { parsed: Record<string, unknown>; rawSlides: Record<string, unknown>[] };
     try {
-      generated = await invoke("gemini-4-hydrogen", true, primaryTimeoutMs);
+      generated = await invoke("gemini-4-hydrogen", isDeep ? "MEDIUM" : "LOW", primaryTimeoutMs);
     } catch (primaryErr) {
       const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
       if (
@@ -375,7 +396,7 @@ export async function generateLessonDirect(params: {
       ) {
         throw primaryErr;
       }
-      generated = await invoke("gemini-3.1-flash-lite", false, fallbackTimeoutMs);
+      generated = await invoke("gemini-3.1-flash-lite", null, fallbackTimeoutMs);
     }
 
     const slides = generated.rawSlides.map((s, idx) =>
@@ -406,25 +427,38 @@ export async function improveSlideDirect(params: {
 
   const invoke = async (model: string, useLowThinking: boolean, timeoutMs: number) =>
     runWithKeyRotation("ai", async (apiKey) => {
-      const resp = await callGeminiRest(
-        apiKey,
-        model,
-        {
-          systemInstruction: {
-            parts: [
-              {
-                text: `${LESSON_SYSTEM_INSTRUCTION}\nأعد كائن JSON لشريحة واحدة فقط (slide object) وليس مصفوفة.`,
-              },
-            ],
+      const execute = async (withSchema: boolean) =>
+        callGeminiRest(
+          apiKey,
+          model,
+          {
+            systemInstruction: {
+              parts: [
+                {
+                  text: `${LESSON_SYSTEM_INSTRUCTION}\nأعد كائن JSON لشريحة واحدة فقط (slide object) وليس مصفوفة.`,
+                },
+              ],
+            },
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              ...(withSchema ? { responseSchema: slideItemSchema } : {}),
+              ...(useLowThinking ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
+            },
           },
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            ...(useLowThinking ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
-          },
-        },
-        timeoutMs
-      );
+          timeoutMs
+        );
+      let resp;
+      try {
+        resp = await execute(true);
+      } catch (schemaErr) {
+        const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+        if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+          resp = await execute(false);
+        } else {
+          throw schemaErr;
+        }
+      }
       const rawText = extractRestText(resp);
       if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
       return JSON.parse(rawText) as Record<string, unknown>;
@@ -469,6 +503,7 @@ export async function generateTtsDirect(params: {
     let bitsPerSample = 16;
 
     for (const chunkText of chunks) {
+      const spokenChunk = normalizeNarrationForTts(chunkText) || chunkText;
       const singleWav = await runWithKeyRotation("tts", async (apiKey) => {
         const resp = await callGeminiRest(
           apiKey,
@@ -477,7 +512,7 @@ export async function generateTtsDirect(params: {
             contents: [
               {
                 role: "user",
-                parts: [{ text: chunkText, speechMetadata: { style } }],
+                parts: [{ text: spokenChunk, speechMetadata: { style } }],
               },
             ],
             generationConfig: {

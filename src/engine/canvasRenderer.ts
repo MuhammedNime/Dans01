@@ -2,12 +2,14 @@ import type { ChannelBrand, DiagramColorRole, MathSlide, VideoAspectRatio } from
 import { computeAnimatedDiagramFrame } from "./animatedDiagram";
 import { type AspectRatioSpec, getAspectRatioSpec } from "./aspectRatio";
 import { computeLogoPlacement } from "./brandLogoLayout";
-import { drawRichMath, localizeMathString } from "./mathNotation";
+import { drawRichMath, localizeMathString, measureRichMathBox, measureRichMathTokenX } from "./mathNotation";
+import { computeLiveSolveFrame } from "./liveSolveTimeline";
 import { computeMorphFrame } from "./morphTimeline";
 import {
   computeNarrationCueState,
   matchLabelCue,
   matchStepCue,
+  parseTriangleSideLabel,
   resolveTriangleSideRoles,
 } from "./narrationCue";
 import {
@@ -121,7 +123,7 @@ function drawPill(
 function drawKaraokeCaptions(
   ctx: CanvasRenderingContext2D,
   narration: string,
-  progress: number,
+  activeWordIdxFromCue: number,
   palette: ThemePalette,
   spec: AspectRatioSpec,
   overlay: {
@@ -133,10 +135,7 @@ function drawKaraokeCaptions(
   const words = narration.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return;
 
-  const activeWordIdx = Math.min(
-    words.length - 1,
-    Math.floor(Math.max(0, Math.min(0.999, progress)) * words.length)
-  );
+  const activeWordIdx = Math.max(0, Math.min(words.length - 1, activeWordIdxFromCue));
 
   const windowSize = 6;
   const windowIdx = Math.floor(activeWordIdx / windowSize);
@@ -309,10 +308,20 @@ function drawBrandLogoOverlay(
     ctx.fill();
   }
 
+  const swapOrder = Boolean(cfg.swapOrder);
+
   // Draw image / monogram
   if (hasImg) {
-    const imgX = isVertical ? boxX + (boxW - imgW) / 2 : boxX + padX;
-    const imgY = isVertical ? boxY + padY : boxY + (boxH - imgH) / 2;
+    const imgX = isVertical
+      ? boxX + (boxW - imgW) / 2
+      : swapOrder
+        ? boxX + padX + (hasTxt ? textBlockW + gap : 0)
+        : boxX + padX;
+    const imgY = isVertical
+      ? swapOrder
+        ? boxY + padY + (hasTxt ? textBlockH + gap : 0)
+        : boxY + padY
+      : boxY + (boxH - imgH) / 2;
 
     if (cfg.shape !== "free" || !hasImageObj) {
       ctx.save();
@@ -355,59 +364,64 @@ function drawBrandLogoOverlay(
 
   // Draw name & subtitle
   if (hasTxt) {
-    const textColor = cfg.backdrop === "pill" ? "#FFFFFF" : palette.ink;
-    const subColor = cfg.backdrop === "pill" ? "rgba(255,255,255,0.85)" : palette.muted;
+    const colorMode = cfg.textColorMode || "auto";
+    const textColor =
+      colorMode === "light"
+        ? "#FFFFFF"
+        : colorMode === "dark"
+          ? "#0F172A"
+          : colorMode === "accent"
+            ? palette.accent
+            : cfg.backdrop === "pill"
+              ? "#FFFFFF"
+              : palette.ink;
+    const subColor =
+      colorMode === "light"
+        ? "rgba(255,255,255,0.82)"
+        : colorMode === "dark"
+          ? "#475569"
+          : colorMode === "accent"
+            ? palette.muted
+            : cfg.backdrop === "pill"
+              ? "rgba(255,255,255,0.85)"
+              : palette.muted;
+
     const textCenterY = isVertical
-      ? boxY + padY + (hasImg ? imgH + gap : 0) + textBlockH / 2
+      ? swapOrder
+        ? boxY + padY + textBlockH / 2
+        : boxY + padY + (hasImg ? imgH + gap : 0) + textBlockH / 2
       : boxY + boxH / 2;
 
-    const textAnchorX = isVertical
+    const textAreaLeftX = swapOrder ? boxX + padX : boxX + padX + (hasImg ? imgW + gap : 0);
+    const textDrawX = isVertical
       ? boxX + boxW / 2
-      : boxX + padX + (hasImg ? imgW + gap : 0);
+      : swapOrder
+        ? textAreaLeftX + textBlockW
+        : textAreaLeftX;
 
-    ctx.textAlign = isVertical ? "center" : "left";
+    ctx.textAlign = isVertical ? "center" : swapOrder ? "right" : "left";
     ctx.textBaseline = "middle";
 
     if (nameStr && subStr) {
       ctx.fillStyle = textColor;
       ctx.font = `700 32px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
       ctx.direction = /[\u0600-\u06FF]/.test(nameStr) ? "rtl" : "ltr";
-      ctx.fillText(
-        nameStr,
-        isVertical ? textAnchorX : /[\u0600-\u06FF]/.test(nameStr) ? textAnchorX + textBlockW : textAnchorX,
-        textCenterY - 12
-      );
+      ctx.fillText(nameStr, textDrawX, textCenterY - 12);
 
       ctx.fillStyle = subColor;
       ctx.font = `600 20px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
       ctx.direction = /[\u0600-\u06FF]/.test(subStr) ? "rtl" : "ltr";
-      ctx.fillText(
-        subStr,
-        isVertical ? textAnchorX : /[\u0600-\u06FF]/.test(subStr) ? textAnchorX + textBlockW : textAnchorX,
-        textCenterY + 18
-      );
+      ctx.fillText(subStr, textDrawX, textCenterY + 18);
     } else if (nameStr) {
       ctx.fillStyle = textColor;
       ctx.font = `700 32px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-      const isRtl = /[\u0600-\u06FF]/.test(nameStr);
-      ctx.direction = isRtl ? "rtl" : "ltr";
-      ctx.textAlign = isVertical ? "center" : isRtl ? "right" : "left";
-      ctx.fillText(
-        nameStr,
-        isVertical ? textAnchorX : isRtl ? textAnchorX + textBlockW : textAnchorX,
-        textCenterY + 1
-      );
+      ctx.direction = /[\u0600-\u06FF]/.test(nameStr) ? "rtl" : "ltr";
+      ctx.fillText(nameStr, textDrawX, textCenterY + 1);
     } else if (subStr) {
       ctx.fillStyle = subColor;
       ctx.font = `600 20px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
-      const isRtl = /[\u0600-\u06FF]/.test(subStr);
-      ctx.direction = isRtl ? "rtl" : "ltr";
-      ctx.textAlign = isVertical ? "center" : isRtl ? "right" : "left";
-      ctx.fillText(
-        subStr,
-        isVertical ? textAnchorX : isRtl ? textAnchorX + textBlockW : textAnchorX,
-        textCenterY + 1
-      );
+      ctx.direction = /[\u0600-\u06FF]/.test(subStr) ? "rtl" : "ltr";
+      ctx.fillText(subStr, textDrawX, textCenterY + 1);
     }
   }
 
@@ -466,6 +480,9 @@ export function renderSlideFrame(
   const overlay = brand.overlaySettings || {
     showHeader: true,
     showCounter: true,
+    showSlideTitle: true,
+    showKicker: true,
+    slideHeaderAlign: "right" as const,
     showCaptions: true,
     showProgressBar: true,
     transition: "none",
@@ -486,37 +503,54 @@ export function renderSlideFrame(
     ctx.translate(-spec.width / 2, -spec.height / 2);
   }
 
-  ctx.save();
-  ctx.translate(spec.width - spec.headerRight, spec.headerTop);
-  ctx.scale(spec.headerScale, spec.headerScale);
-  if (overlay.showCounter) {
-    const counterStr = `${String(slideIndex + 1).padStart(2, "0")} / ${String(totalSlides).padStart(2, "0")}`;
-    ctx.font = `600 26px "IBM Plex Mono", monospace`;
-    ctx.fillStyle = palette.muted;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    ctx.direction = "ltr";
-    ctx.fillText(counterStr, 0, 20);
-  }
+  const showCounter = overlay.showCounter !== false;
+  const showKicker = overlay.showKicker !== false;
+  const showSlideTitle = overlay.showSlideTitle !== false;
+  const headerAlign = overlay.slideHeaderAlign || "right";
+  const headerAnchorX =
+    headerAlign === "center"
+      ? spec.width / 2
+      : headerAlign === "left"
+        ? spec.headerRight
+        : spec.width - spec.headerRight;
 
-  if (slide.kicker) {
-    ctx.font = `600 30px "IBM Plex Sans Arabic", sans-serif`;
-    ctx.fillStyle = palette.muted;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    ctx.direction = "rtl";
-    ctx.fillText(slide.kicker, 0, 80);
-  }
+  if (showCounter || (showKicker && slide.kicker) || (showSlideTitle && slide.title)) {
+    ctx.save();
+    ctx.translate(headerAnchorX, spec.headerTop);
+    ctx.scale(spec.headerScale, spec.headerScale);
+    let curY = 20;
 
-  if (slide.title) {
-    ctx.font = `800 54px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-    ctx.fillStyle = palette.ink;
-    ctx.textAlign = "right";
-    ctx.textBaseline = "middle";
-    ctx.direction = "rtl";
-    ctx.fillText(slide.title, 0, 147);
+    if (showCounter) {
+      const counterStr = `${String(slideIndex + 1).padStart(2, "0")} / ${String(totalSlides).padStart(2, "0")}`;
+      ctx.font = `600 26px "IBM Plex Mono", monospace`;
+      ctx.fillStyle = palette.muted;
+      ctx.textAlign = headerAlign;
+      ctx.textBaseline = "middle";
+      ctx.direction = "ltr";
+      ctx.fillText(counterStr, 0, curY);
+      curY += 60;
+    }
+
+    if (showKicker && slide.kicker) {
+      ctx.font = `600 30px "IBM Plex Sans Arabic", sans-serif`;
+      ctx.fillStyle = palette.muted;
+      ctx.textAlign = headerAlign;
+      ctx.textBaseline = "middle";
+      ctx.direction = "rtl";
+      ctx.fillText(slide.kicker, 0, curY);
+      curY += 67;
+    }
+
+    if (showSlideTitle && slide.title) {
+      ctx.font = `800 54px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      ctx.fillStyle = palette.ink;
+      ctx.textAlign = headerAlign;
+      ctx.textBaseline = "middle";
+      ctx.direction = "rtl";
+      ctx.fillText(slide.title, 0, curY);
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
   // 3. Central Motion Graphics Stage (virtual 1080x1920 scaled & centered into target canvas)
   const centerX = CANVAS_WIDTH / 2;
@@ -1096,7 +1130,15 @@ export function renderSlideFrame(
       );
     }
   } else if (slide.layout === "equation_morph") {
-    const m = computeMorphFrame(slide, slideElapsedSec, duration, centerX, stageCenterY);
+    const m = computeMorphFrame(
+      slide,
+      slideElapsedSec,
+      duration,
+      centerX,
+      stageCenterY,
+      (expr, tok, fSize, cx, maxW) => measureRichMathTokenX(expr, tok, fSize, cx, maxW, notationMode, ctx)
+    );
+    const quizMasked = Boolean(slide.visualData?.stepQuizMode) && progress < 0.7;
 
     // Top stage progress header & segments
     ctx.save();
@@ -1202,17 +1244,18 @@ export function renderSlideFrame(
       ctx.strokeStyle = borderColor;
       ctx.stroke();
 
-      drawRichMath(ctx, row.stage.expr, {
+      const hideRowForQuiz = quizMasked && row.index === m.stages.length - 1;
+      drawRichMath(ctx, hideRowForQuiz ? "؟" : row.stage.expr, {
         cx: 0,
         cy: 0,
         baseSize: row.fontSizePx,
         maxWidth: 830,
         maxHeight: Math.max(46, row.height - 18),
-        inkColor: row.isFinalAnswer ? palette.accent : palette.ink,
+        inkColor: row.isFinalAnswer || hideRowForQuiz ? palette.accent : palette.ink,
         accentColor: palette.accent,
-        accentPart: row.highlightToken,
-        crossOutPart: row.crossToken,
-        crossProgress: row.crossActive ? 1 : 0,
+        accentPart: hideRowForQuiz ? undefined : row.highlightToken,
+        crossOutPart: hideRowForQuiz ? undefined : row.crossToken,
+        crossProgress: row.crossActive && !hideRowForQuiz ? 1 : 0,
         alpha: rowAlpha,
         notationMode,
       });
@@ -1322,6 +1365,272 @@ export function renderSlideFrame(
         enter
       );
     }
+  } else if (slide.layout === "live_solve") {
+    const m = computeLiveSolveFrame(slide, slideElapsedSec, duration);
+    const activeRow = m.rows[m.activeStepIndex];
+    const isLightBoard = slide.theme === "light";
+    const sheetLeft = 72;
+    const sheetW = CANVAS_WIDTH - 144;
+    const sheetRight = sheetLeft + sheetW;
+    const sheetSurface = isLightBoard ? "rgba(255,255,255,0.92)" : palette.cardBg;
+    const rulingColor = isLightBoard ? "rgba(15, 23, 42, 0.06)" : "rgba(255, 255, 255, 0.07)";
+
+    // 1. Pinned Top Question Box
+    ctx.save();
+    ctx.globalAlpha = enter * m.questionRevealP;
+    const qYOff = (1 - m.questionRevealP) * 14;
+    drawRoundedRect(ctx, sheetLeft, m.questionTop + qYOff, sheetW, m.questionHeight, 24);
+    ctx.fillStyle = palette.cardBg;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.stroke();
+
+    ctx.fillStyle = palette.accent;
+    ctx.font = `800 20px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.direction = "rtl";
+    ctx.fillText("السؤال", sheetRight - 24, m.questionTop + qYOff + 24);
+
+    drawRichMath(ctx, m.question, {
+      cx: centerX,
+      cy: m.questionTop + qYOff + m.questionHeight * 0.56,
+      baseSize: 56,
+      maxWidth: 760,
+      maxHeight: 94,
+      inkColor: palette.ink,
+      accentColor: palette.accent,
+      alpha: enter * m.questionRevealP,
+      notationMode,
+    });
+
+    if (m.questionUnderlineP > 0.02) {
+      const ulW = 460 * m.questionUnderlineP;
+      drawRoundedRect(
+        ctx,
+        centerX - ulW / 2,
+        m.questionTop + qYOff + m.questionHeight - 16,
+        ulW,
+        4,
+        2
+      );
+      ctx.fillStyle = palette.accent;
+      ctx.globalAlpha = enter * 0.78;
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 2. Clipped Live Solving Sheet
+    ctx.save();
+    ctx.globalAlpha = enter;
+    drawRoundedRect(ctx, sheetLeft, m.sheetTop, sheetW, m.sheetHeight, 28);
+    ctx.fillStyle = sheetSurface;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.stroke();
+    ctx.clip();
+
+    ctx.translate(0, -m.scrollOffsetY);
+
+    // Subtle notebook / board ruling lines
+    ctx.strokeStyle = rulingColor;
+    ctx.lineWidth = 1.5;
+    for (let ry = m.sheetTop + 52; ry < m.sheetBottom + 520; ry += 58) {
+      ctx.beginPath();
+      ctx.moveTo(sheetLeft + 28, ry);
+      ctx.lineTo(sheetRight - 28, ry);
+      ctx.stroke();
+    }
+
+    const mathZoneLeft = sheetLeft + 56;
+    const mathZoneRight = sheetRight - 96;
+    const mathCx = (mathZoneLeft + mathZoneRight) / 2;
+
+    for (const row of m.rows) {
+      if (!row.started || row.rowOpacity <= 0.01) continue;
+      const rowAlpha = enter * row.rowOpacity;
+
+      ctx.save();
+      ctx.globalAlpha = rowAlpha;
+
+      // Active highlight wash
+      if (row.isActive && !row.isFinalAnswer) {
+        drawRoundedRect(ctx, sheetLeft + 26, row.topY + 4, sheetW - 52, row.height - 8, 20);
+        ctx.fillStyle = palette.accentSoft;
+        ctx.globalAlpha = rowAlpha * 0.45;
+        ctx.fill();
+        ctx.globalAlpha = rowAlpha;
+      }
+
+      // Final answer perimeter highlight
+      if (row.isFinalAnswer && row.finalBoxP > 0.02) {
+        const bx = sheetLeft + 26;
+        const by = row.topY + 4;
+        const bw = sheetW - 52;
+        const bh = row.height - 8;
+        drawRoundedRect(ctx, bx, by, bw, bh, 22);
+        ctx.fillStyle = palette.accentSoft;
+        ctx.globalAlpha = rowAlpha * 0.55 * row.finalBoxP;
+        ctx.fill();
+
+        const perim = 2 * (bw + bh);
+        ctx.globalAlpha = rowAlpha;
+        ctx.setLineDash([perim, perim]);
+        ctx.lineDashOffset = perim * (1 - row.finalBoxP);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = palette.accent;
+        drawRoundedRect(ctx, bx, by, bw, bh, 22);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = palette.accent;
+        ctx.font = `800 20px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.direction = "rtl";
+        ctx.globalAlpha = rowAlpha * row.finalBoxP;
+        ctx.fillText("✓ النتيجة", bx + 18, by + 22);
+        ctx.globalAlpha = rowAlpha;
+      }
+
+      // Step badge on right
+      const badgeX = sheetRight - 78;
+      const badgeY = row.exprCenterY - 21;
+      drawRoundedRect(ctx, badgeX, badgeY, 42, 42, 12);
+      ctx.fillStyle = row.isActive || row.isFinalAnswer ? palette.accent : palette.accentSoft;
+      ctx.fill();
+      ctx.fillStyle = row.isActive || row.isFinalAnswer ? "#FFFFFF" : palette.accent;
+      ctx.font = `800 22px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.direction = "ltr";
+      ctx.fillText(String(row.index + 1), badgeX + 21, row.exprCenterY + 1);
+
+      // Measure & clip-reveal math stroke
+      const box = measureRichMathBox(ctx, row.step.expr, {
+        baseSize: row.exprFontSize,
+        maxWidth: 680,
+        maxHeight: Math.round(row.height * 0.56),
+        notationMode,
+      });
+      const mathLeft = mathCx - box.width / 2;
+      const revealW = box.width * row.writeP;
+      const clipTop = row.exprCenterY - Math.max(46, box.height * 0.78);
+      const clipH = Math.max(92, box.height * 1.56);
+
+      ctx.save();
+      ctx.beginPath();
+      if (box.isRtl) {
+        ctx.rect(mathLeft + box.width - revealW - 18, clipTop, revealW + 36, clipH);
+      } else {
+        ctx.rect(mathLeft - 18, clipTop, revealW + 36, clipH);
+      }
+      ctx.clip();
+
+      drawRichMath(ctx, row.step.expr, {
+        cx: mathCx,
+        cy: row.exprCenterY,
+        baseSize: row.exprFontSize,
+        maxWidth: 680,
+        maxHeight: Math.round(row.height * 0.56),
+        inkColor: row.isFinalAnswer ? palette.accent : palette.ink,
+        accentColor: palette.accent,
+        accentPart: row.step.accentPart,
+        crossOutPart: row.step.crossOutPart,
+        crossProgress: row.crossP,
+        alpha: rowAlpha,
+        notationMode,
+      });
+      ctx.restore();
+
+      // Animated Pen / Chalk Nib following write front
+      if (row.penActive) {
+        const penX = box.isRtl ? mathLeft + box.width - revealW : mathLeft + revealW;
+        const penY = row.exprCenterY + row.penBobY;
+        ctx.save();
+        ctx.translate(penX, penY);
+
+        // Ink glow dot
+        ctx.shadowColor = palette.accent;
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = palette.accent;
+        ctx.beginPath();
+        ctx.arc(0, 0, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        // Pen body tilted upward-right
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(10, -16);
+        ctx.lineTo(32, -44);
+        ctx.lineTo(39, -38);
+        ctx.lineTo(17, -10);
+        ctx.closePath();
+        ctx.fillStyle = isLightBoard ? "#0F172A" : "#F8FAFC";
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = palette.accent;
+        ctx.stroke();
+
+        // Nib tip
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(10, -16);
+        ctx.lineTo(17, -10);
+        ctx.closePath();
+        ctx.fillStyle = palette.accent;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Applied property / rule pill beneath expression
+      const propText = (row.step.propertyLabel || row.step.note || "").trim();
+      if (propText && row.propertyP > 0.02) {
+        ctx.save();
+        const pyOff = (1 - row.propertyP) * 8;
+        ctx.globalAlpha = rowAlpha * row.propertyP;
+        ctx.font = `700 23px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+        const pw = Math.min(660, ctx.measureText(propText).width + 38);
+        const ph = 36;
+        const px = mathCx - pw / 2;
+        const py = row.propertyY - ph / 2 + pyOff;
+        drawRoundedRect(ctx, px, py, pw, ph, 18);
+        ctx.fillStyle = row.isActive || row.isFinalAnswer ? palette.accentSoft : "transparent";
+        if (row.isActive || row.isFinalAnswer) ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = row.isActive || row.isFinalAnswer ? palette.accent : palette.cardBorder;
+        ctx.stroke();
+
+        ctx.fillStyle = row.isActive || row.isFinalAnswer ? palette.accent : palette.muted;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "rtl";
+        ctx.fillText(propText, mathCx, row.propertyY + 1 + pyOff, 630);
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // 3. Bottom Active Property / Note Pill
+    if (m.activeNoteText) {
+      drawPill(
+        ctx,
+        m.activeNoteText,
+        centerX,
+        m.sheetBottom + 48,
+        activeRow?.isFinalAnswer ? palette.badgeBg : palette.accentSoft,
+        activeRow?.isFinalAnswer ? palette.badgeText : palette.accent,
+        palette.accent,
+        29,
+        enter
+      );
+    }
   } else if (slide.layout === "steps_list") {
     drawRichMath(ctx, slide.mainExpression, {
       cx: centerX,
@@ -1372,8 +1681,11 @@ export function renderSlideFrame(
       ctx.fillRect(88, ry - 68, 8, 136);
       ctx.restore();
 
+      const hideStepForQuiz =
+        Boolean(slide.visualData?.stepQuizMode) && idx === steps.length - 1 && progress < 0.7;
+
       // Rich math on left half
-      drawRichMath(ctx, step.expr, {
+      drawRichMath(ctx, hideStepForQuiz ? "؟" : step.expr, {
         cx: 315,
         cy: ry,
         baseSize: 40,
@@ -1399,9 +1711,10 @@ export function renderSlideFrame(
       ctx.fillText(String(idx + 1), badgeX, ry + 1);
 
       // Arabic Note beside badge (auto-fit width inside card)
+      const displayNote = hideStepForQuiz ? "فكّر بالنتيجة النهائية..." : step.note;
       let noteSz = 28;
       ctx.font = `600 ${noteSz}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
-      while (ctx.measureText(step.note).width > 320 && noteSz > 19) {
+      while (ctx.measureText(displayNote).width > 320 && noteSz > 19) {
         noteSz -= 2;
         ctx.font = `600 ${noteSz}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
       }
@@ -1409,7 +1722,7 @@ export function renderSlideFrame(
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.direction = "rtl";
-      ctx.fillText(step.note, badgeX - 42, ry);
+      ctx.fillText(displayNote, badgeX - 42, ry);
       ctx.restore();
     });
 
@@ -1893,12 +2206,12 @@ export function renderSlideFrame(
     }
   } else if (slide.layout === "right_triangle") {
     const vd = slide.visualData || {};
-    const ax = centerX - 210;
-    const ay = stageCenterY - 220;
-    const bx = centerX - 210;
-    const by = stageCenterY + 130;
+    const ax = centerX - 200;
+    const ay = stageCenterY - 300;
+    const bx = centerX - 200;
+    const by = stageCenterY + 20;
     const cxPt = centerX + 230;
-    const cyPt = stageCenterY + 130;
+    const cyPt = stageCenterY + 20;
 
     const drawP = easeOutCubic(Math.min(1, slideElapsedSec / 0.85));
     const triCx = (ax + bx + cxPt) / 3;
@@ -1914,7 +2227,7 @@ export function renderSlideFrame(
 
     const maxCue = Math.max(sideAPulse, sideBPulse, sideCPulse, anglePulse, circlePulse);
     const triScale =
-      1 + 0.024 * Math.sin(slideElapsedSec * 2.2) + 0.036 * Math.max(maxCue, liveVoicePulse * 0.4);
+      1 + 0.015 * Math.sin(slideElapsedSec * 2.2) + 0.024 * Math.max(maxCue, liveVoicePulse * 0.4);
 
     const p1t = Math.min(1, drawP * 2);
     const p2t = Math.max(0, Math.min(1, (drawP - 0.3) / 0.4));
@@ -1929,11 +2242,15 @@ export function renderSlideFrame(
     const thetaCx = roles.acuteVertex === "bottom_right" ? cxPt : ax;
     const thetaCy = roles.acuteVertex === "bottom_right" ? cyPt : ay;
     const thetaStartRad = roles.acuteVertex === "bottom_right" ? Math.PI : Math.PI / 2;
-    const thetaEndRad =
+    const rawEndRad =
       roles.acuteVertex === "bottom_right"
         ? Math.atan2(ay - cyPt, ax - cxPt)
         : Math.atan2(cyPt - ay, cxPt - ax);
-    const thetaR = 64 + 16 * anglePulse;
+    const thetaEndRad =
+      roles.acuteVertex === "bottom_right" && rawEndRad < 0
+        ? rawEndRad + Math.PI * 2
+        : rawEndRad;
+    const thetaR = 64 + 14 * anglePulse;
     const thetaMid = (thetaStartRad + thetaEndRad) / 2;
     const thetaAnticlockwise = roles.acuteVertex === "top_left";
 
@@ -1943,12 +2260,12 @@ export function renderSlideFrame(
     ctx.scale(triScale, triScale);
     ctx.translate(-triCx, -triCy);
 
-    // Auxiliary Thales circumcircle ("ينضاف لو دائرة")
+    // Auxiliary Thales circumcircle
     if (circDraw > 0.02) {
       ctx.save();
       if (circlePulse > 0.08) {
         ctx.save();
-        ctx.globalAlpha = enter * 0.35 * circlePulse;
+        ctx.globalAlpha = enter * 0.32 * circlePulse;
         ctx.strokeStyle = glowColor;
         ctx.lineWidth = 12 * circlePulse;
         ctx.beginPath();
@@ -1956,10 +2273,10 @@ export function renderSlideFrame(
         ctx.stroke();
         ctx.restore();
       }
-      ctx.globalAlpha = enter * (0.26 + 0.62 * circlePulse);
+      ctx.globalAlpha = enter * (0.18 + 0.58 * circlePulse);
       ctx.strokeStyle = circlePulse > 0.2 ? glowColor : palette.muted;
-      ctx.lineWidth = circlePulse > 0.2 ? 4.5 : 2.5;
-      if (circDraw >= 0.99) ctx.setLineDash([12, 9]);
+      ctx.lineWidth = circlePulse > 0.2 ? 4 : 2;
+      if (circDraw >= 0.99) ctx.setLineDash([10, 10]);
       ctx.beginPath();
       ctx.arc(hypMidX, hypMidY, hypR, -Math.PI / 2, -Math.PI / 2 + circDraw * Math.PI * 2);
       ctx.stroke();
@@ -1969,7 +2286,7 @@ export function renderSlideFrame(
     // Breathing triangle interior fill
     if (drawP > 0.7) {
       ctx.save();
-      ctx.globalAlpha = enter * (0.08 + 0.08 * liveVoicePulse);
+      ctx.globalAlpha = enter * (0.08 + 0.06 * liveVoicePulse);
       ctx.fillStyle = palette.accent;
       ctx.beginPath();
       ctx.moveTo(ax, ay);
@@ -1980,15 +2297,15 @@ export function renderSlideFrame(
       ctx.restore();
     }
 
-    // Auxiliary median/radius rod ("ينضاف لو عود")
+    // Auxiliary median/radius rod
     if (rodDraw > 0.02) {
       ctx.save();
       const exRod = hypMidX + (bx - hypMidX) * rodDraw;
       const eyRod = hypMidY + (by - hypMidY) * rodDraw;
-      ctx.globalAlpha = enter * (0.35 + 0.65 * Math.max(vectorPulse, circlePulse));
+      ctx.globalAlpha = enter * (0.28 + 0.65 * Math.max(vectorPulse, circlePulse));
       if (vectorPulse > 0.15) {
         ctx.save();
-        ctx.globalAlpha = enter * 0.38 * vectorPulse;
+        ctx.globalAlpha = enter * 0.35 * vectorPulse;
         ctx.strokeStyle = glowColor;
         ctx.lineWidth = 12 * vectorPulse;
         ctx.lineCap = "round";
@@ -2029,7 +2346,7 @@ export function renderSlideFrame(
         ctx.restore();
       }
       ctx.save();
-      ctx.globalAlpha = enter * (0.18 + 0.26 * anglePulse);
+      ctx.globalAlpha = enter * (0.18 + 0.24 * anglePulse);
       ctx.fillStyle = anglePulse > 0.2 ? glowColor : palette.accent;
       ctx.beginPath();
       ctx.moveTo(thetaCx, thetaCy);
@@ -2046,7 +2363,7 @@ export function renderSlideFrame(
       ctx.stroke();
 
       ctx.fillStyle = anglePulse > 0.2 ? glowColor : palette.accent;
-      ctx.font = `800 ${anglePulse > 0.2 ? 36 : 28}px "IBM Plex Mono", sans-serif`;
+      ctx.font = `800 ${anglePulse > 0.2 ? 38 : 32}px "IBM Plex Mono", sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(
@@ -2089,12 +2406,12 @@ export function renderSlideFrame(
       const uy = dy / len;
       const ex = x1 + dx * t;
       const ey = y1 + dy * t;
-      const extendPx = 18 * pulse;
+      const extendPx = 14 * pulse;
       const sxExt = x1 - ux * extendPx;
       const syExt = y1 - uy * extendPx;
       const exExt = ex + ux * extendPx;
       const eyExt = ey + uy * extendPx;
-      const rodOffset = 18 + 10 * pulse;
+      const rodOffset = 16 + 8 * pulse;
       const rx1 = sxExt + outNormalX * rodOffset;
       const ry1 = syExt + outNormalY * rodOffset;
       const rx2 = exExt + outNormalX * rodOffset;
@@ -2104,9 +2421,9 @@ export function renderSlideFrame(
       ctx.lineCap = "round";
       if (pulse > 0.05) {
         ctx.save();
-        ctx.globalAlpha = enter * 0.42 * pulse;
+        ctx.globalAlpha = enter * 0.38 * pulse;
         ctx.strokeStyle = glowColor;
-        ctx.lineWidth = 14 + 20 * pulse;
+        ctx.lineWidth = 14 + 18 * pulse;
         ctx.beginPath();
         ctx.moveTo(sxExt, syExt);
         ctx.lineTo(exExt, eyExt);
@@ -2114,7 +2431,7 @@ export function renderSlideFrame(
         ctx.restore();
       }
       ctx.strokeStyle = pulse > 0.25 ? glowColor : baseColor;
-      ctx.lineWidth = 10 + 7 * pulse;
+      ctx.lineWidth = 10 + 6 * pulse;
       ctx.beginPath();
       ctx.moveTo(pulse > 0.12 ? sxExt : x1, pulse > 0.12 ? syExt : y1);
       ctx.lineTo(pulse > 0.12 ? exExt : ex, pulse > 0.12 ? eyExt : ey);
@@ -2141,23 +2458,23 @@ export function renderSlideFrame(
 
     drawSideEdge(ax, ay, bx, by, p1t, sideAPulse, palette.ink, -1, 0);
     drawSideEdge(bx, by, cxPt, cyPt, p2t, sideBPulse, palette.ink, 0, 1);
-    drawSideEdge(cxPt, cyPt, ax, ay, p3t, sideCPulse, palette.accent, 0.62, -0.78);
+    drawSideEdge(cxPt, cyPt, ax, ay, p3t, sideCPulse, palette.accent, 0.6, -0.8);
     ctx.restore(); // end triangle scale transform
 
-    // Side labels with voice-synced pill highlight & role sub-tag
-    const sideALabelStr = vd.sideA || "a";
-    const sideBLabelStr = vd.sideB || "b";
-    const sideCLabelStr = vd.sideC || "?";
+    // Side labels cleanly separated from edges with voice-synced highlight cards
     const sideARoleLabel = roles.sideARole === "opposite" ? "المقابل" : "المجاور";
     const sideBRoleLabel = roles.sideBRole === "opposite" ? "المقابل" : "المجاور";
     const sideCRoleLabel = "الوتر";
+
+    const parsedA = parseTriangleSideLabel(vd.sideA, "a", sideARoleLabel);
+    const parsedB = parseTriangleSideLabel(vd.sideB, "b", sideBRoleLabel);
+    const parsedC = parseTriangleSideLabel(vd.sideC, "?", sideCRoleLabel);
 
     const drawSideLabelBox = (
       cxLbl: number,
       cyLbl: number,
       exprStr: string,
       roleTag: string,
-      hasRoleInText: boolean,
       pulse: number,
       defaultColor: string,
       baseSize: number
@@ -2165,69 +2482,67 @@ export function renderSlideFrame(
       ctx.save();
       ctx.globalAlpha = enter;
       ctx.translate(cxLbl, cyLbl);
-      ctx.scale(1 + 0.16 * pulse, 1 + 0.16 * pulse);
-      if (pulse > 0.18) {
-        drawRoundedRect(ctx, -68, -46, 136, 92, 20);
-        ctx.fillStyle = "rgba(245, 158, 11, 0.16)";
-        ctx.fill();
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = glowColor;
-        ctx.stroke();
-      }
+      ctx.scale(1 + 0.12 * pulse, 1 + 0.12 * pulse);
+      drawRoundedRect(ctx, -98, -46, 196, 92, 18);
+      ctx.fillStyle = pulse > 0.18 ? "rgba(245, 158, 11, 0.16)" : palette.cardBg;
+      ctx.fill();
+      ctx.lineWidth = pulse > 0.18 ? 2.5 : 1.5;
+      ctx.strokeStyle = pulse > 0.18 ? glowColor : palette.cardBorder;
+      ctx.stroke();
+
       drawRichMath(ctx, exprStr, {
         cx: 0,
-        cy: hasRoleInText ? 0 : -11,
+        cy: roleTag ? -13 : 0,
         baseSize,
+        maxWidth: 168,
         inkColor: pulse > 0.22 ? glowColor : defaultColor,
         accentColor: glowColor,
         notationMode,
       });
-      if (!hasRoleInText) {
+      if (roleTag) {
         ctx.fillStyle = pulse > 0.2 ? glowColor : defaultColor === palette.accent ? palette.accent : palette.muted;
-        ctx.font = `800 20px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+        ctx.font = `800 19px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.direction = "rtl";
-        ctx.fillText(roleTag, 0, 26);
+        ctx.fillText(roleTag, 0, 24);
       }
       ctx.restore();
     };
 
     drawSideLabelBox(
-      bx - 92,
+      192,
       (ay + by) / 2,
-      sideALabelStr,
-      sideARoleLabel,
-      /مقابل|مجاور/.test(sideALabelStr),
+      parsedA.expr,
+      parsedA.roleLabel,
       sideAPulse,
       palette.ink,
-      54
+      46
     );
     drawSideLabelBox(
       (bx + cxPt) / 2,
-      by + 68,
-      sideBLabelStr,
-      sideBRoleLabel,
-      /مقابل|مجاور/.test(sideBLabelStr),
+      by + 74,
+      parsedB.expr,
+      parsedB.roleLabel,
       sideBPulse,
       palette.ink,
-      54
+      46
     );
     drawSideLabelBox(
-      (ax + cxPt) / 2 + 76,
-      (ay + cyPt) / 2 - 48,
-      sideCLabelStr,
-      sideCRoleLabel,
-      /وتر/.test(sideCLabelStr),
+      650,
+      hypMidY - 102,
+      parsedC.expr,
+      parsedC.roleLabel,
       sideCPulse,
       palette.accent,
-      58
+      48
     );
 
     drawRichMath(ctx, slide.mainExpression, {
       cx: centerX,
-      cy: stageCenterY + 285,
-      baseSize: 66,
+      cy: stageCenterY + 242,
+      baseSize: 64,
+      maxWidth: 900,
       inkColor: palette.ink,
       accentColor: palette.accent,
       accentPart: slide.accentPart,
@@ -2240,7 +2555,7 @@ export function renderSlideFrame(
         ctx,
         localizeMathString(slide.badgeText, notationMode),
         centerX,
-        stageCenterY + 392,
+        stageCenterY + 358,
         palette.accentSoft,
         palette.accent,
         palette.accent,
@@ -3042,6 +3357,24 @@ export function renderSlideFrame(
           ctx.restore();
         }
         ctx.stroke();
+      } else if (sh.kind === "right_angle") {
+        const sz = Math.max(18, Math.min(48, Math.abs(sh.widthPx) || 26));
+        labelPos = { x: sh.px + sz * 0.75, y: sh.py - sz * 0.75 };
+        ctx.save();
+        ctx.translate(sh.px, sh.py);
+        ctx.rotate(sh.rotationRad);
+        if (sh.fill) {
+          ctx.save();
+          ctx.globalAlpha = enter * sh.alpha * (sh.fillOpacity ?? 0.2);
+          ctx.fillRect(0, -sz, sz, sz);
+          ctx.restore();
+        }
+        ctx.beginPath();
+        ctx.moveTo(0, -sz);
+        ctx.lineTo(sz, -sz);
+        ctx.lineTo(sz, 0);
+        ctx.stroke();
+        ctx.restore();
       } else if (sh.kind === "point") {
         labelPos = { x: sh.px + 22, y: sh.py - 18 };
         ctx.save();
@@ -3050,13 +3383,23 @@ export function renderSlideFrame(
         ctx.arc(sh.px, sh.py, 16 + 8 * shapePulse, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-        ctx.beginPath();
-        ctx.arc(sh.px, sh.py, 8 + 2 * shapePulse, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "#FFFFFF";
-        ctx.beginPath();
-        ctx.arc(sh.px, sh.py, 3, 0, Math.PI * 2);
-        ctx.fill();
+        if (sh.openDot) {
+          ctx.beginPath();
+          ctx.arc(sh.px, sh.py, 9 + 2 * shapePulse, 0, Math.PI * 2);
+          ctx.fillStyle = palette.bg;
+          ctx.fill();
+          ctx.lineWidth = 4.5 + 2 * shapePulse;
+          ctx.strokeStyle = activeCol;
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(sh.px, sh.py, 8 + 2 * shapePulse, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#FFFFFF";
+          ctx.beginPath();
+          ctx.arc(sh.px, sh.py, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       if (sh.label && labelPos) {
@@ -3126,7 +3469,7 @@ export function renderSlideFrame(
 
   // 4. Synchronized Word-by-Word Arabic Captions (Optional & Customizable)
   if (overlay.showCaptions && !slide.hideCaption) {
-    drawKaraokeCaptions(ctx, slide.narration, progress, palette, spec, overlay);
+    drawKaraokeCaptions(ctx, slide.narration, cueState.activeWordIdx, palette, spec, overlay);
   }
 
   // 5. Thin bottom overall progress bar (Optional)

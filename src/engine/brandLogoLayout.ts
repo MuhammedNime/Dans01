@@ -14,6 +14,8 @@ export const FALLBACK_LOGO_SETTINGS: LogoSettings = {
   opacity: 1,
   shape: "circle",
   layoutDirection: "horizontal",
+  swapOrder: false,
+  textColorMode: "auto",
   backdrop: "none",
   badgeColor: "",
   motion: "static",

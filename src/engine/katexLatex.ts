@@ -41,9 +41,9 @@ function localizeProtected(expr: string, mode: NotationMode): string {
   const normalized = normalizeUnicodeSuperscripts(expr);
   if (mode === "latin") return normalized;
 
-  // Protect existing LaTeX commands (\frac, \sqrt, \times, etc.) before replacing letters
+  // Protect existing LaTeX commands & environments (\frac, \begin{pmatrix}, etc.) before replacing letters
   const placeholders: string[] = [];
-  const shielded = normalized.replace(/\\[a-zA-Z]+/g, (cmd) => {
+  const shielded = normalized.replace(/\\(?:begin|end)\{[^}]+\}|\\[a-zA-Z]+/g, (cmd) => {
     const idx = placeholders.length;
     placeholders.push(cmd);
     return `@@CMD${idx}@@`;
@@ -51,7 +51,7 @@ function localizeProtected(expr: string, mode: NotationMode): string {
 
   let localized = shielded.replace(/[0-9]/g, (d) => ARABIC_DIGITS[Number(d)] ?? d);
   localized = localized.replace(
-    /\b([xXyYzZabcn])\b|(?<=[0-9٠-٩)])([xXyYzZabcn])|([xXyYzZabcn])(?=[\^²³0-9٠-٩+\-*/=()])/g,
+    /\b([xXyYzZabcn])\b|(?<=[0-9٠-٩)])([xXyYzZabcn])|([xXyYzZabcn])(?=[\^_²³0-9٠-٩+\-*/=()])/g,
     (m) => VAR_MAP[m] ?? m
   );
 
@@ -62,7 +62,8 @@ type AstNode =
   | { type: "text"; value: string }
   | { type: "frac"; num: AstNode[]; den: AstNode[] }
   | { type: "sqrt"; inner: AstNode[]; root?: AstNode[] }
-  | { type: "sup"; base: AstNode[]; exp: AstNode[]; wrapParens: boolean };
+  | { type: "sup"; base: AstNode[]; exp: AstNode[]; wrapParens: boolean }
+  | { type: "sub"; base: AstNode[]; sub: AstNode[] };
 
 function readBalanced(str: string, start: number): { content: string; end: number } {
   const open = str[start];
@@ -221,6 +222,20 @@ function parseAst(raw: string): AstNode[] {
       continue;
     }
 
+    if (raw[i] === "_" && nodes.length > 0 && raw[i - 1] !== " " && raw[i + 1] !== " ") {
+      const { atom, rest } = popBackwardAtom(nodes, false);
+      const next = readForwardAtom(raw, i + 1);
+      nodes.length = 0;
+      nodes.push(...rest);
+      nodes.push({
+        type: "sub",
+        base: atom.length > 0 ? atom : [{ type: "text", value: "" }],
+        sub: parseAst(next.content),
+      });
+      i = next.end;
+      continue;
+    }
+
     if (raw[i] === "/" && nodes.length > 0) {
       const prevChar = raw[i - 1];
       const nextChar = raw[i + 1];
@@ -248,6 +263,7 @@ function parseAst(raw: string): AstNode[] {
     while (
       j < raw.length &&
       raw[j] !== "^" &&
+      raw[j] !== "_" &&
       raw[j] !== "/" &&
       raw[j] !== "√" &&
       !raw.startsWith("\\frac", j) &&
@@ -268,13 +284,16 @@ function escapePlainTextChunk(text: string): string {
     inner && inner.trim() ? inner : "\\square"
   );
 
-  // Preserve explicit LaTeX commands while formatting operators and Arabic runs
+  // Preserve explicit LaTeX commands & environments while formatting operators and Arabic runs
   const cmdPlaceholders: string[] = [];
-  let s = cleaned.replace(/\\(?:left|right)[(\[{|.\])}]|\\[a-zA-Z]+(?:\{[^}]*\})?/g, (cmd) => {
-    const idx = cmdPlaceholders.length;
-    cmdPlaceholders.push(cmd);
-    return `@@LCMD${idx}@@`;
-  });
+  let s = cleaned.replace(
+    /\\(?:begin|end)\{[^}]+\}|\\\\|\\(?:left|right)[(\[{|.\])}]|\\[a-zA-Z]+(?:\{[^}]*\})?/g,
+    (cmd) => {
+      const idx = cmdPlaceholders.length;
+      cmdPlaceholders.push(cmd);
+      return `@@LCMD${idx}@@`;
+    }
+  );
 
   s = s
     .replace(/·/g, " \\cdot ")
@@ -290,7 +309,7 @@ function escapePlainTextChunk(text: string): string {
     .replace(/π/g, " \\pi ")
     .replace(/°/g, "^{\\circ}")
     .replace(/✓/g, " \\checkmark ")
-    .replace(/(?<!\\)\b(log|ln|sin|cos|tan)\b/g, "\\$1 ")
+    .replace(/(?<!\\)\b(log|ln|sin|cos|tan|lim)\b/g, "\\$1 ")
     .replace(/(?<!\\)%/g, "\\%")
     .replace(/\|/g, " \\;\\big|\\; ")
     .replace(/(?<=^|\s)_(?=\s|$)/g, "\\underline{\\phantom{0}}");
@@ -313,6 +332,9 @@ function astToLatex(nodes: AstNode[]): string {
       if (node.type === "sqrt") {
         const rootPart = node.root ? `[${astToLatex(node.root)}]` : "";
         return `\\sqrt${rootPart}{${astToLatex(node.inner)}}`;
+      }
+      if (node.type === "sub") {
+        return `${astToLatex(node.base)}_{${astToLatex(node.sub)}}`;
       }
       const baseLatex = astToLatex(node.base);
       const expLatex = astToLatex(node.exp);
@@ -434,9 +456,10 @@ export function splitMixedArabicAndMath(raw: string, mode: NotationMode = "latin
     return [{ type: "math", value: trimmed }];
   }
 
-  // Keep inline A/B fractions (including Arabic words like "المقابل / الوتر") intact as math segments
+  // Keep inline A/B fractions intact as math segments and keep parenthesized pure-Arabic notes like "(المقابل)" together
   const segments: MixedSegment[] = [];
-  const tokenRegex = /([\u0600-\u06FF0-9]+\s*\/\s*[\u0600-\u06FF0-9]+)|([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,})*)/g;
+  const tokenRegex =
+    /([\u0600-\u06FF0-9]+\s*\/\s*[\u0600-\u06FF0-9]+)|(\([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,})*\))|([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,})*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -448,7 +471,10 @@ export function splitMixedArabicAndMath(raw: string, mode: NotationMode = "latin
     if (match[1]) {
       segments.push({ type: "math", value: match[1].trim() });
     } else if (match[2]) {
-      const arPart = match[2].trim();
+      const arParen = match[2].trim();
+      if (arParen) segments.push({ type: "arabic", value: arParen });
+    } else if (match[3]) {
+      const arPart = match[3].trim();
       if (arPart) segments.push({ type: "arabic", value: arPart });
     }
     lastIndex = match.index + match[0].length;

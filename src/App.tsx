@@ -51,11 +51,14 @@ import type {
   CaptionHighlightStyle,
   CaptionPosition,
   ExportQuality,
+  GradeLevel,
+  MathAccuracyMode,
   MathProject,
   MathSlide,
   MusicPreset,
   NotationMode,
   OverlaySettings,
+  SlideHeaderAlign,
   SlideTransitionType,
   VideoAspectRatio,
   VideoFormatStyle,
@@ -144,6 +147,8 @@ export default function App() {
   const [customSlideCount, setCustomSlideCount] = useState<number>(35);
   const [styleMode, setStyleMode] = useState<StyleMode>("alternating");
   const [formatStyle, setFormatStyle] = useState<VideoFormatStyle>("visual_proof");
+  const [gradeLevel, setGradeLevel] = useState<GradeLevel>("general");
+  const [accuracyMode, setAccuracyMode] = useState<MathAccuracyMode>("standard");
   const [includeVisualDiagrams, setIncludeVisualDiagrams] = useState(true);
   const [includeChallengeOutro, setIncludeChallengeOutro] = useState(true);
   const [isGeneratingLesson, setIsGeneratingLesson] = useState(false);
@@ -282,6 +287,8 @@ export default function App() {
         aspectRatio: activeAspectRatio,
         styleMode,
         formatStyle: chosenFormat,
+        gradeLevel,
+        accuracyMode,
         includeVisualDiagrams,
         includeChallengeOutro,
       });
@@ -302,6 +309,8 @@ export default function App() {
         aspectRatio: activeAspectRatio,
         styleMode,
         formatStyle: chosenFormat,
+        gradeLevel,
+        accuracyMode,
         includeVisualDiagrams,
         includeChallengeOutro,
       }),
@@ -736,9 +745,15 @@ export default function App() {
     const activeSlide = project.slides[activeSlideIndex];
     if (!activeSlide) return;
     const duration = Math.max(1.5, activeSlide.audioDurationSec || activeSlide.durationSec || 4);
-    const transitions = Math.max(1, totalStages - 1);
-    const targetProgress =
-      stageIndex <= 0 ? 0.08 : Math.min(0.96, (stageIndex - 1 + 0.84) / transitions);
+    let targetProgress = 0.5;
+    if (activeSlide.layout === "live_solve") {
+      const count = Math.max(1, totalStages);
+      targetProgress = Math.min(0.95, 0.08 + ((stageIndex + 0.78) / count) * 0.84);
+    } else {
+      const transitions = Math.max(1, totalStages - 1);
+      targetProgress =
+        stageIndex <= 0 ? 0.08 : Math.min(0.96, (stageIndex - 1 + 0.84) / transitions);
+    }
     setSeekSignal({
       slideIndex: activeSlideIndex,
       timeSec: targetProgress * duration,
@@ -967,6 +982,9 @@ export default function App() {
   const overlaySettings = project.brand.overlaySettings || {
     showHeader: true,
     showCounter: true,
+    showSlideTitle: true,
+    showKicker: true,
+    slideHeaderAlign: "right" as SlideHeaderAlign,
     showCaptions: true,
     showProgressBar: true,
   };
@@ -1303,6 +1321,35 @@ export default function App() {
                         <option value="40">40 مشهداً</option>
                         <option value="50">50 مشهداً</option>
                         <option value="custom">عدد مخصص...</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-slate-600">المرحلة الدراسية المستهدفة</label>
+                      <select
+                        value={gradeLevel}
+                        onChange={(e) => setGradeLevel(e.target.value as GradeLevel)}
+                        className="w-full min-h-[40px] px-3 py-1.5 text-sm rounded-xl border border-slate-200 bg-white"
+                      >
+                        <option value="general">عام (مناسب للجميع)</option>
+                        <option value="elementary">ابتدائي (تبسيط حسي وأرقام صغيرة)</option>
+                        <option value="middle">متوسط (جبر وهندسة تأسيسية)</option>
+                        <option value="high">ثانوي / قدرات وتحصيلي</option>
+                        <option value="university">جامعي / تفاضل وتكامل متقدم</option>
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-slate-600">دقة التحقق الرياضي</label>
+                      <select
+                        value={accuracyMode}
+                        onChange={(e) => setAccuracyMode(e.target.value as MathAccuracyMode)}
+                        className="w-full min-h-[40px] px-3 py-1.5 text-sm rounded-xl border border-slate-200 bg-white"
+                      >
+                        <option value="standard">توليد سريع قياسي</option>
+                        <option value="deep">تدقيق رياضي عميق (Thinking)</option>
                       </select>
                     </div>
                   </div>
@@ -1800,11 +1847,29 @@ export default function App() {
                     <label className="min-h-[42px] flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={overlaySettings.showCounter}
+                        checked={overlaySettings.showCounter !== false}
                         onChange={(e) => handleUpdateOverlaySettings({ showCounter: e.target.checked })}
                         className="accent-[#0F172A] w-4 h-4"
                       />
                       <span className="font-medium">عداد المشاهد</span>
+                    </label>
+                    <label className="min-h-[42px] flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={overlaySettings.showSlideTitle !== false}
+                        onChange={(e) => handleUpdateOverlaySettings({ showSlideTitle: e.target.checked })}
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span className="font-medium">عنوان المشهد</span>
+                    </label>
+                    <label className="min-h-[42px] flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={overlaySettings.showKicker !== false}
+                        onChange={(e) => handleUpdateOverlaySettings({ showKicker: e.target.checked })}
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span className="font-medium">الوسم التوضيحي</span>
                     </label>
                     <label className="min-h-[42px] flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
                       <input
@@ -1815,6 +1880,34 @@ export default function App() {
                       />
                       <span className="font-medium">شريط التقدم</span>
                     </label>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 pt-1">
+                    <label className="text-xs font-semibold text-slate-700">
+                      موضع العنوان والعداد العلوي
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: "right", label: "يمين" },
+                          { id: "center", label: "وسط" },
+                          { id: "left", label: "يسار" },
+                        ] as { id: SlideHeaderAlign; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleUpdateOverlaySettings({ slideHeaderAlign: opt.id })}
+                          className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap ${
+                            (overlaySettings.slideHeaderAlign || "right") === opt.id
+                              ? "bg-[#0F172A] text-white border-[#0F172A]"
+                              : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <div className="flex flex-col gap-1.5 pt-1">

@@ -163,12 +163,97 @@ function exprHasTallMath(expr: string): boolean {
   return false;
 }
 
+export type MorphTokenMeasurer = (
+  expr: string,
+  token: string,
+  fontSize: number,
+  centerX: number,
+  maxWidth: number
+) => number | null;
+
+export function autoDetectMorphDiff(
+  fromExpr: string,
+  toExpr: string
+): { movingToken: string; toToken: string; motionType: MorphMotionType } {
+  const fromClean = (fromExpr || "").trim();
+  const toClean = (toExpr || "").trim();
+  if (!fromClean || !toClean || fromClean === toClean) {
+    return { movingToken: "", toToken: "", motionType: "arc_up" };
+  }
+
+  // Pattern 1: Exponent -> Square root (e.g. x^2 = 25 -> x = \sqrt{25})
+  if (/\^2(?![\d])|\^\{2\}/.test(fromClean) && (/\\sqrt|√/.test(toClean))) {
+    const expMatch = fromClean.match(/\^\{?2\}?/);
+    const sqrtMatch = toClean.match(/\\sqrt(?:\[[^\]]*\])?\{[^{}]+\}|√\(?[^\s=]+/);
+    return {
+      movingToken: expMatch ? expMatch[0] : "^2",
+      toToken: sqrtMatch ? sqrtMatch[0] : "√",
+      motionType: "to_exponent",
+    };
+  }
+
+  // Pattern 2: Term crossing "=" with opposite sign (+A <-> -A)
+  const fromParts = fromClean.split("=");
+  const toParts = toClean.split("=");
+  if (fromParts.length === 2 && toParts.length === 2) {
+    const extractSignedTerms = (side: string) =>
+      side.replace(/\s+/g, "").match(/[+-]?[^+-]+/g) || [];
+    const fLeft = extractSignedTerms(fromParts[0]);
+    const tRight = extractSignedTerms(toParts[1]);
+    for (const term of fLeft) {
+      if (/^[+-]/.test(term)) {
+        const flipped = (term.startsWith("+") ? "-" : "+") + term.slice(1);
+        const rawOpposite = term.startsWith("+") ? `-${term.slice(1)}` : term.slice(1);
+        if (tRight.some((t) => t === flipped || t === rawOpposite)) {
+          return {
+            movingToken: term,
+            toToken: flipped,
+            motionType: "flip_sign",
+          };
+        }
+      }
+    }
+    const fRight = extractSignedTerms(fromParts[1]);
+    const tLeft = extractSignedTerms(toParts[0]);
+    for (const term of fRight) {
+      if (/^[+-]/.test(term)) {
+        const flipped = (term.startsWith("+") ? "-" : "+") + term.slice(1);
+        const rawOpposite = term.startsWith("+") ? `-${term.slice(1)}` : term.slice(1);
+        if (tLeft.some((t) => t === flipped || t === rawOpposite)) {
+          return {
+            movingToken: term,
+            toToken: flipped,
+            motionType: "flip_sign",
+          };
+        }
+      }
+    }
+  }
+
+  // Pattern 3: Tokenize and find first differing segment
+  const tokRe = /\\frac\{[^{}]+\}\{[^{}]+\}|\\sqrt\{[^{}]+\}|[+-]?[\da-zA-Z\u0621-\u064A.^]+/g;
+  const fToks: string[] = fromClean.match(tokRe) || [];
+  const tToks: string[] = toClean.match(tokRe) || [];
+  const fOnly = fToks.find((t) => !tToks.includes(t) && t.length >= 1) || "";
+  const tOnly = tToks.find((t) => !fToks.includes(t) && t.length >= 1) || "";
+  if (fOnly || tOnly) {
+    return {
+      movingToken: fOnly || tOnly,
+      toToken: tOnly || fOnly,
+      motionType: "arc_up",
+    };
+  }
+
+  return { movingToken: "", toToken: "", motionType: "arc_up" };
+}
+
 export function computeMorphFrame(
   slide: MathSlide,
   slideElapsedSec: number,
   duration: number,
   centerX = 540,
-  _focalY = 850
+  _focalY = 850,
+  measureTokenX?: MorphTokenMeasurer
 ): MorphFrameState {
   const stages = resolveMorphStages(slide);
   const N = stages.length;
@@ -181,9 +266,15 @@ export function computeMorphFrame(
   const fromStage = stages[transIdx];
   const toStage = stages[transIdx + 1] || stages[transIdx];
 
-  const movingToken = (fromStage.movingToken || "").trim();
-  const toToken = (fromStage.toToken || movingToken).trim();
-  const motionType: MorphMotionType = fromStage.motionType || "arc_up";
+  let movingToken = (fromStage.movingToken || "").trim();
+  let toToken = (fromStage.toToken || movingToken).trim();
+  let motionType: MorphMotionType = fromStage.motionType || "arc_up";
+  if (!movingToken && !toToken && transIdx < N - 1) {
+    const autoDiff = autoDetectMorphDiff(fromStage.expr, toStage.expr);
+    movingToken = autoDiff.movingToken;
+    toToken = autoDiff.toToken;
+    motionType = fromStage.motionType || autoDiff.motionType;
+  }
   const hasFlightToken = movingToken.length > 0 || toToken.length > 0;
 
   let phase: "highlight" | "flight" | "settle" = "highlight";
@@ -316,8 +407,21 @@ export function computeMorphFrame(
   const startRow = rows[transIdx];
   const endRow = rows[Math.min(N - 1, transIdx + 1)];
 
-  const startX = estimateTokenX(fromStage.expr, movingToken, centerX, 660);
-  const endX = estimateTokenX(toStage.expr, toToken, centerX, 660);
+  const measuredStartX = movingToken
+    ? measureTokenX?.(fromStage.expr, movingToken, startRow.fontSizePx, centerX, 820)
+    : null;
+  const startX =
+    typeof measuredStartX === "number"
+      ? measuredStartX
+      : estimateTokenX(fromStage.expr, movingToken, centerX, 660);
+
+  const measuredEndX = toToken
+    ? measureTokenX?.(toStage.expr, toToken, endRow.fontSizePx, centerX, 820)
+    : null;
+  const endX =
+    typeof measuredEndX === "number"
+      ? measuredEndX
+      : estimateTokenX(toStage.expr, toToken, centerX, 660);
   const movingIsExponent = movingToken.startsWith("^");
   const targetIsExponent = motionType === "to_exponent" || toToken.startsWith("^");
 

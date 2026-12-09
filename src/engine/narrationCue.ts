@@ -24,6 +24,7 @@ export interface NarrationCueState {
   words: string[];
   normalizedWords: string[];
   wordWeights: number[];
+  wordTimeline: { startFrac: number; endFrac: number }[];
 }
 
 export function normalizeArabicCueText(input: string): string {
@@ -104,6 +105,15 @@ function smoothstep(x: number): number {
   return c * c * (3 - 2 * c);
 }
 
+function computeWordDurationWeight(rawWord: string): number {
+  const noDiacritics = (rawWord || "").replace(/[\u064B-\u065F\u0670\u0640]/g, "");
+  const core = noDiacritics.replace(/[.,،؛:!؟"'()[\]{}<>]/g, "");
+  let weight = Math.max(2, Math.min(12, core.length + 1.2));
+  if (/[.!؟]$/.test(noDiacritics)) weight += 3.5;
+  else if (/[,،؛:]$/.test(noDiacritics)) weight += 2.0;
+  return weight;
+}
+
 export function computeNarrationCueState(
   narration: string,
   progress: number,
@@ -112,11 +122,29 @@ export function computeNarrationCueState(
   const words = (narration || "").trim().split(/\s+/).filter(Boolean);
   const normalizedWords = words.map((w) => normalizeArabicCueText(w));
   const clampedP = Math.max(0, Math.min(1, progress));
-  const exactPos = clampedP * words.length;
-  const activeWordIdx =
-    words.length > 0
-      ? Math.min(words.length - 1, Math.floor(Math.min(0.9999, clampedP) * words.length))
-      : 0;
+
+  const rawWeights = words.map(computeWordDurationWeight);
+  const totalDurWeight = rawWeights.reduce((a, b) => a + b, 0) || 1;
+  const wordTimeline: { startFrac: number; endFrac: number }[] = [];
+  let accum = 0;
+  for (let i = 0; i < rawWeights.length; i++) {
+    const startFrac = accum / totalDurWeight;
+    accum += rawWeights[i];
+    const endFrac = i === rawWeights.length - 1 ? 1 : accum / totalDurWeight;
+    wordTimeline.push({ startFrac, endFrac });
+  }
+
+  let activeWordIdx = 0;
+  let exactPos = 0;
+  if (words.length > 0) {
+    const pLookup = Math.min(0.99999, clampedP);
+    activeWordIdx = wordTimeline.findIndex((seg) => pLookup >= seg.startFrac && pLookup < seg.endFrac);
+    if (activeWordIdx === -1) activeWordIdx = words.length - 1;
+    const seg = wordTimeline[activeWordIdx];
+    const span = Math.max(0.0001, seg.endFrac - seg.startFrac);
+    const within = Math.max(0, Math.min(1, (clampedP - seg.startFrac) / span));
+    exactPos = activeWordIdx + within;
+  }
 
   const wordWeights = words.map((_, idx) => {
     const dist = Math.abs(exactPos - (idx + 0.5));
@@ -183,6 +211,7 @@ export function computeNarrationCueState(
     words,
     normalizedWords,
     wordWeights,
+    wordTimeline,
   };
 }
 
@@ -271,3 +300,48 @@ export function resolveTriangleSideRoles(
     acuteVertex: "bottom_right",
   };
 }
+
+export function parseTriangleSideLabel(
+  rawLabel: string | undefined,
+  fallbackExpr: string,
+  defaultRoleLabel: string
+): { expr: string; roleLabel: string } {
+  const trimmed = (rawLabel || "").trim();
+  if (!trimmed) {
+    return { expr: fallbackExpr, roleLabel: defaultRoleLabel };
+  }
+
+  // Match parenthesized Arabic annotation at start or end, e.g. "3 (المقابل)" or "(الوتر) 5"
+  const parenMatch = trimmed.match(/^(.*?)\s*\(([\u0600-\u06FF\s]{2,})\)\s*(.*)$/);
+  if (parenMatch) {
+    const mathPart = `${parenMatch[1]} ${parenMatch[3]}`.trim();
+    const arNote = parenMatch[2].trim();
+    if (mathPart) {
+      return { expr: mathPart, roleLabel: arNote || defaultRoleLabel };
+    }
+    return { expr: arNote, roleLabel: "" };
+  }
+
+  // Match dash-separated Arabic role, e.g. "5 — الوتر" or "3 - المقابل"
+  const dashMatch = trimmed.match(/^(.+?)\s*[—\-–]\s*(المقابل|المجاور|الوتر|القاعدة|الارتفاع)\s*$/);
+  if (dashMatch) {
+    return { expr: dashMatch[1].trim(), roleLabel: dashMatch[2].trim() };
+  }
+
+  // Pure role text only (e.g. "المقابل" / "الوتر") -> show once without repeating subtitle
+  if (/^(?:ال)?(?:مقابل|مجاور|وتر|قاعدة|ارتفاع)$/i.test(trimmed)) {
+    return { expr: trimmed, roleLabel: "" };
+  }
+
+  // Mixed Arabic role embedded without parens (e.g. "3 المقابل")
+  const inlineRoleMatch = trimmed.match(/^(.+?)\s+(المقابل|المجاور|الوتر)$/);
+  if (inlineRoleMatch) {
+    return { expr: inlineRoleMatch[1].trim(), roleLabel: inlineRoleMatch[2].trim() };
+  }
+
+  return {
+    expr: trimmed,
+    roleLabel: /مقابل|مجاور|وتر/.test(trimmed) ? "" : defaultRoleLabel,
+  };
+}
+
