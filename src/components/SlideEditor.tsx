@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ChevronDown,
@@ -16,10 +17,17 @@ import {
   Undo2,
   Upload,
   Volume2,
+  Wrench,
   X,
 } from "lucide-react";
 import { ANIMATED_DIAGRAM_PRESETS, createDefaultAnimatedElement } from "../engine/animatedDiagram";
 import { blobToAudioPayload, pickSupportedAudioRecorderMime } from "../engine/audioFileUtils";
+import {
+  HOOK_STYLE_OPTIONS,
+  isOrbitalRingCompatible,
+  resolveHookStyle,
+} from "../engine/hookVariants";
+import { autoFixSlide, validateSlide } from "../engine/mathValidator";
 import type {
   AnimatedDiagramData,
   AnimatedFunctionCurve,
@@ -27,6 +35,7 @@ import type {
   AnimatedShapeKind,
   CalloutStyle,
   DiagramColorRole,
+  HookVisualStyle,
   MathSlide,
   MorphMotionType,
   MorphStage,
@@ -179,6 +188,9 @@ export function SlideEditor({
   const slide = slides[activeSlideIndex];
   if (!slide) return null;
   const missingTtsCount = slides.filter((s) => s.narration.trim() && !s.audioBase64).length;
+  const slideIssues = validateSlide(slide);
+  const hasFixableIssue = slideIssues.some((iss) => iss.fixable);
+  const totalLessonIssues = slides.reduce((sum, s) => sum + validateSlide(s).length, 0);
 
   const updateVisual = (patch: Partial<SlideVisualData>) => {
     onUpdateSlide(activeSlideIndex, {
@@ -462,6 +474,42 @@ export function SlideEditor({
         </div>
       </div>
 
+      {/* Auto Math & Layout Validation Banner */}
+      {slideIssues.length > 0 && (
+        <div
+          className={`rounded-xl border px-3 py-2.5 text-xs flex flex-col gap-1.5 ${
+            slideIssues.some((i) => i.severity === "error")
+              ? "bg-red-50 border-red-200 text-red-900"
+              : "bg-amber-50 border-amber-200 text-amber-900"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                فحص المشهد ({slideIssues.length} ملاحظة
+                {totalLessonIssues > slideIssues.length ? ` · ${totalLessonIssues} في الدرس` : ""})
+              </span>
+            </span>
+            {hasFixableIssue && (
+              <button
+                type="button"
+                onClick={() => onUpdateSlide(activeSlideIndex, autoFixSlide(slide))}
+                className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-current/25 text-[11px] font-bold hover:bg-white/80 flex items-center gap-1 whitespace-nowrap"
+              >
+                <Wrench className="w-3 h-3" />
+                <span>إصلاح تلقائي</span>
+              </button>
+            )}
+          </div>
+          <ul className="list-disc list-inside space-y-0.5 text-[11px] opacity-90">
+            {slideIssues.map((iss, i) => (
+              <li key={i}>{iss.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Essential Group 1: Layout + Theme */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="flex flex-col gap-1.5">
@@ -582,6 +630,47 @@ export function SlideEditor({
             </div>
           </div>
         )}
+
+        {slide.layout === "hero_hook" && (() => {
+          const activeHookStyle = resolveHookStyle(slide, activeSlideIndex);
+          const ringCompatible = isOrbitalRingCompatible(slide);
+          return (
+            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">قالب وتصميم البداية (Hook)</span>
+                {!ringCompatible && (
+                  <span className="text-[11px] text-slate-500">
+                    تم تكييف التصميم تلقائياً مع طول المعادلة لمنع التداخل
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                {HOOK_STYLE_OPTIONS.map((opt) => {
+                  const selected = activeHookStyle === opt.value;
+                  const disabledOrbital = opt.value === "orbital_ring" && !ringCompatible;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      disabled={disabledOrbital}
+                      title={disabledOrbital ? "الحلقة الدائرية متاحة فقط للمعادلات القصيرة لمنع التداخل" : opt.desc}
+                      onClick={() => updateVisual({ hookStyle: opt.value as HookVisualStyle })}
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-colors text-center ${
+                        selected
+                          ? "bg-[#0F172A] border-[#0F172A] text-white"
+                          : disabledOrbital
+                            ? "bg-slate-50 border-slate-200 text-slate-300 cursor-not-allowed"
+                            : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Within-Slide Morph Stages Editor (MathLive + Click-to-Seek Preview) */}
@@ -992,6 +1081,22 @@ export function SlideEditor({
         </div>
       )}
 
+      {slide.layout === "challenge_outro" && (
+        <div className="border-t border-slate-100 pt-3 flex flex-col gap-1.5">
+          <label className="text-xs font-semibold text-slate-600">
+            الإجابة المخفية للتحدّي (تظهر تلقائياً بعد انتهاء عدّاد 3-2-1 — اختياري)
+          </label>
+          <input
+            type="text"
+            dir="auto"
+            value={slide.visualData?.challengeAnswer ?? ""}
+            onChange={(e) => updateVisual({ challengeAnswer: e.target.value })}
+            placeholder="مثل: x = 5  (اتركه فارغاً ليبقى التحدي مفتوحاً للتعليقات)"
+            className="min-h-[40px] px-3 py-1.5 text-sm rounded-xl border border-slate-200 bg-white"
+          />
+        </div>
+      )}
+
       {(slide.layout === "steps_list" || slide.layout === "find_mistake") && (
         <div className="border-t border-slate-100 pt-3 flex flex-col gap-2.5">
           {slide.layout === "find_mistake" && (
@@ -1358,12 +1463,51 @@ export function SlideEditor({
                         checked={Boolean(fn.trackDot)}
                         onChange={(e) => {
                           const next = [...curves];
-                          next[fIdx] = { ...next[fIdx], trackDot: e.target.checked };
+                          next[fIdx] = {
+                            ...next[fIdx],
+                            trackDot: e.target.checked,
+                            tangentDot: e.target.checked ? next[fIdx].tangentDot : false,
+                          };
                           setDiag({ functions: next });
                         }}
                         className="accent-[#DC2626] w-3.5 h-3.5"
                       />
                       <span>نقطة متحركة تتبع المنحنى</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(fn.tangentDot)}
+                        onChange={(e) => {
+                          const next = [...curves];
+                          next[fIdx] = {
+                            ...next[fIdx],
+                            tangentDot: e.target.checked,
+                            trackDot: e.target.checked ? true : next[fIdx].trackDot,
+                          };
+                          setDiag({ functions: next });
+                        }}
+                        className="accent-[#0F172A] w-3.5 h-3.5"
+                      />
+                      <span>رسم المماس وحساب الميل</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(fn.fillUnderCurve)}
+                        onChange={(e) => {
+                          const next = [...curves];
+                          next[fIdx] = {
+                            ...next[fIdx],
+                            fillUnderCurve: e.target.checked,
+                            areaFromX: next[fIdx].areaFromX ?? 0,
+                            areaToX: next[fIdx].areaToX ?? 2.5,
+                          };
+                          setDiag({ functions: next });
+                        }}
+                        className="accent-[#0284C7] w-3.5 h-3.5"
+                      />
+                      <span>تظليل المساحة (تكامل)</span>
                     </label>
                     {fn.trackDot && (
                       <div className="flex items-center gap-1.5 font-mono-num" dir="ltr">
@@ -1387,6 +1531,34 @@ export function SlideEditor({
                           onChange={(e) => {
                             const next = [...curves];
                             next[fIdx] = { ...next[fIdx], trackToX: Number(e.target.value) };
+                            setDiag({ functions: next });
+                          }}
+                          className="w-16 px-1.5 py-0.5 text-xs rounded border border-slate-200 bg-white"
+                        />
+                      </div>
+                    )}
+                    {fn.fillUnderCurve && (
+                      <div className="flex items-center gap-1.5 font-mono-num" dir="ltr">
+                        <span>∫:</span>
+                        <input
+                          type="number"
+                          step={0.5}
+                          value={fn.areaFromX ?? 0}
+                          onChange={(e) => {
+                            const next = [...curves];
+                            next[fIdx] = { ...next[fIdx], areaFromX: Number(e.target.value) };
+                            setDiag({ functions: next });
+                          }}
+                          className="w-16 px-1.5 py-0.5 text-xs rounded border border-slate-200 bg-white"
+                        />
+                        <span>→</span>
+                        <input
+                          type="number"
+                          step={0.5}
+                          value={fn.areaToX ?? 2.5}
+                          onChange={(e) => {
+                            const next = [...curves];
+                            next[fIdx] = { ...next[fIdx], areaToX: Number(e.target.value) };
                             setDiag({ functions: next });
                           }}
                           className="w-16 px-1.5 py-0.5 text-xs rounded border border-slate-200 bg-white"
@@ -1790,25 +1962,32 @@ export function SlideEditor({
           </div>
         )}
 
-        <textarea
-          rows={2}
-          value={slide.narration}
-          onChange={(e) =>
-            onUpdateSlide(activeSlideIndex, {
-              narration: e.target.value,
-              ...(slide.audioSource === "custom"
-                ? {}
-                : {
-                    audioBase64: undefined,
-                    audioMimeType: undefined,
-                    audioSource: undefined,
-                    audioDurationSec: undefined,
-                  }),
-            })
-          }
-          className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-          placeholder="الجملة التي سيقرأها المعلق الصوتي (ويمكن إخفاؤها من أسفل الشاشة)..."
-        />
+        <div className="flex flex-col gap-1">
+          <textarea
+            rows={2}
+            value={slide.narration}
+            onChange={(e) =>
+              onUpdateSlide(activeSlideIndex, {
+                narration: e.target.value,
+                ...(slide.audioSource === "custom"
+                  ? {}
+                  : {
+                      audioBase64: undefined,
+                      audioMimeType: undefined,
+                      audioSource: undefined,
+                      audioDurationSec: undefined,
+                    }),
+              })
+            }
+            className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+            placeholder="الجملة التي سيقرأها المعلق الصوتي (ويمكن إخفاؤها من أسفل الشاشة)..."
+          />
+          <div className="flex justify-end text-[10px] font-mono-num text-slate-400">
+            <span className={slide.narration.length > 1800 ? "text-red-600 font-bold" : ""}>
+              {slide.narration.length} / 1800 حرف
+            </span>
+          </div>
+        </div>
 
         <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
           <label className="min-h-[34px] flex items-center gap-2 cursor-pointer">

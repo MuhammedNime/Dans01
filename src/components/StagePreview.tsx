@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { ASPECT_RATIO_OPTIONS, getAspectRatioSpec, resolveAspectRatio } from "../engine/aspectRatio";
 import { scheduleBackgroundMusic, scheduleSlideSfx } from "../engine/audioEngine";
+import { computeNarrationCueState } from "../engine/narrationCue";
 import { clampNarrationSpeed, getEffectiveSlideDuration } from "../engine/slideTiming";
 import type { AudioSettings, ChannelBrand, MathSlide, OverlaySettings, VideoAspectRatio } from "../types";
 import { KatexStage } from "./KatexStage";
@@ -31,6 +32,7 @@ interface StagePreviewProps {
   onChangeAspectRatio?: (ratio: VideoAspectRatio) => void;
   activeSlideIndex: number;
   onSelectSlide: (idx: number) => void;
+  onMoveSlide?: (from: number, to: number) => void;
   onUpdateAudioSettings: (patch: Partial<AudioSettings>) => void;
   onUpdateOverlaySettings: (patch: Partial<OverlaySettings>) => void;
   onExportVideo: () => void;
@@ -60,6 +62,7 @@ export function StagePreview({
   onChangeAspectRatio,
   activeSlideIndex,
   onSelectSlide,
+  onMoveSlide,
   onUpdateAudioSettings,
   onUpdateOverlaySettings,
   onExportVideo,
@@ -82,10 +85,14 @@ export function StagePreview({
   const stopBgMusicRef = useRef<(() => void) | null>(null);
   const musicGainRef = useRef<GainNode | null>(null);
   const skipNextResetRef = useRef(false);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const analyserDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const audioAmpRef = useRef(0);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [localTime, setLocalTime] = useState(0);
+  const [audioAmplitude, setAudioAmplitude] = useState(0);
   const [showMergeOptions, setShowMergeOptions] = useState(false);
   const [showSafeZones, setShowSafeZones] = useState(false);
   const localTimeRef = useRef(0);
@@ -136,6 +143,10 @@ export function StagePreview({
   };
 
   const stopAudio = () => {
+    analyserRef.current = null;
+    analyserDataRef.current = null;
+    audioAmpRef.current = 0;
+    setAudioAmplitude(0);
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
@@ -206,7 +217,8 @@ export function StagePreview({
         musicGain,
         ctx.currentTime + 0.02,
         Math.max(12, totalDuration),
-        1.0
+        1.0,
+        audioSettings.musicPreset || "lofi"
       );
       stopBgMusicRef.current = () => {
         stopProcedural();
@@ -233,6 +245,7 @@ export function StagePreview({
     isMuted,
     audioSettings.musicEnabled,
     audioSettings.musicVolume,
+    audioSettings.musicPreset,
     audioSettings.customMusicBase64,
     totalDuration,
   ]);
@@ -283,6 +296,26 @@ export function StagePreview({
             localTimeRef.current * narrationSpeed,
             Math.max(0, (currentSlide.audioDurationSec || 4) - 0.1)
           );
+          try {
+            const AudioCtx =
+              window.AudioContext ||
+              (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+            const ctx = previewAudioCtxRef.current || new AudioCtx();
+            previewAudioCtxRef.current = ctx;
+            if (ctx.state === "suspended") {
+              ctx.resume().catch(() => {});
+            }
+            const srcNode = ctx.createMediaElementSource(audio);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            srcNode.connect(analyser);
+            analyser.connect(ctx.destination);
+            analyserRef.current = analyser;
+            analyserDataRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+          } catch {
+            analyserRef.current = null;
+            analyserDataRef.current = null;
+          }
           audio.play().catch(() => {});
           audioRef.current = audio;
         }
@@ -361,12 +394,30 @@ export function StagePreview({
 
       localTimeRef.current = next;
       setLocalTime(next);
+
+      if (analyserRef.current && analyserDataRef.current && !isMuted) {
+        analyserRef.current.getByteTimeDomainData(analyserDataRef.current);
+        let sumSq = 0;
+        const arr = analyserDataRef.current;
+        for (let i = 0; i < arr.length; i++) {
+          const norm = (arr[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.min(1, Math.sqrt(sumSq / arr.length) * 3.4);
+        const smoothed = audioAmpRef.current * 0.58 + rms * 0.42;
+        audioAmpRef.current = smoothed;
+        setAudioAmplitude(smoothed);
+      } else if (audioAmpRef.current > 0.01) {
+        audioAmpRef.current = 0;
+        setAudioAmplitude(0);
+      }
+
       rafId = requestAnimationFrame(frame);
     };
 
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, activeSlideIndex, slides.length, slideDuration, currentSlide, onSelectSlide]);
+  }, [isPlaying, isMuted, activeSlideIndex, slides.length, slideDuration, currentSlide, onSelectSlide]);
 
   // Handle external seek requests (from morph row click or global scrubber)
   useEffect(() => {
@@ -397,6 +448,16 @@ export function StagePreview({
       : currentSlide?.layout === "equation_morph"
         ? Math.max(0.5, slideDuration * 0.88)
         : Math.min(slideDuration * 0.72, 1.8);
+
+  const previewProgress = Math.max(0, Math.min(1, timeToRender / Math.max(0.1, slideDuration)));
+  const previewCueState = currentSlide
+    ? computeNarrationCueState(currentSlide.narration, previewProgress, timeToRender)
+    : null;
+  const studioPulse = isPlaying
+    ? Math.max(audioAmplitude, previewCueState?.voicePulse || 0)
+    : previewCueState?.activeCue
+      ? previewCueState.activeCue.strength * 0.55
+      : 0;
 
   const handleStep = (nextIdx: number) => {
     stopAudio();
@@ -469,7 +530,15 @@ export function StagePreview({
       <div className="bg-white border border-slate-200 rounded-2xl p-3 flex items-center gap-3">
         <div
           dir="ltr"
-          className={`relative ${compactFrameClass} rounded-xl overflow-hidden border border-slate-200 bg-[#F2F2F0] shrink-0`}
+          style={{
+            boxShadow:
+              studioPulse > 0.1
+                ? `0 0 ${Math.round(14 * studioPulse)}px rgba(245, 158, 11, ${(0.35 * studioPulse).toFixed(2)})`
+                : undefined,
+          }}
+          className={`relative ${compactFrameClass} rounded-xl overflow-hidden border ${
+            studioPulse > 0.25 ? "border-amber-400" : "border-slate-200"
+          } bg-[#F2F2F0] shrink-0 transition-shadow`}
         >
           {currentSlide && (
             <KatexStage
@@ -480,6 +549,7 @@ export function StagePreview({
               aspectRatio={activeRatio}
               slideElapsedSec={timeToRender}
               globalElapsedSec={(slideStartOffsets[activeSlideIndex] || 0) + timeToRender}
+              audioAmplitude={isPlaying ? audioAmplitude : 0}
             />
           )}
         </div>
@@ -597,10 +667,22 @@ export function StagePreview({
         </div>
       </div>
 
-      {/* Multi-Aspect Video Stage (9:16 / 16:9 / 1:1) */}
+      {/* Multi-Aspect Video Stage (9:16 / 16:9 / 1:1) with Live Studio Voice Pulse */}
       <div
         dir="ltr"
-        className={`relative ${fullFrameClass} rounded-2xl overflow-hidden border border-slate-200 bg-[#F2F2F0] shadow-sm transition-all`}
+        style={{
+          boxShadow:
+            studioPulse > 0.08
+              ? `0 0 ${Math.round(28 * studioPulse)}px rgba(245, 158, 11, ${(0.34 * studioPulse).toFixed(2)})`
+              : undefined,
+        }}
+        className={`relative ${fullFrameClass} rounded-2xl overflow-hidden border-2 ${
+          previewCueState?.activeCue
+            ? "border-amber-400"
+            : studioPulse > 0.25
+              ? "border-[#DC2626]/60"
+              : "border-slate-200"
+        } bg-[#F2F2F0] shadow-sm transition-all`}
       >
         {currentSlide && (
           <KatexStage
@@ -611,10 +693,53 @@ export function StagePreview({
             aspectRatio={activeRatio}
             slideElapsedSec={timeToRender}
             globalElapsedSec={(slideStartOffsets[activeSlideIndex] || 0) + timeToRender}
+            audioAmplitude={isPlaying ? audioAmplitude : 0}
             onDragLogo={onDragLogo}
           />
         )}
         {showSafeZones && <SafeZoneOverlay aspectRatio={activeRatio} />}
+      </div>
+
+      {/* Live Studio Voice-Motion Sync Pulse Strip */}
+      <div
+        dir="rtl"
+        className="w-full max-w-[360px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+      >
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-end gap-[3px] h-4 w-5 justify-center">
+            {[0.55, 1, 0.72, 0.88].map((mult, barIdx) => {
+              const hPct = isPlaying
+                ? Math.max(22, Math.min(100, Math.round((0.18 + studioPulse * mult) * 100)))
+                : 24;
+              return (
+                <span
+                  key={barIdx}
+                  style={{ height: `${hPct}%` }}
+                  className={`w-[3px] rounded-full transition-all duration-75 ${
+                    isPlaying
+                      ? previewCueState?.activeCue
+                        ? "bg-amber-500"
+                        : "bg-[#DC2626]"
+                      : "bg-slate-300"
+                  }`}
+                />
+              );
+            })}
+          </span>
+          <span className="font-semibold text-slate-700">
+            {isPlaying ? "نبض الاستديو متزامن مع الصوت" : "نبض الاستديو التفاعلي"}
+          </span>
+        </div>
+
+        {previewCueState?.activeCue ? (
+          <span className="px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 font-bold text-[11px] whitespace-nowrap">
+            يضيء الآن: {previewCueState.activeCue.label}
+          </span>
+        ) : (
+          <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">
+            {isPlaying ? "حركة حيّة" : "شغّل المعاينة"}
+          </span>
+        )}
       </div>
 
       {/* Continuous Global Video Timeline + Active Slide Scrubber */}
@@ -718,22 +843,70 @@ export function StagePreview({
         </div>
       </div>
 
-      {/* Quick Slide Strip Inside Preview */}
-      <div className="w-full max-w-[360px] flex items-center gap-1.5 overflow-x-auto py-1 no-scrollbar">
-        {slides.map((s, idx) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => handleStep(idx)}
-            className={`min-h-[36px] min-w-[40px] px-2.5 rounded-lg text-xs font-mono-num font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              idx === activeSlideIndex
-                ? "bg-[#DC2626] text-white"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-            }`}
-          >
-            {String(idx + 1).padStart(2, "0")}
-          </button>
-        ))}
+      {/* Visual Multi-Slide Proportional Timeline */}
+      <div className="w-full max-w-[380px] flex flex-col gap-1.5">
+        <div className="flex items-center gap-1 overflow-x-auto py-1 no-scrollbar">
+          {slides.map((s, idx) => {
+            const dur = slideDurations[idx] || 4;
+            const isActive = idx === activeSlideIndex;
+            const playheadPct = isActive ? Math.max(0, Math.min(100, (localTime / dur) * 100)) : 0;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => handleStep(idx)}
+                style={{ flexGrow: Math.max(0.6, dur), flexBasis: "46px" }}
+                title={`${s.title || `مشهد ${idx + 1}`} (${dur.toFixed(1)} ث)`}
+                className={`relative min-h-[42px] min-w-[46px] px-2 py-1 rounded-lg overflow-hidden text-right transition-all border shrink-0 flex flex-col justify-between ${
+                  isActive
+                    ? "border-[#DC2626] bg-red-50 text-[#0F172A] shadow-xs"
+                    : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                {isActive && (
+                  <span
+                    className="absolute inset-y-0 right-0 bg-[#DC2626]/15 pointer-events-none transition-all duration-75"
+                    style={{ width: `${playheadPct}%` }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center justify-between gap-1 text-[10px] font-mono-num font-bold leading-none">
+                  <span className={isActive ? "text-[#DC2626]" : "text-slate-800"}>
+                    {String(idx + 1).padStart(2, "0")}
+                  </span>
+                  <span className={s.audioBase64 ? "text-emerald-600" : "text-slate-300"}>♪</span>
+                </span>
+                <span className="relative z-10 text-[9px] font-mono-num text-slate-500 leading-none">
+                  {dur.toFixed(1)}s
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {onMoveSlide && slides.length > 1 && (
+          <div className="flex items-center justify-between text-[11px] text-slate-500 px-0.5">
+            <span className="truncate max-w-[200px]">
+              المشهد {activeSlideIndex + 1}: {currentSlide?.title || "بدون عنوان"}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={activeSlideIndex === 0}
+                onClick={() => onMoveSlide(activeSlideIndex, activeSlideIndex - 1)}
+                className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+              >
+                تقديم ←
+              </button>
+              <button
+                type="button"
+                disabled={activeSlideIndex >= slides.length - 1}
+                onClick={() => onMoveSlide(activeSlideIndex, activeSlideIndex + 1)}
+                className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+              >
+                → تأخير
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Explicit Optional Merge & Overlay Controls (Desktop / Full mode) */}

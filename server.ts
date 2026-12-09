@@ -3,7 +3,7 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { GoogleGenAI, ThinkingLevel, type Schema } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import {
   ALLOWED_VOICES,
   buildImproveSlidePrompt,
@@ -11,10 +11,9 @@ import {
   isRotatableKeyErrorText,
   isTransientErrorText,
   LESSON_SYSTEM_INSTRUCTION,
-  lessonResponseSchema,
   normalizeSlidePayload,
   parseApiKeyList,
-  slideItemSchema,
+  splitTextForTtsChunks,
 } from "./src/engine/lessonSchema.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -165,6 +164,55 @@ function getErrorInfo(err: unknown): { status: number; message: string } {
   return { status: 500, message: extractReadableErrorMessage(raw) || "حدث خطأ غير متوقع في الخادم." };
 }
 
+function extractWavPcmAndHeader(buf: Buffer): { pcm: Buffer; sampleRate: number; channels: number; bitsPerSample: number } {
+  if (buf.length > 44 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WAVE") {
+    let sampleRate = 24000;
+    let channels = 1;
+    let bitsPerSample = 16;
+    let offset = 12;
+    while (offset + 8 <= buf.length) {
+      const chunkId = buf.toString("ascii", offset, offset + 4);
+      const chunkSize = buf.readUInt32LE(offset + 4);
+      const dataStart = offset + 8;
+      if (chunkId === "fmt " && chunkSize >= 16 && dataStart + 16 <= buf.length) {
+        channels = buf.readUInt16LE(dataStart + 2);
+        sampleRate = buf.readUInt32LE(dataStart + 4);
+        bitsPerSample = buf.readUInt16LE(dataStart + 14);
+      } else if (chunkId === "data") {
+        const end = Math.min(buf.length, dataStart + chunkSize);
+        return { pcm: buf.subarray(dataStart, end), sampleRate, channels, bitsPerSample };
+      }
+      offset = dataStart + chunkSize + (chunkSize % 2);
+    }
+    return { pcm: buf.subarray(44), sampleRate, channels, bitsPerSample };
+  }
+  return { pcm: buf, sampleRate: 24000, channels: 1, bitsPerSample: 16 };
+}
+
+function buildWavFromPcmBuffers(
+  pcmBuffers: Buffer[],
+  sampleRate = 24000,
+  channels = 1,
+  bitsPerSample = 16
+): Buffer {
+  const pcmTotal = pcmBuffers.reduce((sum, b) => sum + b.length, 0);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + pcmTotal, 4);
+  header.write("WAVE", 8, "ascii");
+  header.write("fmt ", 12, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * channels * (bitsPerSample / 8), 28);
+  header.writeUInt16LE(channels * (bitsPerSample / 8), 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(pcmTotal, 40);
+  return Buffer.concat([header, ...pcmBuffers], 44 + pcmTotal);
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: "12mb" }));
@@ -235,11 +283,12 @@ async function startServer() {
         : prompt;
 
       const isLargeLesson = isAutoSlideCount || slideCount > 15;
-      const primaryTimeoutMs = isLargeLesson ? 45000 : hasImage ? 26000 : 18000;
-      const fallbackTimeoutMs = isLargeLesson ? 75000 : 45000;
+      const primaryTimeoutMs = isLargeLesson ? 55000 : hasImage ? 35000 : 30000;
+      const fallbackTimeoutMs = isLargeLesson ? 75000 : 50000;
 
       const invokeLessonModel = async (model: string, useLowThinking: boolean, timeoutMs: number) =>
         runWithServerKeyRotation(role, async (apiKey) => {
+          const startedAt = Date.now();
           const ai = createServerAiClient(apiKey);
           const callPromise = ai.models.generateContent({
             model,
@@ -247,24 +296,30 @@ async function startServer() {
             config: {
               systemInstruction: LESSON_SYSTEM_INSTRUCTION,
               responseMimeType: "application/json",
-              responseSchema: lessonResponseSchema as unknown as Schema,
               ...(useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
             },
           });
           const timeoutPromise = new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
           );
-          const response = await Promise.race([callPromise, timeoutPromise]);
-          const rawText = (response.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-          if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-          const parsed = JSON.parse(rawText);
-          const rawSlides = Array.isArray(parsed)
-            ? parsed
-            : Array.isArray(parsed?.slides)
-              ? parsed.slides
-              : [];
-          if (rawSlides.length === 0) throw new Error("EMPTY_SLIDES_ARRAY");
-          return { parsed, rawSlides };
+          try {
+            const response = await Promise.race([callPromise, timeoutPromise]);
+            const rawText = (response.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+            if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
+            const parsed = JSON.parse(rawText);
+            const rawSlides = Array.isArray(parsed)
+              ? parsed
+              : Array.isArray(parsed?.slides)
+                ? parsed.slides
+                : [];
+            if (rawSlides.length === 0) throw new Error("EMPTY_SLIDES_ARRAY");
+            console.log(`[generate-lesson] ${model} succeeded in ${Date.now() - startedAt}ms (${rawSlides.length} slides)`);
+            return { parsed, rawSlides };
+          } catch (err) {
+            const errMsg = err instanceof Error ? err.message : String(err);
+            console.error(`[generate-lesson] ${model} failed in ${Date.now() - startedAt}ms:`, errMsg);
+            throw err;
+          }
         });
 
       let generated: { parsed: Record<string, unknown>; rawSlides: Record<string, unknown>[] };
@@ -279,11 +334,7 @@ async function startServer() {
         if (!canFallback) {
           throw primaryErr;
         }
-        generated = await callWithRetry(
-          () => invokeLessonModel("gemini-3.1-flash-lite", false, fallbackTimeoutMs),
-          2,
-          700
-        );
+        generated = await invokeLessonModel("gemini-3.1-flash-lite", false, fallbackTimeoutMs);
       }
 
       const { parsed, rawSlides } = generated;
@@ -329,9 +380,8 @@ async function startServer() {
             model,
             contents: prompt,
             config: {
-              systemInstruction: LESSON_SYSTEM_INSTRUCTION,
+              systemInstruction: `${LESSON_SYSTEM_INSTRUCTION}\nأعد كائن JSON لشريحة واحدة فقط (slide object) وليس مصفوفة.`,
               responseMimeType: "application/json",
-              responseSchema: slideItemSchema as unknown as Schema,
               ...(useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
             },
           });
@@ -346,12 +396,12 @@ async function startServer() {
 
       let improvedRaw: Record<string, unknown>;
       try {
-        improvedRaw = await invokeImprove("gemini-4-hydrogen", true, 14000);
+        improvedRaw = await invokeImprove("gemini-4-hydrogen", true, 22000);
       } catch (primaryErr) {
         const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
         const canFallback = isTransientErrorText(msg) || msg.includes("EMPTY_MODEL_RESPONSE");
         if (!canFallback) throw primaryErr;
-        improvedRaw = await callWithRetry(() => invokeImprove("gemini-3.1-flash-lite", false, 35000), 2, 700);
+        improvedRaw = await invokeImprove("gemini-3.1-flash-lite", false, 35000);
       }
 
       const normalized = normalizeSlidePayload(
@@ -376,8 +426,8 @@ async function startServer() {
         ? req.body.style.trim().slice(0, 160)
         : "Clear, energetic Arabic educator, crisp pronunciation, engaging YouTube Shorts pacing";
 
-      if (!text || text.length > 600) {
-        return res.status(400).json({ error: "النص الصوتي مطلوب ويجب ألا يتجاوز 600 حرف." });
+      if (!text || text.length > 1800) {
+        return res.status(400).json({ error: "النص الصوتي مطلوب ويجب ألا يتجاوز 1800 حرف." });
       }
 
       if (getServerKeys("tts").length === 0) {
@@ -386,46 +436,67 @@ async function startServer() {
         });
       }
 
-      const response = await callWithRetry(
-        () =>
-          runWithServerKeyRotation("tts", async (apiKey) => {
-            const ttsAi = createServerAiClient(apiKey, "v1beta");
-            return ttsAi.models.generateContent({
-              model: "gemini-3.8-flash-lite-tts",
-              contents: [
-                {
-                  role: "user",
-                  parts: [
-                    {
-                      text,
-                      speechMetadata: {
-                        style,
+      const chunks = splitTextForTtsChunks(text, 420);
+      const pcmBuffers: Buffer[] = [];
+      let sampleRate = 24000;
+      let channels = 1;
+      let bitsPerSample = 16;
+
+      for (const chunkText of chunks) {
+        const response = await callWithRetry(
+          () =>
+            runWithServerKeyRotation("tts", async (apiKey) => {
+              const ttsAi = createServerAiClient(apiKey, "v1beta");
+              return ttsAi.models.generateContent({
+                model: "gemini-3.8-flash-lite-tts",
+                contents: [
+                  {
+                    role: "user",
+                    parts: [
+                      {
+                        text: chunkText,
+                        speechMetadata: {
+                          style,
+                        },
                       },
+                    ],
+                  },
+                ],
+                config: {
+                  responseModalities: ["AUDIO"],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName },
                     },
-                  ],
-                },
-              ],
-              config: {
-                responseModalities: ["AUDIO"],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName },
                   },
                 },
-              },
-            });
-          }),
-        3,
-        650
-      );
+              });
+            }),
+          3,
+          650
+        );
 
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      if (!base64Audio) {
-        return res.status(502).json({ error: "لم يتم استلام بيانات صوتية من نموذج التحويل الصوتي." });
+        const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+        if (!base64Audio) {
+          return res.status(502).json({ error: "لم يتم استلام بيانات صوتية من نموذج التحويل الصوتي." });
+        }
+        if (chunks.length === 1) {
+          return res.json({
+            audioBase64: base64Audio,
+            mimeType: "audio/wav",
+          });
+        }
+        const rawBuf = Buffer.from(base64Audio, "base64");
+        const extracted = extractWavPcmAndHeader(rawBuf);
+        sampleRate = extracted.sampleRate;
+        channels = extracted.channels;
+        bitsPerSample = extracted.bitsPerSample;
+        pcmBuffers.push(extracted.pcm);
       }
 
+      const mergedWav = buildWavFromPcmBuffers(pcmBuffers, sampleRate, channels, bitsPerSample);
       return res.json({
-        audioBase64: base64Audio,
+        audioBase64: mergedWav.toString("base64"),
         mimeType: "audio/wav",
       });
     } catch (err) {

@@ -1,4 +1,5 @@
 import type { NotationMode } from "../types";
+import { isPureArabicText, splitMixedArabicAndMath } from "./katexLatex";
 
 const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
 const VAR_MAP: Record<string, string> = {
@@ -81,7 +82,7 @@ function readSimpleAtomBackward(nodes: MathNode[]): { atom: MathNode[]; rest: Ma
   }
   const val = last.value;
   // Take trailing contiguous non-operator characters (or parenthesized trailing group)
-  const m = val.match(/^(.*?)([A-Za-z0-9\u0600-\u06FF.]+|\([^()]+\))$/);
+  const m = val.match(/^(.*?)([A-Za-z0-9\u0600-\u06FF.]+|\([^()]+\))\s*$/);
   if (m && m[2]) {
     const prefix = m[1];
     const token = m[2];
@@ -376,10 +377,20 @@ function drawNodes(
     if (node.type === "text") {
       ctx.font = `800 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
       const w = ctx.measureText(node.value).width;
-      ctx.textAlign = "left";
+      const hasAr = /[\u0600-\u06FF]/.test(node.value);
+      ctx.save();
       ctx.textBaseline = "middle";
       ctx.fillStyle = node.crossOut ? accentColor : node.highlight ? accentColor : inkColor;
-      ctx.fillText(node.value, cursorX, baselineY);
+      if (hasAr) {
+        ctx.direction = "rtl";
+        ctx.textAlign = "right";
+        ctx.fillText(node.value, cursorX + w, baselineY);
+      } else {
+        ctx.direction = "ltr";
+        ctx.textAlign = "left";
+        ctx.fillText(node.value, cursorX, baselineY);
+      }
+      ctx.restore();
 
       if (node.crossOut && crossProgress > 0) {
         drawAnimatedCrossOut(ctx, cursorX, baselineY, w, fontSize, accentColor, crossProgress);
@@ -522,6 +533,7 @@ export interface RichMathOptions {
   cy: number;
   baseSize: number;
   maxWidth?: number;
+  maxHeight?: number;
   inkColor: string;
   accentColor: string;
   accentPart?: string;
@@ -542,15 +554,16 @@ export function drawRichMath(
   const accent = opts.accentPart ? localizeMathString(opts.accentPart, mode) : undefined;
   const crossOut = opts.crossOutPart ? localizeMathString(opts.crossOutPart, mode) : undefined;
 
-  const isPureArabic = /[\u0600-\u06FF]/.test(expr) && !/[0-9٠-٩=+\-×÷√^/\\<>≈≠≤≥±()%]/.test(expr);
+  const isPureArabic = isPureArabicText(expr);
   ctx.save();
   ctx.globalAlpha = opts.alpha ?? 1;
 
   if (isPureArabic) {
     let sz = opts.baseSize;
     const maxW = opts.maxWidth ?? 900;
+    const maxH = opts.maxHeight ?? 9999;
     ctx.font = `700 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-    while (ctx.measureText(expr).width > maxW && sz > 30) {
+    while ((ctx.measureText(expr).width > maxW || sz * 1.3 > maxH) && sz > 26) {
       sz -= 4;
       ctx.font = `700 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
     }
@@ -563,92 +576,76 @@ export function drawRichMath(
     return;
   }
 
-  // Handle mixed Arabic prose + inline math formulas seamlessly on Canvas
-  const arabicWords = expr.match(/[\u0600-\u06FF]{2,}/g) || [];
-  if (arabicWords.length > 0) {
-    const segments: { type: "arabic" | "math"; value: string }[] = [];
-    const tokenRegex = /([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,})*)/g;
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = tokenRegex.exec(expr)) !== null) {
-      if (match.index > lastIndex) {
-        const mPart = expr.slice(lastIndex, match.index).trim();
-        if (mPart) segments.push({ type: "math", value: mPart });
-      }
-      const aPart = match[1].trim();
-      if (aPart) segments.push({ type: "arabic", value: aPart });
-      lastIndex = match.index + match[0].length;
-    }
-    if (lastIndex < expr.length) {
-      const mPart = expr.slice(lastIndex).trim();
-      if (mPart) segments.push({ type: "math", value: mPart });
-    }
-
-    if (segments.length > 1 || (segments.length === 1 && segments[0].type === "arabic")) {
-      const maxW = opts.maxWidth ?? 900;
-      let fontSize = Math.round(opts.baseSize * 0.88);
-      const measureMixed = (sz: number) => {
-        const gap = Math.max(10, sz * 0.25);
-        let total = 0;
-        const measured = segments.map((seg) => {
-          if (seg.type === "arabic") {
-            ctx.font = `700 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-            const w = ctx.measureText(seg.value).width;
-            total += w;
-            return { seg, w, nodes: [] as MathNode[] };
-          }
-          const nodes = parseMathNodes(seg.value, accent, crossOut);
-          const m = measureNodes(ctx, nodes, sz);
-          total += m.width;
-          return { seg, w: m.width, nodes };
-        });
-        total += gap * Math.max(0, segments.length - 1);
-        return { total, gap, measured };
-      };
-
-      let layout = measureMixed(fontSize);
-      while (layout.total > maxW && fontSize > 28) {
-        fontSize -= 4;
-        layout = measureMixed(fontSize);
-      }
-
-      // RTL layout: first segment starts on the right edge
-      let rightCursor = opts.cx + layout.total / 2;
-      for (const item of layout.measured) {
-        if (item.seg.type === "arabic") {
-          ctx.font = `700 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.direction = "rtl";
-          ctx.fillStyle = opts.inkColor;
-          ctx.fillText(item.seg.value, rightCursor - item.w / 2, opts.cy);
-        } else {
-          ctx.direction = "ltr";
-          drawNodes(
-            ctx,
-            item.nodes,
-            rightCursor - item.w,
-            opts.cy,
-            fontSize,
-            opts.inkColor,
-            opts.accentColor,
-            opts.crossProgress ?? 1
-          );
+  // Handle mixed Arabic prose vs unified math formulas consistently with KaTeX renderer
+  const segments = splitMixedArabicAndMath(expr, mode);
+  if (segments.length > 1 || (segments.length === 1 && segments[0].type === "arabic")) {
+    const maxW = opts.maxWidth ?? 900;
+    const maxH = opts.maxHeight ?? 9999;
+    let fontSize = Math.round(opts.baseSize * 0.88);
+    const measureMixed = (sz: number) => {
+      const gap = Math.max(10, sz * 0.25);
+      let total = 0;
+      let maxSegH = sz * 1.25;
+      const measured = segments.map((seg) => {
+        if (seg.type === "arabic") {
+          ctx.font = `700 ${sz}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+          const w = ctx.measureText(seg.value).width;
+          total += w;
+          return { seg, w, nodes: [] as MathNode[] };
         }
-        rightCursor -= item.w + layout.gap;
-      }
+        const nodes = parseMathNodes(seg.value, accent, crossOut);
+        const m = measureNodes(ctx, nodes, sz);
+        total += m.width;
+        maxSegH = Math.max(maxSegH, m.height);
+        return { seg, w: m.width, nodes };
+      });
+      total += gap * Math.max(0, segments.length - 1);
+      return { total, maxSegH, gap, measured };
+    };
 
-      ctx.restore();
-      return;
+    let layout = measureMixed(fontSize);
+    while ((layout.total > maxW || layout.maxSegH > maxH) && fontSize > 24) {
+      fontSize -= 4;
+      layout = measureMixed(fontSize);
     }
+
+    // RTL layout: first segment starts on the right edge
+    let rightCursor = opts.cx + layout.total / 2;
+    for (const item of layout.measured) {
+      if (item.seg.type === "arabic") {
+        ctx.font = `700 ${fontSize}px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "rtl";
+        ctx.fillStyle = opts.inkColor;
+        ctx.fillText(item.seg.value, rightCursor - item.w / 2, opts.cy);
+      } else {
+        ctx.direction = "ltr";
+        drawNodes(
+          ctx,
+          item.nodes,
+          rightCursor - item.w,
+          opts.cy,
+          fontSize,
+          opts.inkColor,
+          opts.accentColor,
+          opts.crossProgress ?? 1
+        );
+      }
+      rightCursor -= item.w + layout.gap;
+    }
+
+    ctx.restore();
+    return;
   }
 
   ctx.direction = "ltr";
   const nodes = parseMathNodes(expr, accent, crossOut);
   let fontSize = opts.baseSize;
   const maxW = opts.maxWidth ?? 900;
+  const maxH = opts.maxHeight ?? 9999;
   let metrics = measureNodes(ctx, nodes, fontSize);
-  while (metrics.width > maxW && fontSize > 34) {
+  while ((metrics.width > maxW || metrics.height > maxH) && fontSize > 24) {
     fontSize -= 4;
     metrics = measureNodes(ctx, nodes, fontSize);
   }

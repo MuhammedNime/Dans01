@@ -1,4 +1,4 @@
-import type { SlideLayout } from "../types";
+import type { MusicPreset, SlideLayout } from "../types";
 
 function ensureNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   const sampleRate = ctx.sampleRate;
@@ -117,8 +117,15 @@ export function scheduleSlideSfx(
   }
 }
 
+export const MUSIC_PRESET_OPTIONS: { value: MusicPreset; label: string }[] = [
+  { value: "lofi", label: "لو-فاي هادئ (Lo-Fi)" },
+  { value: "upbeat", label: "حيوي إيقاعي (Upbeat)" },
+  { value: "calm", label: "تأملي علمي (Calm)" },
+  { value: "tension", label: "حماسي وتشويق (Challenge)" },
+];
+
 /**
- * Schedules a warm, unobtrusive procedural Lo-Fi / ambient chord progression
+ * Schedules a warm, unobtrusive procedural synth progression
  * directly on the AudioContext so it works offline & exports cleanly into video.
  */
 export function scheduleBackgroundMusic(
@@ -126,7 +133,8 @@ export function scheduleBackgroundMusic(
   dest: AudioNode,
   startTime: number,
   totalDuration: number,
-  volume: number
+  volume: number,
+  preset: MusicPreset = "lofi"
 ): () => void {
   if (volume <= 0.001 || totalDuration <= 0) {
     return () => {};
@@ -136,16 +144,72 @@ export function scheduleBackgroundMusic(
   masterGain.gain.setValueAtTime(volume, startTime);
   masterGain.connect(dest);
 
-  // Soft 4-bar chord progression (Cmaj7 -> Am7 -> Fmaj7 -> G6)
-  const chords = [
-    [261.63, 329.63, 392.0, 493.88],
-    [220.0, 261.63, 329.63, 392.0],
-    [174.61, 220.0, 261.63, 329.63],
-    [196.0, 246.94, 293.66, 329.63],
-  ];
+  const presetSpecs: Record<
+    MusicPreset,
+    {
+      chords: number[][];
+      beatDur: number;
+      padWave: OscillatorType;
+      bassWave: OscillatorType;
+      pulseBeats: number[];
+      arpeggio?: boolean;
+    }
+  > = {
+    lofi: {
+      chords: [
+        [261.63, 329.63, 392.0, 493.88],
+        [220.0, 261.63, 329.63, 392.0],
+        [174.61, 220.0, 261.63, 329.63],
+        [196.0, 246.94, 293.66, 329.63],
+      ],
+      beatDur: 0.55,
+      padWave: "sine",
+      bassWave: "triangle",
+      pulseBeats: [0, 2],
+    },
+    upbeat: {
+      chords: [
+        [293.66, 369.99, 440.0, 587.33], // D major
+        [220.0, 277.18, 329.63, 440.0], // A major
+        [246.94, 293.66, 369.99, 493.88], // Bm7
+        [196.0, 246.94, 293.66, 392.0], // G major
+      ],
+      beatDur: 0.42,
+      padWave: "triangle",
+      bassWave: "triangle",
+      pulseBeats: [0, 1, 2, 3],
+      arpeggio: true,
+    },
+    calm: {
+      chords: [
+        [261.63, 392.0, 493.88],
+        [220.0, 329.63, 440.0],
+        [174.61, 261.63, 349.23],
+        [196.0, 293.66, 392.0],
+      ],
+      beatDur: 0.72,
+      padWave: "sine",
+      bassWave: "sine",
+      pulseBeats: [0],
+    },
+    tension: {
+      chords: [
+        [220.0, 261.63, 329.63], // Am
+        [196.0, 246.94, 293.66], // G
+        [174.61, 220.0, 261.63], // F
+        [164.81, 207.65, 246.94], // E
+      ],
+      beatDur: 0.36,
+      padWave: "triangle",
+      bassWave: "sawtooth",
+      pulseBeats: [0, 1, 2, 3],
+      arpeggio: true,
+    },
+  };
 
+  const cfg = presetSpecs[preset] || presetSpecs.lofi;
   const nodes: OscillatorNode[] = [];
-  const beatDur = 0.55;
+  const beatDur = cfg.beatDur;
   const chordDur = beatDur * 4;
   const endTime = startTime + totalDuration;
 
@@ -153,18 +217,19 @@ export function scheduleBackgroundMusic(
   let barIdx = 0;
 
   while (cursor < endTime) {
-    const chord = chords[barIdx % chords.length];
+    const chord = cfg.chords[barIdx % cfg.chords.length];
     const dur = Math.min(chordDur, endTime - cursor);
 
-    // Warm electric piano pad
+    // Warm chord pad
     chord.forEach((freq) => {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
-      osc.type = "sine";
+      osc.type = cfg.padWave;
       osc.frequency.setValueAtTime(freq, cursor);
+      const peak = cfg.padWave === "triangle" ? 0.12 : 0.17;
       g.gain.setValueAtTime(0.0001, cursor);
-      g.gain.linearRampToValueAtTime(0.18, cursor + 0.08);
-      g.gain.setValueAtTime(0.15, Math.max(cursor + 0.09, cursor + dur - 0.12));
+      g.gain.linearRampToValueAtTime(peak, cursor + 0.08);
+      g.gain.setValueAtTime(peak * 0.82, Math.max(cursor + 0.09, cursor + dur - 0.12));
       g.gain.exponentialRampToValueAtTime(0.0001, cursor + dur);
       osc.connect(g);
       g.connect(masterGain);
@@ -173,21 +238,43 @@ export function scheduleBackgroundMusic(
       nodes.push(osc);
     });
 
-    // Subtle soft bass pulse on beats 1 and 3
-    [0, beatDur * 2].forEach((offset) => {
-      const t = cursor + offset;
+    // Optional soft arpeggio shimmer for upbeat / tension
+    if (cfg.arpeggio) {
+      for (let step = 0; step < 4; step++) {
+        const t = cursor + step * beatDur;
+        if (t >= endTime) break;
+        const noteFreq = chord[step % chord.length] * 2;
+        const arp = ctx.createOscillator();
+        const ag = ctx.createGain();
+        arp.type = "sine";
+        arp.frequency.setValueAtTime(noteFreq, t);
+        ag.gain.setValueAtTime(0.0001, t);
+        ag.gain.linearRampToValueAtTime(0.09, t + 0.02);
+        ag.gain.exponentialRampToValueAtTime(0.0001, Math.min(endTime, t + beatDur * 0.75));
+        arp.connect(ag);
+        ag.connect(masterGain);
+        arp.start(t);
+        arp.stop(Math.min(endTime + 0.02, t + beatDur * 0.8));
+        nodes.push(arp);
+      }
+    }
+
+    // Bass pulse
+    cfg.pulseBeats.forEach((beatNum) => {
+      const t = cursor + beatDur * beatNum;
       if (t >= endTime) return;
       const bass = ctx.createOscillator();
       const bg = ctx.createGain();
-      bass.type = "triangle";
+      bass.type = cfg.bassWave;
       bass.frequency.setValueAtTime(chord[0] / 2, t);
+      const bassPeak = cfg.bassWave === "sawtooth" ? 0.11 : 0.24;
       bg.gain.setValueAtTime(0.0001, t);
-      bg.gain.linearRampToValueAtTime(0.28, t + 0.03);
-      bg.gain.exponentialRampToValueAtTime(0.0001, Math.min(endTime, t + beatDur * 1.4));
+      bg.gain.linearRampToValueAtTime(bassPeak, t + 0.025);
+      bg.gain.exponentialRampToValueAtTime(0.0001, Math.min(endTime, t + beatDur * 0.95));
       bass.connect(bg);
       bg.connect(masterGain);
       bass.start(t);
-      bass.stop(Math.min(endTime + 0.02, t + beatDur * 1.45));
+      bass.stop(Math.min(endTime + 0.02, t + beatDur * 1.0));
       nodes.push(bass);
     });
 

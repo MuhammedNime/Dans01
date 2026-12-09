@@ -2,9 +2,12 @@ import type { MathProject } from "../types";
 import { saveOrDownloadBlob } from "./nativeExport";
 
 const DB_NAME = "math_shorts_studio_db";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "projects";
+const DRAFT_STORE_NAME = "drafts";
+const DRAFT_KEY = "active_draft";
 const LEGACY_LOCALSTORAGE_KEY = "math_shorts_studio_projects_v1";
+const DRAFT_LOCALSTORAGE_KEY = "math_shorts_studio_autodraft_v1";
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -17,6 +20,9 @@ function openDb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(DRAFT_STORE_NAME)) {
+        db.createObjectStore(DRAFT_STORE_NAME, { keyPath: "key" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -119,6 +125,82 @@ export async function deleteProjectFromDb(id: string): Promise<void> {
     } catch {
       // ignore
     }
+  }
+}
+
+export async function saveAutoDraft(project: MathProject): Promise<void> {
+  const record = { key: DRAFT_KEY, project, updatedAt: Date.now() };
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DRAFT_STORE_NAME, "readwrite");
+      tx.objectStore(DRAFT_STORE_NAME).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    try {
+      const lightProject: MathProject = {
+        ...project,
+        slides: project.slides.map(({ audioBase64: _a, audioDurationSec: _d, ...rest }) => rest),
+      };
+      localStorage.setItem(
+        DRAFT_LOCALSTORAGE_KEY,
+        JSON.stringify({ project: lightProject, updatedAt: record.updatedAt })
+      );
+    } catch {
+      // ignore quota error
+    }
+  }
+}
+
+export async function loadAutoDraft(): Promise<{ project: MathProject; updatedAt: number } | null> {
+  try {
+    const db = await openDb();
+    const rec = await new Promise<{ key: string; project: MathProject; updatedAt: number } | undefined>(
+      (resolve, reject) => {
+        const tx = db.transaction(DRAFT_STORE_NAME, "readonly");
+        const req = tx.objectStore(DRAFT_STORE_NAME).get(DRAFT_KEY);
+        req.onsuccess = () =>
+          resolve(req.result as { key: string; project: MathProject; updatedAt: number } | undefined);
+        req.onerror = () => reject(req.error);
+      }
+    );
+    if (rec?.project && Array.isArray(rec.project.slides) && rec.project.slides.length > 0) {
+      return { project: rec.project, updatedAt: rec.updatedAt || Date.now() };
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const raw = localStorage.getItem(DRAFT_LOCALSTORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { project?: MathProject; updatedAt?: number };
+    if (parsed?.project && Array.isArray(parsed.project.slides) && parsed.project.slides.length > 0) {
+      return { project: parsed.project, updatedAt: parsed.updatedAt || Date.now() };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export async function clearAutoDraft(): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DRAFT_STORE_NAME, "readwrite");
+      tx.objectStore(DRAFT_STORE_NAME).delete(DRAFT_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore
+  }
+  try {
+    localStorage.removeItem(DRAFT_LOCALSTORAGE_KEY);
+  } catch {
+    // ignore
   }
 }
 

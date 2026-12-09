@@ -137,7 +137,7 @@ function popBackwardAtom(
     }
   }
 
-  const m = val.match(/^(.*?)([A-Za-z0-9\u0600-\u06FF.]+)$/);
+  const m = val.match(/^(.*?)([A-Za-z0-9\u0600-\u06FF.]+)\s*$/);
   if (m && m[2]) {
     const prefix = m[1];
     const token = m[2];
@@ -389,9 +389,32 @@ export interface MixedSegment {
   value: string;
 }
 
+export function shouldRenderUnifiedMath(raw: string): boolean {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || isPureArabicText(trimmed)) return false;
+
+  // Explicit LaTeX commands should always stay inside unified LaTeX/Canvas math parser
+  if (/\\(?:frac|sqrt|sin|cos|tan|text|cdot|times|div|theta|pi)\b/.test(trimmed)) {
+    return true;
+  }
+
+  // Equations or formulas starting with Latin math, digits, radical, or grouping (e.g. "sin(θ) = المقابل / الوتر")
+  if (/^[A-Za-z0-9√(\[]/.test(trimmed) && /[=+\-×÷*/^<>≈≠≤≥]/.test(trimmed)) {
+    return true;
+  }
+
+  // Compact Arabic/math fraction equation without long prose (e.g. "المقابل / الوتر = ثابت")
+  if (/[\u0600-\u06FF0-9]+\s*\/\s*[\u0600-\u06FF0-9]+/.test(trimmed) && /=|≈|≠/.test(trimmed)) {
+    const wordsOutsideOps = trimmed.replace(/[=+\-×÷*/^()<>≈≠≤≥]/g, " ").trim().split(/\s+/).filter(Boolean);
+    if (wordsOutsideOps.length <= 5) return true;
+  }
+
+  return false;
+}
+
 /**
  * Splits mixed Arabic prose + math formulas (e.g. "بينما 2^2 + 9 = 13 ≠ 25" or "الأس (x - 4) متطابق")
- * into RTL Arabic spans and KaTeX math spans. Pure formulas return a single "math" segment.
+ * into RTL Arabic spans and KaTeX math spans. Pure formulas & mixed equations return a single "math" segment.
  */
 export function splitMixedArabicAndMath(raw: string, mode: NotationMode = "latin"): MixedSegment[] {
   const trimmed = (raw || "").trim();
@@ -401,15 +424,19 @@ export function splitMixedArabicAndMath(raw: string, mode: NotationMode = "latin
     return [{ type: "arabic", value: trimmed }];
   }
 
+  if (shouldRenderUnifiedMath(trimmed)) {
+    return [{ type: "math", value: trimmed }];
+  }
+
   // If there are no multi-character Arabic words (only Arabic math vars/digits in arabic notation mode), treat as unified math
   const arabicWords = trimmed.match(/[\u0600-\u06FF]{2,}/g) || [];
   if (arabicWords.length === 0) {
     return [{ type: "math", value: trimmed }];
   }
 
-  // Split by Arabic words vs math expressions
+  // Keep inline A/B fractions (including Arabic words like "المقابل / الوتر") intact as math segments
   const segments: MixedSegment[] = [];
-  const tokenRegex = /([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,})*)/g;
+  const tokenRegex = /([\u0600-\u06FF0-9]+\s*\/\s*[\u0600-\u06FF0-9]+)|([\u0600-\u06FF]{2,}(?:\s+[\u0600-\u06FF]{2,})*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -418,8 +445,12 @@ export function splitMixedArabicAndMath(raw: string, mode: NotationMode = "latin
       const mathPart = trimmed.slice(lastIndex, match.index).trim();
       if (mathPart) segments.push({ type: "math", value: mathPart });
     }
-    const arPart = match[1].trim();
-    if (arPart) segments.push({ type: "arabic", value: arPart });
+    if (match[1]) {
+      segments.push({ type: "math", value: match[1].trim() });
+    } else if (match[2]) {
+      const arPart = match[2].trim();
+      if (arPart) segments.push({ type: "arabic", value: arPart });
+    }
     lastIndex = match.index + match[0].length;
   }
 

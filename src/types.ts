@@ -58,7 +58,18 @@ export interface StripItem {
   active?: boolean;
 }
 
+export type HookVisualStyle =
+  | "framed_card"
+  | "versus_split"
+  | "spotlight_question"
+  | "orbital_ring"
+  | "blueprint_grid";
+
+export type TemplateVisualTone = "clean" | "bold_accent" | "editorial" | "tech_grid";
+
 export interface SlideVisualData {
+  hookStyle?: HookVisualStyle;
+  cardTone?: TemplateVisualTone;
   numerator?: number;
   denominator?: number;
   topLabelA?: string;
@@ -84,6 +95,7 @@ export interface SlideVisualData {
   shortcutLine?: string;
   traditionalLabel?: string;
   shortcutLabel?: string;
+  challengeAnswer?: string;
   morphStages?: MorphStage[];
   animatedDiagram?: AnimatedDiagramData;
 }
@@ -101,6 +113,10 @@ export interface AnimatedFunctionCurve {
   trackToX?: number;
   trackStart?: number;
   trackEnd?: number;
+  fillUnderCurve?: boolean;
+  areaFromX?: number;
+  areaToX?: number;
+  tangentDot?: boolean;
 }
 
 export type AnimatedShapeKind = "point" | "line" | "arrow" | "circle" | "arc" | "rect" | "polygon";
@@ -184,16 +200,22 @@ export interface MathSlide {
   audioDurationSec?: number;
 }
 
+export type MusicPreset = "lofi" | "upbeat" | "calm" | "tension";
+
 export interface AudioSettings {
   includeTts: boolean;
   sfxEnabled: boolean;
   musicEnabled: boolean;
   musicVolume: number; // 0 to 0.35
   musicDucking?: boolean;
+  musicPreset?: MusicPreset;
   narrationSpeed?: number; // 0.85 to 1.25
   customMusicBase64?: string;
   customMusicName?: string;
 }
+
+export type CaptionPosition = "bottom" | "middle" | "top";
+export type CaptionHighlightStyle = "pill" | "text";
 
 export interface OverlaySettings {
   showHeader: boolean;
@@ -201,6 +223,9 @@ export interface OverlaySettings {
   showCaptions: boolean;
   showProgressBar: boolean;
   transition?: SlideTransitionType;
+  captionPosition?: CaptionPosition;
+  captionScale?: number; // 0.8 to 1.3
+  captionHighlightStyle?: CaptionHighlightStyle;
 }
 
 export type LogoPositionPreset =
@@ -263,12 +288,14 @@ export interface ChannelBrand {
 }
 
 export type VideoAspectRatio = "9:16" | "16:9" | "1:1";
+export type ExportQuality = "1080p" | "720p";
 
 export interface MathProject {
   id: string;
   title: string;
   category?: TemplateCategory;
   aspectRatio?: VideoAspectRatio;
+  exportQuality?: ExportQuality;
   hashtags: string;
   description: string;
   createdAt: string;

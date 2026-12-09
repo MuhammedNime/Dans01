@@ -1,6 +1,6 @@
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import type { MathProject } from "../types";
-import { getAspectRatioSpec } from "./aspectRatio";
+import { getExportDimensions } from "./aspectRatio";
 import { scheduleBackgroundMusic, scheduleCustomMusicBuffer, scheduleSlideSfx } from "./audioEngine";
 import { renderSlideFrame } from "./canvasRenderer";
 import { clampNarrationSpeed } from "./slideTiming";
@@ -83,7 +83,11 @@ async function loadAvatarImage(dataUrl?: string): Promise<HTMLImageElement | nul
   });
 }
 
-async function pickSupportedVideoCodec(width: number, height: number): Promise<string | null> {
+async function pickSupportedVideoCodec(
+  width: number,
+  height: number,
+  bitrate: number
+): Promise<string | null> {
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") return null;
   const candidates = ["avc1.4d002a", "avc1.42002a", "avc1.64002a", "avc1.42E01F"];
   for (const codec of candidates) {
@@ -92,7 +96,7 @@ async function pickSupportedVideoCodec(width: number, height: number): Promise<s
         codec,
         width,
         height,
-        bitrate: 6_500_000,
+        bitrate,
         framerate: 30,
       });
       if (support.supported) return codec;
@@ -125,9 +129,9 @@ async function exportWithWebCodecsMp4(
 ): Promise<ExportResult> {
   const sampleRate = 48000;
   const fps = 30;
-  const spec = getAspectRatioSpec(project.aspectRatio);
+  const dims = getExportDimensions(project.aspectRatio, project.exportQuality);
 
-  const videoCodec = await pickSupportedVideoCodec(spec.width, spec.height);
+  const videoCodec = await pickSupportedVideoCodec(dims.width, dims.height, dims.bitrate);
   const aacOk = await isAacSupported(sampleRate);
   if (!videoCodec || !aacOk || typeof OfflineAudioContext === "undefined") {
     throw new Error("WEBCODECS_UNSUPPORTED");
@@ -217,7 +221,14 @@ async function exportWithWebCodecsMp4(
     if (customBuf) {
       scheduleCustomMusicBuffer(offlineAudio, musicGain, customBuf, 0, totalDuration, 1.0);
     } else {
-      scheduleBackgroundMusic(offlineAudio, musicGain, 0, totalDuration, 1.0);
+      scheduleBackgroundMusic(
+        offlineAudio,
+        musicGain,
+        0,
+        totalDuration,
+        1.0,
+        audioSettings.musicPreset || "lofi"
+      );
     }
   }
   const renderedAudio = await offlineAudio.startRendering();
@@ -228,8 +239,8 @@ async function exportWithWebCodecsMp4(
     target,
     video: {
       codec: "avc",
-      width: spec.width,
-      height: spec.height,
+      width: dims.width,
+      height: dims.height,
     },
     audio: {
       codec: "aac",
@@ -249,9 +260,9 @@ async function exportWithWebCodecsMp4(
   });
   videoEncoder.configure({
     codec: videoCodec,
-    width: spec.width,
-    height: spec.height,
-    bitrate: 6_500_000,
+    width: dims.width,
+    height: dims.height,
+    bitrate: dims.bitrate,
     framerate: fps,
   });
 
@@ -293,8 +304,8 @@ async function exportWithWebCodecsMp4(
 
   // Render and encode video frames offline (faster than real-time, zero frame drops)
   const canvas = document.createElement("canvas");
-  canvas.width = spec.width;
-  canvas.height = spec.height;
+  canvas.width = dims.width;
+  canvas.height = dims.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("تعذّر تهيئة محرك الرسم للتصدير.");
@@ -313,6 +324,8 @@ async function exportWithWebCodecsMp4(
     }
     const localElapsed = t - slideTimings[activeIdx].start;
 
+    ctx.save();
+    ctx.scale(dims.scaleX, dims.scaleY);
     renderSlideFrame(
       ctx,
       project.slides[activeIdx],
@@ -324,6 +337,7 @@ async function exportWithWebCodecsMp4(
       t,
       project.aspectRatio
     );
+    ctx.restore();
 
     const videoFrame = new VideoFrame(canvas, {
       timestamp: Math.round(t * 1_000_000),
@@ -365,10 +379,10 @@ async function exportWithMediaRecorder(
   avatarImage: HTMLImageElement | null,
   onProgress: (percent: number, statusText: string) => void
 ): Promise<ExportResult> {
-  const spec = getAspectRatioSpec(project.aspectRatio);
+  const dims = getExportDimensions(project.aspectRatio, project.exportQuality);
   const canvas = document.createElement("canvas");
-  canvas.width = spec.width;
-  canvas.height = spec.height;
+  canvas.width = dims.width;
+  canvas.height = dims.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("تعذّر تهيئة محرك الرسم للتصدير.");
@@ -442,7 +456,7 @@ async function exportWithMediaRecorder(
 
   const recorder = new MediaRecorder(combinedStream, {
     mimeType: chosen.mime,
-    videoBitsPerSecond: 6_500_000,
+    videoBitsPerSecond: dims.bitrate,
   });
 
   const chunks: BlobPart[] = [];
@@ -511,7 +525,14 @@ async function exportWithMediaRecorder(
     if (customBuf) {
       stopMusic = scheduleCustomMusicBuffer(audioCtx, musicGain, customBuf, baseAudioTime, totalDuration, 1.0);
     } else {
-      stopMusic = scheduleBackgroundMusic(audioCtx, musicGain, baseAudioTime, totalDuration, 1.0);
+      stopMusic = scheduleBackgroundMusic(
+        audioCtx,
+        musicGain,
+        baseAudioTime,
+        totalDuration,
+        1.0,
+        audioSettings.musicPreset || "lofi"
+      );
     }
   }
 
@@ -524,6 +545,8 @@ async function exportWithMediaRecorder(
       if (elapsed >= totalDuration) {
         const lastIdx = project.slides.length - 1;
         const lastTiming = slideTimings[lastIdx];
+        ctx.save();
+        ctx.scale(dims.scaleX, dims.scaleY);
         renderSlideFrame(
           ctx,
           project.slides[lastIdx],
@@ -535,6 +558,7 @@ async function exportWithMediaRecorder(
           totalDuration,
           project.aspectRatio
         );
+        ctx.restore();
         onProgress(98, "إنهاء ضغط الفيديو...");
         resolve();
         return;
@@ -545,6 +569,8 @@ async function exportWithMediaRecorder(
         if (elapsed >= slideTimings[i].start) activeIdx = i;
       }
       const localElapsed = elapsed - slideTimings[activeIdx].start;
+      ctx.save();
+      ctx.scale(dims.scaleX, dims.scaleY);
       renderSlideFrame(
         ctx,
         project.slides[activeIdx],
@@ -556,6 +582,7 @@ async function exportWithMediaRecorder(
         elapsed,
         project.aspectRatio
       );
+      ctx.restore();
 
       const pct = Math.min(97, Math.max(12, Math.round(12 + (elapsed / totalDuration) * 85)));
       onProgress(pct, `جارٍ التصيير: المشهد ${activeIdx + 1} من ${project.slides.length}`);

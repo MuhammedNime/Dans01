@@ -4,6 +4,18 @@ import { type AspectRatioSpec, getAspectRatioSpec } from "./aspectRatio";
 import { computeLogoPlacement } from "./brandLogoLayout";
 import { drawRichMath, localizeMathString } from "./mathNotation";
 import { computeMorphFrame } from "./morphTimeline";
+import {
+  computeNarrationCueState,
+  matchLabelCue,
+  matchStepCue,
+  resolveTriangleSideRoles,
+} from "./narrationCue";
+import {
+  computeOrbitalRingGeometry,
+  isOrbitalRingCompatible,
+  resolveCardTone,
+  resolveHookStyle,
+} from "./hookVariants";
 import { getEffectiveSlideDuration } from "./slideTiming";
 import { resolveSlidePalette, type ThemePalette } from "./themePalette";
 
@@ -111,7 +123,12 @@ function drawKaraokeCaptions(
   narration: string,
   progress: number,
   palette: ThemePalette,
-  spec: AspectRatioSpec
+  spec: AspectRatioSpec,
+  overlay: {
+    captionPosition?: "bottom" | "middle" | "top";
+    captionScale?: number;
+    captionHighlightStyle?: "pill" | "text";
+  }
 ) {
   const words = narration.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return;
@@ -127,8 +144,24 @@ function drawKaraokeCaptions(
   const visibleWords = words.slice(start, start + windowSize);
   const localActive = activeWordIdx - start;
 
+  const capPos = overlay.captionPosition || "bottom";
+  const capScale = Math.max(0.75, Math.min(1.35, overlay.captionScale ?? 1));
+  const usePill = (overlay.captionHighlightStyle || "pill") === "pill";
+  const targetTop =
+    capPos === "top"
+      ? spec.id === "9:16"
+        ? 365
+        : Math.round(spec.height * 0.21)
+      : capPos === "middle"
+        ? spec.id === "9:16"
+          ? 1245
+          : Math.round(spec.height * 0.67)
+        : spec.captionTopPx;
+  const deltaY = targetTop - spec.captionTopPx;
+  const fontSize = Math.round(spec.captionFontSize * capScale);
+
   ctx.save();
-  ctx.font = `700 ${spec.captionFontSize}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+  ctx.font = `700 ${fontSize}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
   ctx.textBaseline = "middle";
   ctx.direction = "rtl";
 
@@ -148,16 +181,23 @@ function drawKaraokeCaptions(
       ctx.textAlign = "center";
 
       if (globalI === localActive) {
-        const pillPadX = 18;
-        const pillW = w + pillPadX * 2;
-        const pillH = Math.round(spec.captionFontSize * 1.28);
         ctx.save();
         ctx.globalAlpha = 1;
-        ctx.fillStyle = palette.accent;
-        drawRoundedRect(ctx, wordCenterX - pillW / 2, rowY - pillH / 2, pillW, pillH, 14);
-        ctx.fill();
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillText(word, wordCenterX, rowY + 1);
+        if (usePill) {
+          const pillPadX = 18;
+          const pillW = w + pillPadX * 2;
+          const pillH = Math.round(fontSize * 1.28);
+          ctx.fillStyle = palette.accent;
+          drawRoundedRect(ctx, wordCenterX - pillW / 2, rowY - pillH / 2, pillW, pillH, 14);
+          ctx.fill();
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillText(word, wordCenterX, rowY + 1);
+        } else {
+          ctx.fillStyle = palette.accent;
+          ctx.shadowColor = "rgba(0,0,0,0.18)";
+          ctx.shadowBlur = 8;
+          ctx.fillText(word, wordCenterX, rowY + 1);
+        }
         ctx.restore();
       } else if (globalI < localActive) {
         ctx.fillStyle = palette.muted;
@@ -174,11 +214,11 @@ function drawKaraokeCaptions(
   };
 
   if (totalW <= spec.captionMaxRowWidth || visibleWords.length <= 3) {
-    drawWordRow(visibleWords, 0, spec.captionSingleY);
+    drawWordRow(visibleWords, 0, spec.captionSingleY + deltaY);
   } else {
     const mid = Math.ceil(visibleWords.length / 2);
-    drawWordRow(visibleWords.slice(0, mid), 0, spec.captionRow1Y);
-    drawWordRow(visibleWords.slice(mid), mid, spec.captionRow2Y);
+    drawWordRow(visibleWords.slice(0, mid), 0, spec.captionRow1Y + deltaY);
+    drawWordRow(visibleWords.slice(mid), mid, spec.captionRow2Y + deltaY);
   }
 
   ctx.restore();
@@ -393,6 +433,9 @@ export function renderSlideFrame(
   const crossProgress = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.55) / 0.4)));
   const palette = resolveSlidePalette(slide.theme, brand.customTheme);
   const notationMode = brand.notationMode || "latin";
+  const cueState = computeNarrationCueState(slide.narration, progress, slideElapsedSec);
+  const liveVoicePulse = cueState.voicePulse;
+  const glowColor = "#F59E0B";
 
   // 1. Background
   const grad = ctx.createLinearGradient(0, 0, 0, spec.height);
@@ -486,75 +529,494 @@ export function renderSlideFrame(
   ctx.translate(0, slideOffsetY);
 
   if (slide.layout === "hero_hook") {
-    drawRadialTicks(
-      ctx,
-      centerX,
-      stageCenterY - 20,
-      235,
-      280,
-      24,
-      slideElapsedSec * 0.25,
-      palette.accent,
-      0.45 * enter
-    );
+    const hookStyle = resolveHookStyle(slide, slideIndex);
+    const lineSweep = easeOutCubic(Math.min(1, slideElapsedSec / 0.65));
 
-    ctx.save();
-    ctx.translate(centerX, stageCenterY - 20);
-    ctx.scale(0.88 + 0.12 * pop, 0.88 + 0.12 * pop);
-    drawRichMath(ctx, slide.mainExpression, {
-      cx: 0,
-      cy: 0,
-      baseSize: 132,
-      inkColor: palette.ink,
-      accentColor: palette.accent,
-      accentPart: slide.accentPart,
-      crossOutPart: slide.crossOutPart,
-      crossProgress,
-      alpha: enter,
-      notationMode,
-    });
-    ctx.restore();
+    if (hookStyle === "orbital_ring") {
+      const geom = computeOrbitalRingGeometry(slide.mainExpression, stageCenterY, {
+        baseCyOffset: -85,
+        minInnerR: 210,
+        maxInnerR: 270,
+        baseFontPx: 108,
+      });
 
-    if (slide.secondaryExpression) {
-      drawRichMath(ctx, slide.secondaryExpression, {
-        cx: centerX,
-        cy: stageCenterY + 205,
-        baseSize: 50,
-        inkColor: palette.muted,
+      ctx.save();
+      ctx.globalAlpha = 0.55 * enter;
+      ctx.beginPath();
+      ctx.arc(geom.cx, geom.cy, geom.innerR - 14, 0, Math.PI * 2);
+      ctx.fillStyle = palette.cardBg;
+      ctx.fill();
+      ctx.globalAlpha = enter;
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = palette.cardBorder;
+      ctx.stroke();
+      ctx.restore();
+
+      drawRadialTicks(
+        ctx,
+        geom.cx,
+        geom.cy,
+        geom.innerR,
+        geom.outerR,
+        24,
+        slideElapsedSec * 0.25,
+        palette.accent,
+        0.58 * enter
+      );
+
+      ctx.save();
+      ctx.translate(geom.cx, geom.cy);
+      ctx.scale(0.88 + 0.12 * pop, 0.88 + 0.12 * pop);
+      drawRichMath(ctx, slide.mainExpression, {
+        cx: 0,
+        cy: 0,
+        baseSize: geom.exprFontPx,
+        maxWidth: geom.exprMaxWidthPx,
+        inkColor: palette.ink,
         accentColor: palette.accent,
+        accentPart: slide.accentPart,
+        crossOutPart: slide.crossOutPart,
+        crossProgress,
         alpha: enter,
         notationMode,
       });
-    }
+      ctx.restore();
 
-    if (slide.badgeText) {
-      drawPill(
-        ctx,
-        slide.badgeText,
-        centerX,
-        stageCenterY + 330,
-        palette.cardBg,
-        palette.ink,
-        palette.cardBorder,
-        36,
-        enter
-      );
+      if (slide.secondaryExpression) {
+        drawRichMath(ctx, slide.secondaryExpression, {
+          cx: centerX,
+          cy: geom.secondaryY,
+          baseSize: 46,
+          maxWidth: 880,
+          inkColor: palette.muted,
+          accentColor: palette.accent,
+          alpha: enter,
+          notationMode,
+        });
+      }
+
+      if (slide.badgeText) {
+        drawPill(
+          ctx,
+          slide.badgeText,
+          centerX,
+          geom.badgeY,
+          palette.cardBg,
+          palette.ink,
+          palette.cardBorder,
+          34,
+          enter
+        );
+      }
+    } else if (hookStyle === "versus_split") {
+      const secReveal = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.18) / 0.45)));
+
+      // Top primary question/equation card
+      ctx.save();
+      ctx.globalAlpha = enter;
+      const topY = stageCenterY - 295;
+      const topScale = 0.92 + 0.08 * pop;
+      ctx.translate(centerX, topY + 127.5);
+      ctx.scale(topScale, topScale);
+      ctx.translate(-centerX, -(topY + 127.5));
+      drawRoundedRect(ctx, 88, topY, CANVAS_WIDTH - 176, 255, 34);
+      ctx.fillStyle = palette.cardBg;
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = palette.cardBorder;
+      ctx.stroke();
+
+      ctx.save();
+      drawRoundedRect(ctx, 88, topY, CANVAS_WIDTH - 176, 255, 34);
+      ctx.clip();
+      ctx.fillStyle = palette.accent;
+      ctx.fillRect(CANVAS_WIDTH - 100, topY, 12, 255);
+      ctx.restore();
+
+      drawRichMath(ctx, slide.mainExpression, {
+        cx: centerX,
+        cy: topY + 127.5,
+        baseSize: 90,
+        maxWidth: 810,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        accentPart: slide.accentPart,
+        crossOutPart: slide.crossOutPart,
+        crossProgress,
+        alpha: enter,
+        notationMode,
+      });
+      ctx.restore();
+
+      // Bottom contrast card
+      if (slide.secondaryExpression) {
+        const botY = stageCenterY + 46 + (1 - secReveal) * 18;
+        ctx.save();
+        ctx.globalAlpha = secReveal;
+        drawRoundedRect(ctx, 118, botY, CANVAS_WIDTH - 236, 185, 30);
+        ctx.fillStyle = palette.accentSoft;
+        ctx.fill();
+        ctx.setLineDash([12, 8]);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = palette.accent;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        drawRichMath(ctx, slide.secondaryExpression, {
+          cx: centerX,
+          cy: botY + 92.5,
+          baseSize: 46,
+          maxWidth: 770,
+          inkColor: palette.ink,
+          accentColor: palette.accent,
+          alpha: secReveal,
+          notationMode,
+        });
+        ctx.restore();
+      }
+
+      // Animated Bridge Circle
+      ctx.save();
+      ctx.globalAlpha = enter;
+      ctx.translate(centerX, stageCenterY - 2);
+      ctx.scale(pop, pop);
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
+      ctx.fillStyle = palette.accent;
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = `800 32px "IBM Plex Sans Arabic", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("↓", 0, 2);
+      ctx.restore();
+
+      if (slide.badgeText) {
+        drawPill(
+          ctx,
+          slide.badgeText,
+          centerX,
+          stageCenterY + 318,
+          palette.badgeBg,
+          palette.badgeText,
+          undefined,
+          34,
+          enter
+        );
+      }
+    } else if (hookStyle === "blueprint_grid") {
+      const boxX = 88;
+      const boxY = stageCenterY - 260;
+      const boxW = CANVAS_WIDTH - 176;
+      const boxH = 350;
+      const tracerX = 140 + ((Math.sin(slideElapsedSec * 1.4) + 1) * 0.5) * 800;
+
+      ctx.save();
+      ctx.globalAlpha = 0.58 * enter;
+      drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 28);
+      ctx.fillStyle = palette.cardBg;
+      ctx.fill();
+      ctx.restore();
+
+      // Inner sub-grid clipped to frame
+      ctx.save();
+      drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 28);
+      ctx.clip();
+      ctx.strokeStyle = palette.cardBorder;
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.55 * enter;
+      for (let gx = boxX; gx <= boxX + boxW; gx += 48) {
+        ctx.beginPath();
+        ctx.moveTo(gx, boxY);
+        ctx.lineTo(gx, boxY + boxH);
+        ctx.stroke();
+      }
+      for (let gy = boxY; gy <= boxY + boxH; gy += 48) {
+        ctx.beginPath();
+        ctx.moveTo(boxX, gy);
+        ctx.lineTo(boxX + boxW, gy);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 4 Corner reticles
+      ctx.save();
+      ctx.globalAlpha = enter;
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 7;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(88, stageCenterY - 208);
+      ctx.lineTo(88, stageCenterY - 260);
+      ctx.lineTo(142, stageCenterY - 260);
+      ctx.moveTo(938, stageCenterY - 260);
+      ctx.lineTo(992, stageCenterY - 260);
+      ctx.lineTo(992, stageCenterY - 208);
+      ctx.moveTo(88, stageCenterY + 38);
+      ctx.lineTo(88, stageCenterY + 90);
+      ctx.lineTo(142, stageCenterY + 90);
+      ctx.moveTo(938, stageCenterY + 90);
+      ctx.lineTo(992, stageCenterY + 90);
+      ctx.lineTo(992, stageCenterY + 38);
+      ctx.stroke();
+
+      // Bottom horizontal ruler + tracer dot
+      ctx.strokeStyle = palette.cardBorder;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(140, stageCenterY + 90);
+      ctx.lineTo(940, stageCenterY + 90);
+      ctx.stroke();
+
+      ctx.strokeStyle = palette.accent;
+      ctx.globalAlpha = 0.7 * enter;
+      for (let ti = 0; ti < 17; ti++) {
+        const tx = 140 + ti * 50;
+        const h = ti % 4 === 0 ? 18 : 10;
+        ctx.lineWidth = ti % 4 === 0 ? 3 : 2;
+        ctx.beginPath();
+        ctx.moveTo(tx, stageCenterY + 90 - h / 2);
+        ctx.lineTo(tx, stageCenterY + 90 + h / 2);
+        ctx.stroke();
+      }
+
+      ctx.globalAlpha = enter;
+      ctx.beginPath();
+      ctx.arc(tracerX, stageCenterY + 90, 9, 0, Math.PI * 2);
+      ctx.fillStyle = palette.secondaryAccent;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(centerX, stageCenterY - 90);
+      ctx.scale(0.9 + 0.1 * pop, 0.9 + 0.1 * pop);
+      drawRichMath(ctx, slide.mainExpression, {
+        cx: 0,
+        cy: 0,
+        baseSize: 96,
+        maxWidth: 820,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        accentPart: slide.accentPart,
+        crossOutPart: slide.crossOutPart,
+        crossProgress,
+        alpha: enter,
+        notationMode,
+      });
+      ctx.restore();
+
+      if (slide.secondaryExpression) {
+        drawRichMath(ctx, slide.secondaryExpression, {
+          cx: centerX,
+          cy: stageCenterY + 182,
+          baseSize: 46,
+          maxWidth: 860,
+          inkColor: palette.muted,
+          accentColor: palette.accent,
+          alpha: enter,
+          notationMode,
+        });
+      }
+
+      if (slide.badgeText) {
+        drawPill(
+          ctx,
+          slide.badgeText,
+          centerX,
+          stageCenterY + 314,
+          palette.cardBg,
+          palette.ink,
+          palette.accent,
+          34,
+          enter
+        );
+      }
+    } else if (hookStyle === "spotlight_question") {
+      const barW = Math.round(540 * lineSweep);
+      const spotGrad = ctx.createRadialGradient(centerX, stageCenterY - 85, 0, centerX, stageCenterY - 85, 390);
+      spotGrad.addColorStop(0, palette.accentSoft);
+      spotGrad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.save();
+      ctx.fillStyle = spotGrad;
+      ctx.beginPath();
+      ctx.arc(centerX, stageCenterY - 85, 390, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sweeping accent bar
+      ctx.globalAlpha = 0.9 * enter;
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 7;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(centerX - barW / 2, stageCenterY + 72);
+      ctx.lineTo(centerX + barW / 2, stageCenterY + 72);
+      ctx.stroke();
+
+      ctx.globalAlpha = lineSweep;
+      ctx.beginPath();
+      ctx.arc(centerX + barW / 2, stageCenterY + 72, 10, 0, Math.PI * 2);
+      ctx.fillStyle = palette.secondaryAccent;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(centerX, stageCenterY - 95);
+      ctx.scale(0.88 + 0.12 * pop, 0.88 + 0.12 * pop);
+      drawRichMath(ctx, slide.mainExpression, {
+        cx: 0,
+        cy: 0,
+        baseSize: 108,
+        maxWidth: 890,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        accentPart: slide.accentPart,
+        crossOutPart: slide.crossOutPart,
+        crossProgress,
+        alpha: enter,
+        notationMode,
+      });
+      ctx.restore();
+
+      if (slide.secondaryExpression) {
+        drawRichMath(ctx, slide.secondaryExpression, {
+          cx: centerX,
+          cy: stageCenterY + 170,
+          baseSize: 46,
+          maxWidth: 860,
+          inkColor: palette.muted,
+          accentColor: palette.accent,
+          alpha: enter,
+          notationMode,
+        });
+      }
+
+      if (slide.badgeText) {
+        drawPill(
+          ctx,
+          slide.badgeText,
+          centerX,
+          stageCenterY + 312,
+          palette.badgeBg,
+          palette.badgeText,
+          undefined,
+          34,
+          enter
+        );
+      }
+    } else {
+      // "framed_card": Elevated Spotlight Card with Top Accent Bar
+      const aura = ctx.createRadialGradient(centerX, stageCenterY - 80, 0, centerX, stageCenterY - 80, 420);
+      aura.addColorStop(0, palette.accentSoft);
+      aura.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.save();
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(centerX, stageCenterY - 80, 420, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      const cardY = stageCenterY - 255;
+      const cardH = 335;
+      const cardScale = 0.9 + 0.1 * pop;
+      ctx.save();
+      ctx.globalAlpha = enter;
+      ctx.translate(centerX, cardY + cardH / 2);
+      ctx.scale(cardScale, cardScale);
+      ctx.translate(-centerX, -(cardY + cardH / 2));
+
+      drawRoundedRect(ctx, 84, cardY, CANVAS_WIDTH - 168, cardH, 36);
+      ctx.fillStyle = palette.cardBg;
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = palette.cardBorder;
+      ctx.stroke();
+
+      ctx.save();
+      drawRoundedRect(ctx, 84, cardY, CANVAS_WIDTH - 168, cardH, 36);
+      ctx.clip();
+      ctx.fillStyle = palette.accent;
+      ctx.fillRect(84, cardY, CANVAS_WIDTH - 168, 10);
+      ctx.restore();
+
+      drawRichMath(ctx, slide.mainExpression, {
+        cx: centerX,
+        cy: cardY + cardH / 2 + 4,
+        baseSize: 100,
+        maxWidth: 830,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        accentPart: slide.accentPart,
+        crossOutPart: slide.crossOutPart,
+        crossProgress,
+        alpha: enter,
+        notationMode,
+      });
+      ctx.restore();
+
+      if (slide.secondaryExpression) {
+        ctx.save();
+        ctx.globalAlpha = enter;
+        drawRoundedRect(ctx, 120, stageCenterY + 120, CANVAS_WIDTH - 240, 110, 24);
+        ctx.fillStyle = palette.accentSoft;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = palette.cardBorder;
+        ctx.stroke();
+        drawRichMath(ctx, slide.secondaryExpression, {
+          cx: centerX,
+          cy: stageCenterY + 175,
+          baseSize: 44,
+          maxWidth: 780,
+          inkColor: palette.ink,
+          accentColor: palette.accent,
+          alpha: enter,
+          notationMode,
+        });
+        ctx.restore();
+      }
+
+      if (slide.badgeText) {
+        drawPill(
+          ctx,
+          slide.badgeText,
+          centerX,
+          stageCenterY + 314,
+          palette.cardBg,
+          palette.ink,
+          palette.cardBorder,
+          34,
+          enter
+        );
+      }
     }
   } else if (slide.layout === "step_equation") {
+    const cardTone = resolveCardTone(slide, slideIndex);
+    const isEditorial = cardTone === "editorial";
+    const isTech = cardTone === "tech_grid";
+
     ctx.save();
     ctx.globalAlpha = enter;
-    drawRoundedRect(ctx, 96, stageCenterY - 310, CANVAS_WIDTH - 192, 210, 32);
+    drawRoundedRect(ctx, 96, stageCenterY - 315, CANVAS_WIDTH - 192, 205, isTech ? 22 : 32);
     ctx.fillStyle = palette.cardBg;
     ctx.fill();
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = palette.cardBorder;
     ctx.stroke();
+
+    if (isEditorial) {
+      ctx.save();
+      drawRoundedRect(ctx, 96, stageCenterY - 315, CANVAS_WIDTH - 192, 205, 32);
+      ctx.clip();
+      ctx.fillStyle = palette.secondaryAccent;
+      ctx.fillRect(CANVAS_WIDTH - 106, stageCenterY - 315, 10, 205);
+      ctx.restore();
+    }
     ctx.restore();
 
     drawRichMath(ctx, slide.mainExpression, {
       cx: centerX,
-      cy: stageCenterY - 205,
-      baseSize: 78,
+      cy: stageCenterY - 212,
+      baseSize: 74,
+      maxWidth: 810,
       inkColor: palette.ink,
       accentColor: palette.accent,
       accentPart: slide.accentPart,
@@ -565,42 +1027,59 @@ export function renderSlideFrame(
     });
 
     ctx.save();
-    ctx.globalAlpha = enter * 0.75;
+    ctx.globalAlpha = enter * 0.85;
     ctx.strokeStyle = palette.accent;
     ctx.lineWidth = 6;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(centerX, stageCenterY - 72);
-    ctx.lineTo(centerX, stageCenterY + 18);
-    ctx.moveTo(centerX - 22, stageCenterY - 6);
-    ctx.lineTo(centerX, stageCenterY + 20);
-    ctx.lineTo(centerX + 22, stageCenterY - 6);
+    ctx.moveTo(centerX, stageCenterY - 82);
+    ctx.lineTo(centerX, stageCenterY + 6);
+    ctx.moveTo(centerX - 22, stageCenterY - 18);
+    ctx.lineTo(centerX, stageCenterY + 8);
+    ctx.lineTo(centerX + 22, stageCenterY - 18);
     ctx.stroke();
     ctx.restore();
 
     const secReveal = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.25) / 0.45)));
     if (slide.secondaryExpression) {
-      drawRadialTicks(
-        ctx,
-        centerX,
-        stageCenterY + 150,
-        155,
-        192,
-        20,
-        -slideElapsedSec * 0.2,
-        palette.accent,
-        0.3 * secReveal
-      );
+      const resY = stageCenterY + 34;
+      const resH = 215;
+      const resScale = 0.95 + 0.05 * secReveal;
+      ctx.save();
+      ctx.globalAlpha = secReveal;
+      ctx.translate(centerX, resY + resH / 2);
+      ctx.scale(resScale, resScale);
+      ctx.translate(-centerX, -(resY + resH / 2));
+
+      drawRoundedRect(ctx, 96, resY, CANVAS_WIDTH - 192, resH, isTech ? 24 : 34);
+      ctx.fillStyle = isTech ? palette.cardBg : palette.accentSoft;
+      ctx.fill();
+      if (isTech) ctx.setLineDash([12, 8]);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = palette.accent;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.save();
+      drawRoundedRect(ctx, 96, resY, CANVAS_WIDTH - 192, resH, isTech ? 24 : 34);
+      ctx.clip();
+      ctx.globalAlpha = secReveal * (cardTone === "bold_accent" ? 1 : 0.45);
+      ctx.fillStyle = palette.accent;
+      ctx.fillRect(96, resY, CANVAS_WIDTH - 192, 8);
+      ctx.restore();
+
       drawRichMath(ctx, slide.secondaryExpression, {
         cx: centerX,
-        cy: stageCenterY + 150,
-        baseSize: 80,
+        cy: resY + resH / 2,
+        baseSize: 74,
+        maxWidth: 820,
         inkColor: palette.ink,
         accentColor: palette.accent,
         accentPart: slide.accentPart,
         alpha: secReveal,
         notationMode,
       });
+      ctx.restore();
     }
 
     if (slide.badgeText) {
@@ -608,7 +1087,7 @@ export function renderSlideFrame(
         ctx,
         slide.badgeText,
         centerX,
-        stageCenterY + 345,
+        stageCenterY + 342,
         palette.accentSoft,
         palette.accent,
         palette.accent,
@@ -726,8 +1205,9 @@ export function renderSlideFrame(
       drawRichMath(ctx, row.stage.expr, {
         cx: 0,
         cy: 0,
-        baseSize: m.rowFontSize,
-        maxWidth: 820,
+        baseSize: row.fontSizePx,
+        maxWidth: 830,
+        maxHeight: Math.max(46, row.height - 18),
         inkColor: row.isFinalAnswer ? palette.accent : palette.ink,
         accentColor: palette.accent,
         accentPart: row.highlightToken,
@@ -801,20 +1281,21 @@ export function renderSlideFrame(
       ctx.restore();
     }
 
-    // Flying token pill
-    if (m.showFlight && m.displayFlyingToken) {
+    // Flying token pill (compact + smoothly fades out before target equation pops in)
+    if (m.showFlight && m.displayFlyingToken && m.flyOpacity > 0.02) {
       const chipText = localizeMathString(m.displayFlyingToken, notationMode);
       ctx.save();
+      ctx.globalAlpha = enter * m.flyOpacity;
       ctx.translate(m.flyX, m.flyY);
       ctx.scale(m.flyScale, m.flyScale);
-      ctx.font = `800 46px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
+      ctx.font = `800 32px "Cairo", "IBM Plex Sans Arabic", sans-serif`;
       const tw = ctx.measureText(chipText).width;
-      const chipW = Math.max(70, tw + 44);
-      const chipH = 68;
-      ctx.shadowColor = "rgba(230, 57, 40, 0.35)";
-      ctx.shadowBlur = 22;
-      ctx.shadowOffsetY = 10;
-      drawRoundedRect(ctx, -chipW / 2, -chipH / 2, chipW, chipH, 18);
+      const chipW = Math.max(58, tw + 36);
+      const chipH = 54;
+      ctx.shadowColor = "rgba(230, 57, 40, 0.34)";
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 8;
+      drawRoundedRect(ctx, -chipW / 2, -chipH / 2, chipW, chipH, 16);
       ctx.fillStyle = palette.accent;
       ctx.fill();
       ctx.shadowBlur = 0;
@@ -863,35 +1344,72 @@ export function renderSlideFrame(
       const stepDelay = idx * 0.45;
       const stepEnter = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - stepDelay) / 0.45)));
       const ry = startY + idx * rowGap + (1 - stepEnter) * 24;
+      const stepPulse = matchStepCue(step.note, step.expr, cueState);
+      const isSpokenActive = stepPulse > 0.16;
 
       ctx.save();
       ctx.globalAlpha = stepEnter;
+      ctx.translate(centerX, ry);
+      ctx.scale(1 + 0.028 * stepPulse, 1 + 0.028 * stepPulse);
+      ctx.translate(-centerX, -ry);
+      if (isSpokenActive) {
+        ctx.shadowColor = "rgba(245, 158, 11, 0.25)";
+        ctx.shadowBlur = 24 * stepPulse;
+      }
       drawRoundedRect(ctx, 88, ry - 68, CANVAS_WIDTH - 176, 136, 28);
-      ctx.fillStyle = palette.cardBg;
+      ctx.fillStyle = isSpokenActive ? palette.accentSoft : palette.cardBg;
       ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = palette.cardBorder;
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = isSpokenActive ? 3.5 : 2;
+      ctx.strokeStyle = isSpokenActive ? palette.accent : palette.cardBorder;
       ctx.stroke();
+
+      // Left edge stripe clipped inside card
+      ctx.save();
+      drawRoundedRect(ctx, 88, ry - 68, CANVAS_WIDTH - 176, 136, 28);
+      ctx.clip();
+      ctx.fillStyle = idx === steps.length - 1 || isSpokenActive ? palette.accent : palette.cardBorder;
+      ctx.fillRect(88, ry - 68, 8, 136);
+      ctx.restore();
 
       // Rich math on left half
       drawRichMath(ctx, step.expr, {
-        cx: 325,
+        cx: 315,
         cy: ry,
-        baseSize: 44,
-        maxWidth: 420,
+        baseSize: 40,
+        maxWidth: 395,
+        maxHeight: 112,
         inkColor: idx === steps.length - 1 ? palette.accent : palette.ink,
         accentColor: palette.accent,
         alpha: stepEnter,
         notationMode,
       });
 
-      // Arabic Note on right
-      ctx.font = `600 32px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+      // Numbered Step Index Badge on far right
+      const isHighlight = isSpokenActive || idx === steps.length - 1;
+      const badgeX = CANVAS_WIDTH - 138;
+      drawRoundedRect(ctx, badgeX - 24, ry - 24, 48, 48, 14);
+      ctx.fillStyle = isHighlight ? palette.accent : palette.accentSoft;
+      ctx.fill();
+      ctx.fillStyle = isHighlight ? "#FFFFFF" : palette.accent;
+      ctx.font = `800 24px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.direction = "ltr";
+      ctx.fillText(String(idx + 1), badgeX, ry + 1);
+
+      // Arabic Note beside badge (auto-fit width inside card)
+      let noteSz = 28;
+      ctx.font = `600 ${noteSz}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+      while (ctx.measureText(step.note).width > 320 && noteSz > 19) {
+        noteSz -= 2;
+        ctx.font = `600 ${noteSz}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+      }
       ctx.fillStyle = palette.muted;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.direction = "rtl";
-      ctx.fillText(step.note, CANVAS_WIDTH - 124, ry);
+      ctx.fillText(step.note, badgeX - 42, ry);
       ctx.restore();
     });
 
@@ -909,24 +1427,43 @@ export function renderSlideFrame(
       );
     }
   } else if (slide.layout === "radial_answer") {
+    const ansText = slide.secondaryExpression || slide.accentPart || slide.mainExpression;
+    const geom = computeOrbitalRingGeometry(ansText, stageCenterY, {
+      baseCyOffset: -20,
+      minInnerR: 225,
+      maxInnerR: 268,
+      baseFontPx: 132,
+    });
+
     drawRichMath(ctx, slide.mainExpression, {
       cx: centerX,
-      cy: stageCenterY - 315,
-      baseSize: 66,
+      cy: stageCenterY - 360,
+      baseSize: 60,
+      maxWidth: 880,
       inkColor: palette.muted,
       accentColor: palette.accent,
       alpha: enter,
       notationMode,
     });
 
-    const ansText = slide.secondaryExpression || slide.accentPart || slide.mainExpression;
+    ctx.save();
+    ctx.globalAlpha = 0.65 * enter;
+    ctx.beginPath();
+    ctx.arc(geom.cx, geom.cy, geom.innerR - 14, 0, Math.PI * 2);
+    ctx.fillStyle = palette.cardBg;
+    ctx.fill();
+    ctx.globalAlpha = enter;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.stroke();
+    ctx.restore();
 
     drawRadialTicks(
       ctx,
-      centerX,
-      stageCenterY - 20,
-      225,
-      275,
+      geom.cx,
+      geom.cy,
+      geom.innerR,
+      geom.outerR,
       24,
       slideElapsedSec * 0.35,
       palette.accent,
@@ -934,12 +1471,13 @@ export function renderSlideFrame(
     );
 
     ctx.save();
-    ctx.translate(centerX, stageCenterY - 20);
+    ctx.translate(geom.cx, geom.cy);
     ctx.scale(0.82 + 0.18 * pop, 0.82 + 0.18 * pop);
     drawRichMath(ctx, ansText, {
       cx: 0,
       cy: 0,
-      baseSize: 152,
+      baseSize: geom.exprFontPx,
+      maxWidth: geom.exprMaxWidthPx,
       inkColor: palette.ink,
       accentColor: palette.accent,
       accentPart: slide.accentPart || ".",
@@ -952,11 +1490,11 @@ export function renderSlideFrame(
       ctx,
       slide.badgeText || "الإجابة النهائية",
       centerX,
-      stageCenterY + 265,
+      Math.max(stageCenterY + 332, geom.cy + geom.outerR + 74),
       palette.badgeBg,
       palette.badgeText,
       undefined,
-      38,
+      36,
       enter
     );
   } else if (slide.layout === "number_strip") {
@@ -1029,20 +1567,58 @@ export function renderSlideFrame(
 
     const pieY = stageCenterY - 120;
     const pieR = 205;
+    const numPulse = cueState.cues.numerator;
+    const denPulse = cueState.cues.denominator;
+    const pieScale =
+      1 +
+      0.022 * Math.sin(slideElapsedSec * 2.2) +
+      0.035 * Math.max(numPulse, denPulse, liveVoicePulse * 0.35);
 
-    // Base circle
+    // Base circle with breathing & voice-synced highlights
     ctx.save();
     ctx.globalAlpha = enter;
+    ctx.translate(centerX, pieY);
+    ctx.scale(pieScale, pieScale);
+    ctx.translate(-centerX, -pieY);
+
+    if (denPulse > 0.08) {
+      ctx.save();
+      ctx.globalAlpha = enter * 0.45 * denPulse;
+      ctx.strokeStyle = glowColor;
+      ctx.lineWidth = 10 * denPulse;
+      ctx.beginPath();
+      ctx.arc(centerX, pieY, pieR + 12 * denPulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.beginPath();
     ctx.arc(centerX, pieY, pieR, 0, Math.PI * 2);
     ctx.fillStyle = palette.cardBg;
     ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = palette.cardBorder;
+    ctx.lineWidth = 4 + 4 * denPulse;
+    ctx.strokeStyle = denPulse > 0.2 ? glowColor : palette.cardBorder;
     ctx.stroke();
 
     // Animated filled wedge
     if (animFill > 0) {
+      if (numPulse > 0.08) {
+        ctx.save();
+        ctx.globalAlpha = enter * 0.4 * numPulse;
+        ctx.beginPath();
+        ctx.moveTo(centerX, pieY);
+        ctx.arc(
+          centerX,
+          pieY,
+          pieR + 10 * numPulse,
+          -Math.PI / 2,
+          -Math.PI / 2 + animFill * Math.PI * 2
+        );
+        ctx.closePath();
+        ctx.fillStyle = glowColor;
+        ctx.fill();
+        ctx.restore();
+      }
       ctx.beginPath();
       ctx.moveTo(centerX, pieY);
       ctx.arc(
@@ -1053,13 +1629,13 @@ export function renderSlideFrame(
         -Math.PI / 2 + animFill * Math.PI * 2
       );
       ctx.closePath();
-      ctx.fillStyle = palette.accent;
+      ctx.fillStyle = numPulse > 0.28 ? glowColor : palette.accent;
       ctx.fill();
     }
 
     // Slice division lines
-    ctx.strokeStyle = palette.bg;
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = denPulse > 0.25 ? glowColor : palette.bg;
+    ctx.lineWidth = 6 + 3 * denPulse;
     for (let i = 0; i < den; i++) {
       const a = -Math.PI / 2 + (i / den) * Math.PI * 2;
       ctx.beginPath();
@@ -1325,64 +1901,333 @@ export function renderSlideFrame(
     const cyPt = stageCenterY + 130;
 
     const drawP = easeOutCubic(Math.min(1, slideElapsedSec / 0.85));
+    const triCx = (ax + bx + cxPt) / 3;
+    const triCy = (ay + by + cyPt) / 3;
+    const roles = resolveTriangleSideRoles(vd.sideA, vd.sideB);
+    const sideAPulse = Math.max(cueState.cues[roles.sideARole], matchLabelCue(vd.sideA, cueState));
+    const sideBPulse = Math.max(cueState.cues[roles.sideBRole], matchLabelCue(vd.sideB, cueState));
+    const sideCPulse = Math.max(cueState.cues.hypotenuse, matchLabelCue(vd.sideC, cueState));
+    const anglePulse = cueState.cues.angle;
+    const rightAnglePulse = cueState.cues.rightAngle;
+    const circlePulse = Math.max(cueState.cues.circle, cueState.cues.hypotenuse * 0.45);
+    const vectorPulse = Math.max(cueState.cues.vector, sideAPulse * 0.65, sideBPulse * 0.65, sideCPulse * 0.65);
+
+    const maxCue = Math.max(sideAPulse, sideBPulse, sideCPulse, anglePulse, circlePulse);
+    const triScale =
+      1 + 0.024 * Math.sin(slideElapsedSec * 2.2) + 0.036 * Math.max(maxCue, liveVoicePulse * 0.4);
+
+    const p1t = Math.min(1, drawP * 2);
+    const p2t = Math.max(0, Math.min(1, (drawP - 0.3) / 0.4));
+    const p3t = Math.max(0, Math.min(1, (drawP - 0.6) / 0.4));
+
+    const hypMidX = (ax + cxPt) / 2;
+    const hypMidY = (ay + cyPt) / 2;
+    const hypR = Math.hypot(cxPt - ax, cyPt - ay) / 2;
+    const circDraw = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.14) / 0.35)));
+    const rodDraw = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.28) / 0.35)));
+
+    const thetaCx = roles.acuteVertex === "bottom_right" ? cxPt : ax;
+    const thetaCy = roles.acuteVertex === "bottom_right" ? cyPt : ay;
+    const thetaStartRad = roles.acuteVertex === "bottom_right" ? Math.PI : Math.PI / 2;
+    const thetaEndRad =
+      roles.acuteVertex === "bottom_right"
+        ? Math.atan2(ay - cyPt, ax - cxPt)
+        : Math.atan2(cyPt - ay, cxPt - ax);
+    const thetaR = 64 + 16 * anglePulse;
+    const thetaMid = (thetaStartRad + thetaEndRad) / 2;
+    const thetaAnticlockwise = roles.acuteVertex === "top_left";
 
     ctx.save();
     ctx.globalAlpha = enter;
-    ctx.strokeStyle = palette.ink;
-    ctx.lineWidth = 10;
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
+    ctx.translate(triCx, triCy);
+    ctx.scale(triScale, triScale);
+    ctx.translate(-triCx, -triCy);
 
-    // Draw triangle edges progressively
-    ctx.beginPath();
-    ctx.moveTo(ax, ay);
-    ctx.lineTo(bx, ay + (by - ay) * Math.min(1, drawP * 2));
-    if (drawP > 0.35) {
-      const p2 = Math.min(1, (drawP - 0.35) / 0.4);
-      ctx.lineTo(bx + (cxPt - bx) * p2, by);
+    // Auxiliary Thales circumcircle ("ينضاف لو دائرة")
+    if (circDraw > 0.02) {
+      ctx.save();
+      if (circlePulse > 0.08) {
+        ctx.save();
+        ctx.globalAlpha = enter * 0.35 * circlePulse;
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 12 * circlePulse;
+        ctx.beginPath();
+        ctx.arc(hypMidX, hypMidY, hypR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.globalAlpha = enter * (0.26 + 0.62 * circlePulse);
+      ctx.strokeStyle = circlePulse > 0.2 ? glowColor : palette.muted;
+      ctx.lineWidth = circlePulse > 0.2 ? 4.5 : 2.5;
+      if (circDraw >= 0.99) ctx.setLineDash([12, 9]);
+      ctx.beginPath();
+      ctx.arc(hypMidX, hypMidY, hypR, -Math.PI / 2, -Math.PI / 2 + circDraw * Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
-    if (drawP > 0.65) {
-      const p3 = Math.min(1, (drawP - 0.65) / 0.35);
-      ctx.lineTo(cxPt + (ax - cxPt) * p3, cyPt + (ay - cyPt) * p3);
+
+    // Breathing triangle interior fill
+    if (drawP > 0.7) {
+      ctx.save();
+      ctx.globalAlpha = enter * (0.08 + 0.08 * liveVoicePulse);
+      ctx.fillStyle = palette.accent;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.lineTo(cxPt, cyPt);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
-    ctx.stroke();
+
+    // Auxiliary median/radius rod ("ينضاف لو عود")
+    if (rodDraw > 0.02) {
+      ctx.save();
+      const exRod = hypMidX + (bx - hypMidX) * rodDraw;
+      const eyRod = hypMidY + (by - hypMidY) * rodDraw;
+      ctx.globalAlpha = enter * (0.35 + 0.65 * Math.max(vectorPulse, circlePulse));
+      if (vectorPulse > 0.15) {
+        ctx.save();
+        ctx.globalAlpha = enter * 0.38 * vectorPulse;
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 12 * vectorPulse;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(hypMidX, hypMidY);
+        ctx.lineTo(exRod, eyRod);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.strokeStyle = vectorPulse > 0.2 ? glowColor : palette.secondaryAccent;
+      ctx.lineWidth = 3.5 + 3 * vectorPulse;
+      ctx.setLineDash([10, 7]);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(hypMidX, hypMidY);
+      ctx.lineTo(exRod, eyRod);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = palette.secondaryAccent;
+      ctx.beginPath();
+      ctx.arc(hypMidX, hypMidY, 6 + 3 * circlePulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Acute angle theta arc & sector
+    if (drawP > 0.45) {
+      ctx.save();
+      if (anglePulse > 0.08) {
+        ctx.save();
+        ctx.globalAlpha = enter * 0.28 * anglePulse;
+        ctx.fillStyle = glowColor;
+        ctx.beginPath();
+        ctx.moveTo(thetaCx, thetaCy);
+        ctx.arc(thetaCx, thetaCy, thetaR + 10, thetaStartRad, thetaEndRad, thetaAnticlockwise);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.globalAlpha = enter * (0.18 + 0.26 * anglePulse);
+      ctx.fillStyle = anglePulse > 0.2 ? glowColor : palette.accent;
+      ctx.beginPath();
+      ctx.moveTo(thetaCx, thetaCy);
+      ctx.arc(thetaCx, thetaCy, thetaR, thetaStartRad, thetaEndRad, thetaAnticlockwise);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = anglePulse > 0.2 ? glowColor : palette.accent;
+      ctx.lineWidth = 4 + 4 * anglePulse;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(thetaCx, thetaCy, thetaR, thetaStartRad, thetaEndRad, thetaAnticlockwise);
+      ctx.stroke();
+
+      ctx.fillStyle = anglePulse > 0.2 ? glowColor : palette.accent;
+      ctx.font = `800 ${anglePulse > 0.2 ? 36 : 28}px "IBM Plex Mono", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(
+        "θ",
+        thetaCx + (thetaR + 28) * Math.cos(thetaMid),
+        thetaCy + (thetaR + 28) * Math.sin(thetaMid)
+      );
+      ctx.restore();
+    }
 
     // Right angle square
-    ctx.strokeStyle = palette.accent;
-    ctx.lineWidth = 5;
+    ctx.save();
+    if (rightAnglePulse > 0.15) {
+      ctx.fillStyle = glowColor;
+      ctx.globalAlpha = enter * 0.24 * rightAnglePulse;
+      ctx.fillRect(bx, by - 42, 42, 42);
+      ctx.globalAlpha = enter;
+    }
+    ctx.strokeStyle = rightAnglePulse > 0.2 ? glowColor : palette.accent;
+    ctx.lineWidth = 5 + 4 * rightAnglePulse;
     ctx.strokeRect(bx, by - 42, 42, 42);
-
-    // Side labels
-    drawRichMath(ctx, vd.sideA || "a", {
-      cx: bx - 68,
-      cy: (ay + by) / 2,
-      baseSize: 58,
-      inkColor: palette.ink,
-      accentColor: palette.accent,
-      notationMode,
-    });
-    drawRichMath(ctx, vd.sideB || "b", {
-      cx: (bx + cxPt) / 2,
-      cy: by + 62,
-      baseSize: 58,
-      inkColor: palette.ink,
-      accentColor: palette.accent,
-      notationMode,
-    });
-    drawRichMath(ctx, vd.sideC || "?", {
-      cx: (ax + cxPt) / 2 + 52,
-      cy: (ay + cyPt) / 2 - 42,
-      baseSize: 66,
-      inkColor: palette.accent,
-      accentColor: palette.accent,
-      notationMode,
-    });
     ctx.restore();
+
+    const drawSideEdge = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      t: number,
+      pulse: number,
+      baseColor: string,
+      outNormalX: number,
+      outNormalY: number
+    ) => {
+      if (t <= 0.01) return;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const ux = dx / len;
+      const uy = dy / len;
+      const ex = x1 + dx * t;
+      const ey = y1 + dy * t;
+      const extendPx = 18 * pulse;
+      const sxExt = x1 - ux * extendPx;
+      const syExt = y1 - uy * extendPx;
+      const exExt = ex + ux * extendPx;
+      const eyExt = ey + uy * extendPx;
+      const rodOffset = 18 + 10 * pulse;
+      const rx1 = sxExt + outNormalX * rodOffset;
+      const ry1 = syExt + outNormalY * rodOffset;
+      const rx2 = exExt + outNormalX * rodOffset;
+      const ry2 = eyExt + outNormalY * rodOffset;
+
+      ctx.save();
+      ctx.lineCap = "round";
+      if (pulse > 0.05) {
+        ctx.save();
+        ctx.globalAlpha = enter * 0.42 * pulse;
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 14 + 20 * pulse;
+        ctx.beginPath();
+        ctx.moveTo(sxExt, syExt);
+        ctx.lineTo(exExt, eyExt);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.strokeStyle = pulse > 0.25 ? glowColor : baseColor;
+      ctx.lineWidth = 10 + 7 * pulse;
+      ctx.beginPath();
+      ctx.moveTo(pulse > 0.12 ? sxExt : x1, pulse > 0.12 ? syExt : y1);
+      ctx.lineTo(pulse > 0.12 ? exExt : ex, pulse > 0.12 ? eyExt : ey);
+      ctx.stroke();
+
+      if (pulse > 0.14 && t > 0.8) {
+        ctx.globalAlpha = enter * Math.min(1, pulse * 1.15);
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([10, 6]);
+        ctx.beginPath();
+        ctx.moveTo(rx1, ry1);
+        ctx.lineTo(rx2, ry2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = glowColor;
+        ctx.beginPath();
+        ctx.arc(rx1, ry1, 6, 0, Math.PI * 2);
+        ctx.arc(rx2, ry2, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    drawSideEdge(ax, ay, bx, by, p1t, sideAPulse, palette.ink, -1, 0);
+    drawSideEdge(bx, by, cxPt, cyPt, p2t, sideBPulse, palette.ink, 0, 1);
+    drawSideEdge(cxPt, cyPt, ax, ay, p3t, sideCPulse, palette.accent, 0.62, -0.78);
+    ctx.restore(); // end triangle scale transform
+
+    // Side labels with voice-synced pill highlight & role sub-tag
+    const sideALabelStr = vd.sideA || "a";
+    const sideBLabelStr = vd.sideB || "b";
+    const sideCLabelStr = vd.sideC || "?";
+    const sideARoleLabel = roles.sideARole === "opposite" ? "المقابل" : "المجاور";
+    const sideBRoleLabel = roles.sideBRole === "opposite" ? "المقابل" : "المجاور";
+    const sideCRoleLabel = "الوتر";
+
+    const drawSideLabelBox = (
+      cxLbl: number,
+      cyLbl: number,
+      exprStr: string,
+      roleTag: string,
+      hasRoleInText: boolean,
+      pulse: number,
+      defaultColor: string,
+      baseSize: number
+    ) => {
+      ctx.save();
+      ctx.globalAlpha = enter;
+      ctx.translate(cxLbl, cyLbl);
+      ctx.scale(1 + 0.16 * pulse, 1 + 0.16 * pulse);
+      if (pulse > 0.18) {
+        drawRoundedRect(ctx, -68, -46, 136, 92, 20);
+        ctx.fillStyle = "rgba(245, 158, 11, 0.16)";
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = glowColor;
+        ctx.stroke();
+      }
+      drawRichMath(ctx, exprStr, {
+        cx: 0,
+        cy: hasRoleInText ? 0 : -11,
+        baseSize,
+        inkColor: pulse > 0.22 ? glowColor : defaultColor,
+        accentColor: glowColor,
+        notationMode,
+      });
+      if (!hasRoleInText) {
+        ctx.fillStyle = pulse > 0.2 ? glowColor : defaultColor === palette.accent ? palette.accent : palette.muted;
+        ctx.font = `800 20px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "rtl";
+        ctx.fillText(roleTag, 0, 26);
+      }
+      ctx.restore();
+    };
+
+    drawSideLabelBox(
+      bx - 92,
+      (ay + by) / 2,
+      sideALabelStr,
+      sideARoleLabel,
+      /مقابل|مجاور/.test(sideALabelStr),
+      sideAPulse,
+      palette.ink,
+      54
+    );
+    drawSideLabelBox(
+      (bx + cxPt) / 2,
+      by + 68,
+      sideBLabelStr,
+      sideBRoleLabel,
+      /مقابل|مجاور/.test(sideBLabelStr),
+      sideBPulse,
+      palette.ink,
+      54
+    );
+    drawSideLabelBox(
+      (ax + cxPt) / 2 + 76,
+      (ay + cyPt) / 2 - 48,
+      sideCLabelStr,
+      sideCRoleLabel,
+      /وتر/.test(sideCLabelStr),
+      sideCPulse,
+      palette.accent,
+      58
+    );
 
     drawRichMath(ctx, slide.mainExpression, {
       cx: centerX,
-      cy: stageCenterY + 275,
-      baseSize: 68,
+      cy: stageCenterY + 285,
+      baseSize: 66,
       inkColor: palette.ink,
       accentColor: palette.accent,
       accentPart: slide.accentPart,
@@ -1395,7 +2240,7 @@ export function renderSlideFrame(
         ctx,
         localizeMathString(slide.badgeText, notationMode),
         centerX,
-        stageCenterY + 385,
+        stageCenterY + 392,
         palette.accentSoft,
         palette.accent,
         palette.accent,
@@ -1640,13 +2485,21 @@ export function renderSlideFrame(
     const countdownSec = 3;
     const rem = Math.max(0, countdownSec - slideElapsedSec);
     const arcFrac = Math.min(1, slideElapsedSec / countdownSec);
+    const ringY = stageCenterY - 355;
+    const useOrbital = isOrbitalRingCompatible(slide);
+    const geom = computeOrbitalRingGeometry(slide.mainExpression, stageCenterY, {
+      baseCyOffset: -65,
+      minInnerR: 205,
+      maxInnerR: 245,
+      baseFontPx: 102,
+    });
 
     ctx.save();
     ctx.globalAlpha = enter * 0.85;
     ctx.strokeStyle = palette.cardBorder;
     ctx.lineWidth = 10;
     ctx.beginPath();
-    ctx.arc(centerX, stageCenterY - 260, 56, 0, Math.PI * 2);
+    ctx.arc(centerX, ringY, 52, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.strokeStyle = palette.accent;
@@ -1654,39 +2507,65 @@ export function renderSlideFrame(
     ctx.beginPath();
     ctx.arc(
       centerX,
-      stageCenterY - 260,
-      56,
+      ringY,
+      52,
       -Math.PI / 2,
       -Math.PI / 2 + (1 - arcFrac) * Math.PI * 2
     );
     ctx.stroke();
 
     ctx.fillStyle = palette.ink;
-    ctx.font = `800 44px "IBM Plex Mono", monospace`;
+    ctx.font = `800 42px "IBM Plex Mono", monospace`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(rem > 0.1 ? String(Math.ceil(rem)) : "!", centerX, stageCenterY - 258);
+    ctx.fillText(rem > 0.1 ? String(Math.ceil(rem)) : "!", centerX, ringY + 2);
     ctx.restore();
 
-    drawRadialTicks(
-      ctx,
-      centerX,
-      stageCenterY - 20,
-      230,
-      280,
-      28,
-      slideElapsedSec * 0.4,
-      palette.accent,
-      0.5 * enter
-    );
+    if (useOrbital) {
+      drawRadialTicks(
+        ctx,
+        geom.cx,
+        geom.cy,
+        geom.innerR,
+        geom.outerR,
+        28,
+        slideElapsedSec * 0.4,
+        palette.accent,
+        0.55 * enter
+      );
+    } else {
+      ctx.save();
+      ctx.globalAlpha = 0.75 * enter;
+      drawRoundedRect(ctx, 90, stageCenterY - 235, 900, 295, 34);
+      ctx.fillStyle = palette.cardBg;
+      ctx.fill();
+      ctx.globalAlpha = enter;
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = palette.cardBorder;
+      ctx.stroke();
+
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 7;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(90, stageCenterY - 185);
+      ctx.lineTo(90, stageCenterY - 235);
+      ctx.lineTo(145, stageCenterY - 235);
+      ctx.moveTo(935, stageCenterY + 60);
+      ctx.lineTo(990, stageCenterY + 60);
+      ctx.lineTo(990, stageCenterY + 10);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     ctx.save();
-    ctx.translate(centerX, stageCenterY - 20);
+    ctx.translate(useOrbital ? geom.cx : centerX, useOrbital ? geom.cy : stageCenterY - 85);
     ctx.scale(0.9 + 0.1 * pop, 0.9 + 0.1 * pop);
     drawRichMath(ctx, slide.mainExpression, {
       cx: 0,
       cy: 0,
-      baseSize: 120,
+      baseSize: useOrbital ? geom.exprFontPx : 102,
+      maxWidth: useOrbital ? geom.exprMaxWidthPx : 820,
       inkColor: palette.ink,
       accentColor: palette.accent,
       accentPart: slide.accentPart || "?",
@@ -1698,8 +2577,9 @@ export function renderSlideFrame(
     if (slide.secondaryExpression) {
       drawRichMath(ctx, slide.secondaryExpression, {
         cx: centerX,
-        cy: stageCenterY + 190,
-        baseSize: 44,
+        cy: useOrbital ? geom.cy + geom.outerR + 78 : stageCenterY + 145,
+        baseSize: 42,
+        maxWidth: 860,
         inkColor: palette.muted,
         accentColor: palette.accent,
         alpha: enter,
@@ -1707,17 +2587,41 @@ export function renderSlideFrame(
       });
     }
 
-    drawPill(
-      ctx,
-      slide.badgeText || "اكتب الإجابة بالتعليقات",
-      centerX,
-      stageCenterY + 325,
-      palette.badgeBg,
-      palette.badgeText,
-      undefined,
-      36,
-      enter
-    );
+    const challengeAnswer = slide.visualData?.challengeAnswer?.trim() || "";
+    const showAnswer = Boolean(challengeAnswer && slideElapsedSec >= 3.05);
+    const answerPop = showAnswer ? easeOutBack(Math.min(1, (slideElapsedSec - 3.05) / 0.45)) : 1;
+    const pillY = useOrbital ? Math.max(stageCenterY + 342, geom.cy + geom.outerR + 172) : stageCenterY + 292;
+
+    ctx.save();
+    if (showAnswer) {
+      const sc = 0.82 + 0.18 * answerPop;
+      ctx.translate(centerX, pillY);
+      ctx.scale(sc, sc);
+      drawPill(
+        ctx,
+        `الإجابة: ${challengeAnswer}`,
+        0,
+        0,
+        palette.accent,
+        "#FFFFFF",
+        undefined,
+        36,
+        enter
+      );
+    } else {
+      drawPill(
+        ctx,
+        slide.badgeText || "اكتب الإجابة بالتعليقات",
+        centerX,
+        pillY,
+        palette.badgeBg,
+        palette.badgeText,
+        undefined,
+        36,
+        enter
+      );
+    }
+    ctx.restore();
   } else if (slide.layout === "animated_diagram") {
     const board = { x: 140, y: stageCenterY - 360, w: 800, h: 560 };
     const frame = computeAnimatedDiagramFrame(slide.visualData?.animatedDiagram, progress, board);
@@ -1728,14 +2632,26 @@ export function renderSlideFrame(
       return palette.accent;
     };
 
+    const boardCx = board.x + board.w / 2;
+    const boardCy = board.y + board.h / 2;
+    const diagBreath =
+      1 +
+      0.015 * Math.sin(slideElapsedSec * 2.2) +
+      0.02 * Math.max(cueState.activeCue ? cueState.activeCue.strength : 0, liveVoicePulse * 0.45);
+
     // Board Card Background
     ctx.save();
     ctx.globalAlpha = enter;
+    if (cueState.activeCue) {
+      ctx.shadowColor = "rgba(245, 158, 11, 0.25)";
+      ctx.shadowBlur = 28 * cueState.activeCue.strength;
+    }
     drawRoundedRect(ctx, board.x, board.y, board.w, board.h, 28);
     ctx.fillStyle = palette.cardBg;
     ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = palette.cardBorder;
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = cueState.activeCue ? 3.5 : 2.5;
+    ctx.strokeStyle = cueState.activeCue ? palette.accent : palette.cardBorder;
     ctx.stroke();
 
     // Clip interior to rounded board
@@ -1798,17 +2714,60 @@ export function renderSlideFrame(
       ctx.restore();
     }
 
-    // Function Curves & Tracer Dots
-    for (const curve of frame.curves) {
+    // Living breathing group for curves & shapes
+    ctx.save();
+    ctx.translate(boardCx, boardCy);
+    ctx.scale(diagBreath, diagBreath);
+    ctx.translate(-boardCx, -boardCy);
+
+    // Function Curves, Integral Shading, Tangents & Tracer Dots
+    frame.curves.forEach((curve, cIdx) => {
       const col = resolveDiagramColor(curve.color);
+      const curvePulse = Math.max(
+        matchLabelCue(curve.label, cueState),
+        curve.tangent ? cueState.cues.tangent : 0,
+        curve.areaPolygon ? cueState.cues.area : 0
+      );
+      const activeCol = curvePulse > 0.25 ? glowColor : col;
+      const areaPulse = cueState.cues.area;
+      const tangentPulse = cueState.cues.tangent;
+
       ctx.save();
-      ctx.globalAlpha = enter;
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 5.5;
+
+      if (curve.areaPolygon && curve.areaPolygon.length >= 4) {
+        ctx.save();
+        ctx.globalAlpha = enter * (0.22 + 0.22 * areaPulse);
+        ctx.fillStyle = areaPulse > 0.2 ? glowColor : col;
+        ctx.beginPath();
+        ctx.moveTo(curve.areaPolygon[0].x, curve.areaPolygon[0].y);
+        for (let i = 1; i < curve.areaPolygon.length; i++) {
+          ctx.lineTo(curve.areaPolygon[i].x, curve.areaPolygon[i].y);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       for (const seg of curve.segments) {
         if (seg.length < 2) continue;
+        if (curvePulse > 0.06) {
+          ctx.save();
+          ctx.globalAlpha = enter * 0.34 * curvePulse;
+          ctx.strokeStyle = glowColor;
+          ctx.lineWidth = 14 + 12 * curvePulse;
+          ctx.beginPath();
+          ctx.moveTo(seg[0].x, seg[0].y);
+          for (let i = 1; i < seg.length; i++) {
+            ctx.lineTo(seg[i].x, seg[i].y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.globalAlpha = enter;
+        ctx.strokeStyle = activeCol;
+        ctx.lineWidth = 5.5 + 4 * curvePulse;
         ctx.beginPath();
         ctx.moveTo(seg[0].x, seg[0].y);
         for (let i = 1; i < seg.length; i++) {
@@ -1817,20 +2776,65 @@ export function renderSlideFrame(
         ctx.stroke();
       }
 
-      if (curve.label && curve.labelPos) {
-        drawRoundedRect(ctx, curve.labelPos.x - 56, curve.labelPos.y - 18, 112, 32, 10);
-        ctx.fillStyle = palette.cardBg;
-        ctx.globalAlpha = enter * 0.9;
+      if (curve.tangent) {
+        ctx.save();
+        if (tangentPulse > 0.08) {
+          ctx.save();
+          ctx.globalAlpha = enter * 0.35 * tangentPulse;
+          ctx.strokeStyle = glowColor;
+          ctx.lineWidth = 12 * tangentPulse;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(curve.tangent.x1, curve.tangent.y1);
+          ctx.lineTo(curve.tangent.x2, curve.tangent.y2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.globalAlpha = enter;
+        ctx.strokeStyle = tangentPulse > 0.2 ? glowColor : palette.ink;
+        ctx.lineWidth = 3.5 + 3.5 * tangentPulse;
+        ctx.setLineDash([10, 6]);
+        ctx.beginPath();
+        ctx.moveTo(curve.tangent.x1, curve.tangent.y1);
+        ctx.lineTo(curve.tangent.x2, curve.tangent.y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        drawRoundedRect(ctx, board.x + 18, board.y + 18 + cIdx * 42, 144, 34, 12);
+        ctx.fillStyle = tangentPulse > 0.2 ? glowColor : palette.ink;
+        ctx.globalAlpha = enter * 0.92;
         ctx.fill();
         ctx.globalAlpha = enter;
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = col;
-        ctx.stroke();
-        ctx.fillStyle = col;
-        ctx.font = `700 22px "IBM Plex Mono", monospace`;
+        ctx.fillStyle = palette.bg;
+        ctx.font = `700 20px "IBM Plex Mono", monospace`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(curve.label, curve.labelPos.x, curve.labelPos.y);
+        ctx.fillText(`m = ${curve.tangent.slope}`, board.x + 90, board.y + 35 + cIdx * 42);
+        ctx.restore();
+      }
+
+      if (curve.label && curve.labelPos) {
+        ctx.save();
+        ctx.font = `700 21px "IBM Plex Mono", monospace`;
+        const lblW = Math.max(112, Math.min(260, ctx.measureText(curve.label).width + 30));
+        const lx = Math.max(board.x + lblW / 2 + 10, Math.min(board.x + board.w - lblW / 2 - 10, curve.labelPos.x));
+        const ly = Math.max(board.y + 28, Math.min(board.y + board.h - 28, curve.labelPos.y));
+        ctx.translate(lx, ly);
+        ctx.scale(1 + 0.14 * curvePulse, 1 + 0.14 * curvePulse);
+        ctx.translate(-lx, -ly);
+        drawRoundedRect(ctx, lx - lblW / 2, ly - 18, lblW, 34, 10);
+        ctx.fillStyle = curvePulse > 0.25 ? activeCol : palette.cardBg;
+        ctx.globalAlpha = enter * 0.94;
+        ctx.fill();
+        ctx.globalAlpha = enter;
+        ctx.lineWidth = 2 + 1.5 * curvePulse;
+        ctx.strokeStyle = activeCol;
+        ctx.stroke();
+        ctx.fillStyle = curvePulse > 0.25 ? "#FFFFFF" : activeCol;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(curve.label, lx, ly);
+        ctx.restore();
       }
 
       if (curve.dot) {
@@ -1852,10 +2856,10 @@ export function renderSlideFrame(
         ctx.restore();
 
         ctx.save();
-        ctx.globalAlpha = enter * 0.22;
+        ctx.globalAlpha = enter * (0.22 + 0.15 * liveVoicePulse);
         ctx.fillStyle = col;
         ctx.beginPath();
-        ctx.arc(d.x, d.y, 16, 0, Math.PI * 2);
+        ctx.arc(d.x, d.y, 16 + 6 * liveVoicePulse, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
@@ -1879,17 +2883,25 @@ export function renderSlideFrame(
         ctx.fillText(`(${d.mathX}, ${d.mathY})`, pillX, pillY);
       }
       ctx.restore();
-    }
+    });
 
-    // Geometric Elements
+    // Geometric Elements with Voice-Synced Highlight, Glow & Elongation
     for (const sh of frame.shapes) {
       if (sh.alpha <= 0.01) continue;
       const col = resolveDiagramColor(sh.color);
+      const shapePulse = Math.max(
+        matchLabelCue(sh.label, cueState),
+        sh.kind === "circle" ? cueState.cues.circle * 0.85 : 0,
+        sh.kind === "arc" ? cueState.cues.angle * 0.85 : 0,
+        sh.kind === "arrow" ? cueState.cues.vector * 0.8 : 0
+      );
+      const activeCol = shapePulse > 0.25 ? glowColor : col;
+
       ctx.save();
       ctx.globalAlpha = enter * sh.alpha;
-      ctx.strokeStyle = col;
-      ctx.fillStyle = col;
-      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = activeCol;
+      ctx.fillStyle = activeCol;
+      ctx.lineWidth = 4.5 + 3.5 * shapePulse;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       if (sh.dashed) ctx.setLineDash([10, 8]);
@@ -1897,19 +2909,39 @@ export function renderSlideFrame(
       let labelPos: { x: number; y: number } | null = null;
 
       if (sh.kind === "line" || sh.kind === "arrow") {
-        const ex = sh.px + (sh.px2 - sh.px) * sh.drawFraction;
-        const ey = sh.py + (sh.py2 - sh.py) * sh.drawFraction;
-        labelPos = { x: (sh.px + ex) / 2, y: (sh.py + ey) / 2 - 18 };
-        ctx.lineWidth = 5;
+        const rawEx = sh.px + (sh.px2 - sh.px) * sh.drawFraction;
+        const rawEy = sh.py + (sh.py2 - sh.py) * sh.drawFraction;
+        const angle = Math.atan2(sh.py2 - sh.py, sh.px2 - sh.px);
+        const ext = 16 * shapePulse * sh.drawFraction;
+        const sxExt = sh.px - Math.cos(angle) * ext * 0.45;
+        const syExt = sh.py - Math.sin(angle) * ext * 0.45;
+        const ex = rawEx + Math.cos(angle) * ext;
+        const ey = rawEy + Math.sin(angle) * ext;
+        labelPos = { x: (sxExt + ex) / 2, y: (syExt + ey) / 2 - 18 };
+
+        if (shapePulse > 0.05) {
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = enter * sh.alpha * 0.38 * shapePulse;
+          ctx.strokeStyle = glowColor;
+          ctx.lineWidth = 14 + 14 * shapePulse;
+          ctx.beginPath();
+          ctx.moveTo(sxExt, syExt);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.lineWidth = 5 + 5.5 * shapePulse;
         ctx.beginPath();
-        ctx.moveTo(sh.px, sh.py);
+        ctx.moveTo(sxExt, syExt);
         ctx.lineTo(ex, ey);
         ctx.stroke();
 
         if (sh.kind === "arrow" && sh.drawFraction > 0.12) {
-          const angle = Math.atan2(sh.py2 - sh.py, sh.px2 - sh.px);
-          const headLen = 18;
+          const headLen = 18 + 6 * shapePulse;
           ctx.setLineDash([]);
+          ctx.lineWidth = 5 + 4 * shapePulse;
           ctx.beginPath();
           ctx.moveTo(ex - headLen * Math.cos(angle - Math.PI / 6), ey - headLen * Math.sin(angle - Math.PI / 6));
           ctx.lineTo(ex, ey);
@@ -1917,39 +2949,67 @@ export function renderSlideFrame(
           ctx.stroke();
         }
       } else if (sh.kind === "circle") {
-        labelPos = { x: sh.px, y: sh.py - sh.ry - 16 };
-        if (sh.fill) {
+        const rxCur = sh.rx + 8 * shapePulse;
+        const ryCur = sh.ry + 8 * shapePulse;
+        labelPos = { x: sh.px, y: sh.py - ryCur - 16 };
+        const endArc = sh.drawFraction >= 0.999 ? Math.PI * 2 : -Math.PI / 2 + Math.PI * 2 * sh.drawFraction;
+        const startArc = sh.drawFraction >= 0.999 ? 0 : -Math.PI / 2;
+        if (shapePulse > 0.05) {
           ctx.save();
-          ctx.globalAlpha = enter * sh.alpha * sh.fillOpacity * sh.drawFraction;
+          ctx.setLineDash([]);
+          ctx.globalAlpha = enter * sh.alpha * 0.35 * shapePulse;
+          ctx.strokeStyle = glowColor;
+          ctx.lineWidth = 14 * shapePulse;
           ctx.beginPath();
-          ctx.ellipse(sh.px, sh.py, sh.rx, sh.ry, 0, 0, Math.PI * 2);
+          ctx.ellipse(sh.px, sh.py, rxCur, ryCur, 0, startArc, endArc);
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (sh.fill || shapePulse > 0.25) {
+          ctx.save();
+          ctx.globalAlpha = enter * sh.alpha * ((sh.fill ? sh.fillOpacity : 0.08) * sh.drawFraction + 0.12 * shapePulse);
+          ctx.beginPath();
+          ctx.ellipse(sh.px, sh.py, rxCur, ryCur, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
+        ctx.lineWidth = 4.5 + 4 * shapePulse;
         ctx.beginPath();
-        const endArc = sh.drawFraction >= 0.999 ? Math.PI * 2 : -Math.PI / 2 + Math.PI * 2 * sh.drawFraction;
-        const startArc = sh.drawFraction >= 0.999 ? 0 : -Math.PI / 2;
-        ctx.ellipse(sh.px, sh.py, sh.rx, sh.ry, 0, startArc, endArc);
+        ctx.ellipse(sh.px, sh.py, rxCur, ryCur, 0, startArc, endArc);
         ctx.stroke();
       } else if (sh.kind === "arc") {
+        const rxCur = sh.rx + 10 * shapePulse;
+        const ryCur = sh.ry + 10 * shapePulse;
         const anticlockwise = sh.endAngleRad < sh.startAngleRad;
         const midAngle = (sh.startAngleRad + sh.endAngleRad) / 2;
         labelPos = {
-          x: sh.px + (sh.rx + 28) * Math.cos(midAngle),
-          y: sh.py + (sh.ry + 28) * Math.sin(midAngle),
+          x: sh.px + (rxCur + 28) * Math.cos(midAngle),
+          y: sh.py + (ryCur + 28) * Math.sin(midAngle),
         };
+        if (shapePulse > 0.05) {
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = enter * sh.alpha * 0.38 * shapePulse;
+          ctx.strokeStyle = glowColor;
+          ctx.lineWidth = 14 * shapePulse;
+          ctx.beginPath();
+          ctx.ellipse(sh.px, sh.py, rxCur, ryCur, 0, sh.startAngleRad, sh.endAngleRad, anticlockwise);
+          ctx.stroke();
+          ctx.restore();
+        }
         if (sh.fill) {
           ctx.save();
-          ctx.globalAlpha = enter * sh.alpha * sh.fillOpacity;
+          ctx.globalAlpha = enter * sh.alpha * (sh.fillOpacity + 0.24 * shapePulse);
           ctx.beginPath();
           ctx.moveTo(sh.px, sh.py);
-          ctx.ellipse(sh.px, sh.py, sh.rx, sh.ry, 0, sh.startAngleRad, sh.endAngleRad, anticlockwise);
+          ctx.ellipse(sh.px, sh.py, rxCur, ryCur, 0, sh.startAngleRad, sh.endAngleRad, anticlockwise);
           ctx.closePath();
           ctx.fill();
           ctx.restore();
         }
+        ctx.lineWidth = 4.5 + 4 * shapePulse;
         ctx.beginPath();
-        ctx.ellipse(sh.px, sh.py, sh.rx, sh.ry, 0, sh.startAngleRad, sh.endAngleRad, anticlockwise);
+        ctx.ellipse(sh.px, sh.py, rxCur, ryCur, 0, sh.startAngleRad, sh.endAngleRad, anticlockwise);
         ctx.stroke();
       } else if (sh.kind === "rect") {
         labelPos = { x: sh.px, y: sh.py };
@@ -1959,7 +3019,7 @@ export function renderSlideFrame(
         drawRoundedRect(ctx, -sh.widthPx / 2, -sh.heightPx / 2, sh.widthPx, sh.heightPx, 10);
         if (sh.fill) {
           ctx.save();
-          ctx.globalAlpha = enter * sh.alpha * sh.fillOpacity;
+          ctx.globalAlpha = enter * sh.alpha * (sh.fillOpacity + 0.14 * shapePulse);
           ctx.fill();
           ctx.restore();
         }
@@ -1977,7 +3037,7 @@ export function renderSlideFrame(
         ctx.closePath();
         if (sh.fill) {
           ctx.save();
-          ctx.globalAlpha = enter * sh.alpha * sh.fillOpacity * sh.drawFraction;
+          ctx.globalAlpha = enter * sh.alpha * (sh.fillOpacity + 0.12 * liveVoicePulse) * sh.drawFraction;
           ctx.fill();
           ctx.restore();
         }
@@ -1985,13 +3045,13 @@ export function renderSlideFrame(
       } else if (sh.kind === "point") {
         labelPos = { x: sh.px + 22, y: sh.py - 18 };
         ctx.save();
-        ctx.globalAlpha = enter * sh.alpha * 0.22;
+        ctx.globalAlpha = enter * sh.alpha * (0.22 + 0.25 * shapePulse);
         ctx.beginPath();
-        ctx.arc(sh.px, sh.py, 16, 0, Math.PI * 2);
+        ctx.arc(sh.px, sh.py, 16 + 8 * shapePulse, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
         ctx.beginPath();
-        ctx.arc(sh.px, sh.py, 8, 0, Math.PI * 2);
+        ctx.arc(sh.px, sh.py, 8 + 2 * shapePulse, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = "#FFFFFF";
         ctx.beginPath();
@@ -2001,21 +3061,35 @@ export function renderSlideFrame(
 
       if (sh.label && labelPos) {
         ctx.setLineDash([]);
-        drawRoundedRect(ctx, labelPos.x - 24, labelPos.y - 16, 48, 30, 8);
-        ctx.fillStyle = palette.cardBg;
-        ctx.globalAlpha = enter * sh.alpha * 0.85;
+        ctx.font = `700 22px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif`;
+        const lblW = Math.max(48, Math.min(200, ctx.measureText(sh.label).width + 26));
+        const lx = Math.max(board.x + lblW / 2 + 8, Math.min(board.x + board.w - lblW / 2 - 8, labelPos.x));
+        const ly = Math.max(board.y + 24, Math.min(board.y + board.h - 24, labelPos.y));
+        const isLit = shapePulse > 0.22;
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.scale(1 + 0.18 * shapePulse, 1 + 0.18 * shapePulse);
+        ctx.translate(-lx, -ly);
+        drawRoundedRect(ctx, lx - lblW / 2, ly - 17, lblW, 34, 10);
+        ctx.fillStyle = isLit ? glowColor : palette.cardBg;
+        ctx.globalAlpha = enter * sh.alpha * (isLit ? 0.96 : 0.9);
         ctx.fill();
         ctx.globalAlpha = enter * sh.alpha;
-        ctx.fillStyle = col;
-        ctx.font = `700 24px "IBM Plex Mono", monospace`;
+        ctx.lineWidth = isLit ? 2.5 : 1.5;
+        ctx.strokeStyle = isLit ? glowColor : col;
+        ctx.stroke();
+        ctx.fillStyle = isLit ? "#FFFFFF" : col;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(sh.label, labelPos.x, labelPos.y);
+        ctx.direction = /[\u0600-\u06FF]/.test(sh.label) ? "rtl" : "ltr";
+        ctx.fillText(sh.label, lx, ly);
+        ctx.restore();
       }
 
       ctx.restore();
     }
 
+    ctx.restore(); // end breathing diagram group
     ctx.restore(); // unclip board
 
     if (slide.mainExpression) {
@@ -2050,9 +3124,9 @@ export function renderSlideFrame(
   ctx.restore();
   ctx.restore(); // end transition transform/alpha
 
-  // 4. Synchronized Word-by-Word Arabic Captions (Optional)
+  // 4. Synchronized Word-by-Word Arabic Captions (Optional & Customizable)
   if (overlay.showCaptions && !slide.hideCaption) {
-    drawKaraokeCaptions(ctx, slide.narration, progress, palette, spec);
+    drawKaraokeCaptions(ctx, slide.narration, progress, palette, spec, overlay);
   }
 
   // 5. Thin bottom overall progress bar (Optional)

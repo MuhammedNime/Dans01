@@ -6,10 +6,9 @@ import {
   isRotatableKeyErrorText,
   isTransientErrorText,
   LESSON_SYSTEM_INSTRUCTION,
-  lessonResponseSchema,
   normalizeSlidePayload,
   parseApiKeyList,
-  slideItemSchema,
+  splitTextForTtsChunks,
 } from "./lessonSchema";
 
 export type ApiKeyRole = "ai" | "vision" | "tts";
@@ -187,6 +186,101 @@ function pcm16ToWavBase64(pcmBase64: string, sampleRate = 24000): string {
   return btoa(out);
 }
 
+function base64ToUint8(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let out = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    out += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(out);
+}
+
+function extractClientWavPcm(wavBytes: Uint8Array): {
+  pcm: Uint8Array;
+  sampleRate: number;
+  channels: number;
+  bitsPerSample: number;
+} {
+  if (
+    wavBytes.length > 44 &&
+    wavBytes[0] === 0x52 &&
+    wavBytes[1] === 0x49 &&
+    wavBytes[2] === 0x46 &&
+    wavBytes[3] === 0x46
+  ) {
+    const view = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength);
+    let sampleRate = 24000;
+    let channels = 1;
+    let bitsPerSample = 16;
+    let offset = 12;
+    while (offset + 8 <= wavBytes.length) {
+      const id = String.fromCharCode(
+        wavBytes[offset],
+        wavBytes[offset + 1],
+        wavBytes[offset + 2],
+        wavBytes[offset + 3]
+      );
+      const size = view.getUint32(offset + 4, true);
+      const dataStart = offset + 8;
+      if (id === "fmt " && size >= 16 && dataStart + 16 <= wavBytes.length) {
+        channels = view.getUint16(dataStart + 2, true);
+        sampleRate = view.getUint32(dataStart + 4, true);
+        bitsPerSample = view.getUint16(dataStart + 14, true);
+      } else if (id === "data") {
+        return {
+          pcm: wavBytes.subarray(dataStart, Math.min(wavBytes.length, dataStart + size)),
+          sampleRate,
+          channels,
+          bitsPerSample,
+        };
+      }
+      offset = dataStart + size + (size % 2);
+    }
+    return { pcm: wavBytes.subarray(44), sampleRate, channels, bitsPerSample };
+  }
+  return { pcm: wavBytes, sampleRate: 24000, channels: 1, bitsPerSample: 16 };
+}
+
+function mergeClientWavPcmChunks(
+  pcmChunks: Uint8Array[],
+  sampleRate = 24000,
+  channels = 1,
+  bitsPerSample = 16
+): string {
+  const totalPcm = pcmChunks.reduce((s, c) => s + c.length, 0);
+  const wav = new Uint8Array(44 + totalPcm);
+  const view = new DataView(wav.buffer);
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) wav[offset + i] = str.charCodeAt(i);
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + totalPcm, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * channels * (bitsPerSample / 8), true);
+  view.setUint16(32, channels * (bitsPerSample / 8), true);
+  view.setUint16(34, bitsPerSample, true);
+  writeStr(36, "data");
+  view.setUint32(40, totalPcm, true);
+  let cursor = 44;
+  for (const c of pcmChunks) {
+    wav.set(c, cursor);
+    cursor += c.length;
+  }
+  return uint8ToBase64(wav);
+}
+
 function formatUserError(err: unknown): Error {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes("API_KEY_INVALID") || raw.includes("403") || raw.includes("PERMISSION_DENIED")) {
@@ -237,8 +331,8 @@ export async function generateLessonDirect(params: {
     : [{ text: prompt }];
 
   const isLarge = isAutoSlideCount || numericCount > 15;
-  const primaryTimeoutMs = isLarge ? 45000 : hasImage ? 26000 : 20000;
-  const fallbackTimeoutMs = isLarge ? 75000 : 45000;
+  const primaryTimeoutMs = isLarge ? 55000 : hasImage ? 35000 : 30000;
+  const fallbackTimeoutMs = isLarge ? 75000 : 50000;
 
   const invoke = async (model: string, useLowThinking: boolean, timeoutMs: number) =>
     runWithKeyRotation(role, async (apiKey) => {
@@ -250,7 +344,6 @@ export async function generateLessonDirect(params: {
           contents: [{ role: "user", parts }],
           generationConfig: {
             responseMimeType: "application/json",
-            responseSchema: lessonResponseSchema,
             ...(useLowThinking ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
           },
         },
@@ -317,11 +410,16 @@ export async function improveSlideDirect(params: {
         apiKey,
         model,
         {
-          systemInstruction: { parts: [{ text: LESSON_SYSTEM_INSTRUCTION }] },
+          systemInstruction: {
+            parts: [
+              {
+                text: `${LESSON_SYSTEM_INSTRUCTION}\nأعد كائن JSON لشريحة واحدة فقط (slide object) وليس مصفوفة.`,
+              },
+            ],
+          },
           contents: [{ role: "user", parts: [{ text: prompt }] }],
           generationConfig: {
             responseMimeType: "application/json",
-            responseSchema: slideItemSchema,
             ...(useLowThinking ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
           },
         },
@@ -359,46 +457,68 @@ export async function generateTtsDirect(params: {
     params.style?.trim().slice(0, 160) ||
     "Clear, energetic Arabic educator, crisp pronunciation, engaging YouTube Shorts pacing";
 
+  const chunks = splitTextForTtsChunks(params.text, 420);
+  if (chunks.length === 0) {
+    throw new Error("النص الصوتي فارغ.");
+  }
+
   try {
-    return await runWithKeyRotation("tts", async (apiKey) => {
-      const resp = await callGeminiRest(
-        apiKey,
-        "gemini-3.8-flash-lite-tts",
-        {
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: params.text, speechMetadata: { style } }],
-            },
-          ],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
+    const pcmChunks: Uint8Array[] = [];
+    let sampleRate = 24000;
+    let channels = 1;
+    let bitsPerSample = 16;
+
+    for (const chunkText of chunks) {
+      const singleWav = await runWithKeyRotation("tts", async (apiKey) => {
+        const resp = await callGeminiRest(
+          apiKey,
+          "gemini-3.8-flash-lite-tts",
+          {
+            contents: [
+              {
+                role: "user",
+                parts: [{ text: chunkText, speechMetadata: { style } }],
+              },
+            ],
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
+                },
               },
             },
           },
-        },
-        24000
-      );
+          26000
+        );
 
-      const candidates = Array.isArray(resp.candidates) ? resp.candidates : [];
-      const firstPart = ((candidates[0] as Record<string, unknown> | undefined)?.content as Record<string, unknown> | undefined)
-        ?.parts as Record<string, unknown>[] | undefined;
-      const inlineData = firstPart?.[0]?.inlineData as { data?: string; mimeType?: string } | undefined;
-      const rawData = inlineData?.data;
-      if (!rawData) {
-        throw new Error("EMPTY_MODEL_RESPONSE");
+        const candidates = Array.isArray(resp.candidates) ? resp.candidates : [];
+        const firstPart = ((candidates[0] as Record<string, unknown> | undefined)?.content as Record<string, unknown> | undefined)
+          ?.parts as Record<string, unknown>[] | undefined;
+        const inlineData = firstPart?.[0]?.inlineData as { data?: string; mimeType?: string } | undefined;
+        const rawData = inlineData?.data;
+        if (!rawData) {
+          throw new Error("EMPTY_MODEL_RESPONSE");
+        }
+
+        const mime = String(inlineData?.mimeType || "audio/wav").toLowerCase();
+        return mime.includes("l16") || mime.includes("pcm") ? pcm16ToWavBase64(rawData) : rawData;
+      });
+
+      if (chunks.length === 1) {
+        return { audioBase64: singleWav, mimeType: "audio/wav" };
       }
+      const extracted = extractClientWavPcm(base64ToUint8(singleWav));
+      sampleRate = extracted.sampleRate;
+      channels = extracted.channels;
+      bitsPerSample = extracted.bitsPerSample;
+      pcmChunks.push(extracted.pcm);
+    }
 
-      const mime = String(inlineData?.mimeType || "audio/wav").toLowerCase();
-      const wavBase64 = mime.includes("l16") || mime.includes("pcm") ? pcm16ToWavBase64(rawData) : rawData;
-      return {
-        audioBase64: wavBase64,
-        mimeType: "audio/wav",
-      };
-    });
+    return {
+      audioBase64: mergeClientWavPcmChunks(pcmChunks, sampleRate, channels, bitsPerSample),
+      mimeType: "audio/wav",
+    };
   } catch (err) {
     throw formatUserError(err);
   }

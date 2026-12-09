@@ -6,6 +6,7 @@ export interface MorphRowState {
   centerY: number;
   topY: number;
   height: number;
+  fontSizePx: number;
   opacity: number;
   revealP: number;
   isSource: boolean;
@@ -55,6 +56,7 @@ export interface MorphFrameState {
   flyX: number;
   flyY: number;
   flyScale: number;
+  flyOpacity: number;
   landRingP: number;
 }
 
@@ -154,6 +156,13 @@ function estimateTokenX(expr: string, token: string | undefined, centerX: number
   return centerX + (Math.max(0.12, Math.min(0.88, ratio)) - 0.5) * estW;
 }
 
+function exprHasTallMath(expr: string): boolean {
+  if (!expr) return false;
+  if (/\\frac|\\sqrt|√/.test(expr)) return true;
+  if (/\//.test(expr) && !/\d{2}\s\/\s\d{2}/.test(expr)) return true;
+  return false;
+}
+
 export function computeMorphFrame(
   slide: MathSlide,
   slideElapsedSec: number,
@@ -178,28 +187,48 @@ export function computeMorphFrame(
   const hasFlightToken = movingToken.length > 0 || toToken.length > 0;
 
   let phase: "highlight" | "flight" | "settle" = "highlight";
-  if (localP >= 0.72) phase = "settle";
-  else if (localP >= 0.22) phase = "flight";
+  if (localP >= 0.62) phase = "settle";
+  else if (localP >= 0.16) phase = "flight";
 
-  const flightT = hasFlightToken ? easeInOutCubic((localP - 0.22) / 0.48) : 0;
-  const arcDrawP = hasFlightToken ? easeOutCubic((localP - 0.14) / 0.34) : 0;
+  const flightT = hasFlightToken ? easeInOutCubic((localP - 0.16) / 0.36) : 0;
+  const arcDrawP = hasFlightToken ? easeOutCubic((localP - 0.12) / 0.28) : 0;
 
-  // Vertical stack layout tuned for 2..5 progressive whiteboard lines
-  const layoutSpec =
-    N <= 2
-      ? { rowH: 170, gapY: 108, fontSize: 74, startTop: 620 }
-      : N === 3
-        ? { rowH: 138, gapY: 84, fontSize: 64, startTop: 560 }
-        : N === 4
-          ? { rowH: 112, gapY: 66, fontSize: 56, startTop: 528 }
-          : { rowH: 94, gapY: 50, fontSize: 48, startTop: 512 };
+  // Dynamic per-row sizing so tall stacked fractions (\frac, A/B, \sqrt) never overflow boxes
+  const baseFont =
+    N <= 2 ? 68 : N === 3 ? 56 : N === 4 ? 48 : 42;
+  const startTop = N <= 2 ? 595 : N === 3 ? 540 : 500;
+  const rawGapY = N <= 3 ? 68 : N === 4 ? 58 : 48;
 
-  const totalStackH = N * layoutSpec.rowH + (N - 1) * layoutSpec.gapY;
-  const bottomNoteY = Math.min(1345, layoutSpec.startTop + totalStackH + 46);
+  const rawRowSpecs = stages.map((st) => {
+    const isTall = exprHasTallMath(st.expr);
+    const fontSize = isTall ? Math.round(baseFont * 0.84) : baseFont;
+    const height = isTall ? Math.round(fontSize * 2.55) : Math.round(baseFont * 1.92);
+    return { fontSize, height };
+  });
+
+  const rawTotalH =
+    rawRowSpecs.reduce((acc, r) => acc + r.height, 0) + Math.max(0, N - 1) * rawGapY;
+  const maxBudgetH = 1235 - startTop;
+  const fitScale = rawTotalH > maxBudgetH ? Math.max(0.68, maxBudgetH / rawTotalH) : 1;
+
+  const gapY = Math.round(rawGapY * fitScale);
+  const rowSpecs = rawRowSpecs.map((r) => ({
+    height: Math.round(r.height * fitScale),
+    fontSize: Math.max(26, Math.round(r.fontSize * fitScale)),
+  }));
+
+  let cursorY = startTop;
+  const rowTops: number[] = [];
+  for (let i = 0; i < N; i++) {
+    rowTops.push(cursorY);
+    cursorY += rowSpecs[i].height + (i < N - 1 ? gapY : 0);
+  }
+  const bottomNoteY = Math.min(1300, cursorY + 34);
 
   const rows: MorphRowState[] = stages.map((stage, i) => {
-    const topY = layoutSpec.startTop + i * (layoutSpec.rowH + layoutSpec.gapY);
-    const centerY = topY + layoutSpec.rowH / 2;
+    const topY = rowTops[i];
+    const rowH = rowSpecs[i].height;
+    const centerY = topY + rowH / 2;
 
     let opacity = 0;
     let revealP = 0;
@@ -210,14 +239,14 @@ export function computeMorphFrame(
       opacity = 1;
       revealP = 1;
     } else if (i === transIdx + 1) {
-      opacity = easeOutCubic((localP - 0.40) / 0.26);
-      revealP = easeOutBack((localP - 0.40) / 0.34);
+      opacity = easeOutCubic((localP - 0.48) / 0.22);
+      revealP = easeOutBack((localP - 0.48) / 0.28);
     }
 
     const isSource = i === transIdx;
-    const isActiveTarget = i === transIdx + 1 && localP >= 0.40;
-    const isCompleted = i < transIdx || (i === transIdx && localP >= 0.72);
-    const isFinalAnswer = i === N - 1 && isActiveTarget && localP >= 0.70;
+    const isActiveTarget = i === transIdx + 1 && localP >= 0.48;
+    const isCompleted = i < transIdx || (i === transIdx && localP >= 0.70);
+    const isFinalAnswer = i === N - 1 && isActiveTarget && localP >= 0.68;
 
     let highlightToken: string | undefined;
     let crossToken: string | undefined;
@@ -225,14 +254,13 @@ export function computeMorphFrame(
 
     if (isSource) {
       highlightToken = movingToken || undefined;
-      if (motionType === "cancel_merge" && localP >= 0.22 && movingToken) {
+      if (motionType === "cancel_merge" && localP >= 0.18 && movingToken) {
         crossToken = movingToken;
         crossActive = true;
       }
     } else if (isActiveTarget) {
       highlightToken = toToken || undefined;
     } else if (i < transIdx) {
-      // Previous stage keeps subtle cross-out if it was canceled
       const stMotion = stage.motionType;
       if (stMotion === "cancel_merge" && stage.movingToken) {
         crossToken = stage.movingToken;
@@ -245,7 +273,8 @@ export function computeMorphFrame(
       index: i,
       centerY,
       topY,
-      height: layoutSpec.rowH,
+      height: rowH,
+      fontSizePx: rowSpecs[i].fontSize,
       opacity,
       revealP,
       isSource,
@@ -262,15 +291,15 @@ export function computeMorphFrame(
   for (let i = 0; i < N - 1; i++) {
     const fromRow = rows[i];
     const toRow = rows[i + 1];
-    const fromY = fromRow.topY + fromRow.height + 6;
-    const toY = toRow.topY - 6;
+    const fromY = fromRow.topY + fromRow.height + 4;
+    const toY = toRow.topY - 4;
     const midY = (fromY + toY) / 2;
 
     let opacity = 0;
     if (i < transIdx) {
       opacity = 0.78;
     } else if (i === transIdx) {
-      opacity = easeOutCubic((localP - 0.14) / 0.24);
+      opacity = easeOutCubic((localP - 0.12) / 0.22);
     }
 
     connectors.push({
@@ -292,32 +321,35 @@ export function computeMorphFrame(
   const movingIsExponent = movingToken.startsWith("^");
   const targetIsExponent = motionType === "to_exponent" || toToken.startsWith("^");
 
-  const startY = startRow.centerY + (movingIsExponent ? -20 : 0);
-  const endY = endRow.centerY + (targetIsExponent ? -20 : 0);
+  const startY = startRow.centerY + (movingIsExponent ? -16 : 0);
+  const endY = endRow.centerY + (targetIsExponent ? -16 : 0);
 
-  // Outward bow so downward flight reads clearly beside connector arrows
+  // Arc comfortably to the side so the flying token never obscures connector notes or target math
   const dx = endX - startX;
-  const sideBow = Math.abs(dx) < 110 ? (startX >= centerX ? 115 : -115) : dx * 0.18;
-  const ctrlX = (startX + endX) / 2 + sideBow;
-  const ctrlY = (startY + endY) / 2 - 18;
+  const sideBow = Math.abs(dx) < 150 ? (startX >= centerX ? 175 : -175) : dx * 0.22;
+  const ctrlX = Math.max(120, Math.min(960, (startX + endX) / 2 + sideBow));
+  const ctrlY = (startY + endY) / 2 - 12;
 
   const inv = 1 - flightT;
   const flyX = inv * inv * startX + 2 * inv * flightT * ctrlX + flightT * flightT * endX;
   const flyY = inv * inv * startY + 2 * inv * flightT * ctrlY + flightT * flightT * endY;
 
-  const startFlyScale = movingIsExponent ? 0.85 : 1.05;
-  const endFlyScale = targetIsExponent ? 0.76 : 1.0;
-  const midLiftBoost = Math.sin(flightT * Math.PI) * 0.16;
+  const startFlyScale = movingIsExponent ? 0.85 : 1.0;
+  const endFlyScale = targetIsExponent ? 0.78 : 0.92;
+  const midLiftBoost = Math.sin(flightT * Math.PI) * 0.12;
   const flyScale = startFlyScale + (endFlyScale - startFlyScale) * flightT + midLiftBoost;
 
   const rawShowToken = flightT < 0.5 ? movingToken || toToken : toToken || movingToken;
   const displayFlyingToken = rawShowToken.startsWith("^") ? rawShowToken.slice(1) : rawShowToken;
 
-  const showFlight = hasFlightToken && localP >= 0.22 && localP <= 0.74;
-  const landRingP = localP >= 0.68 && localP <= 0.94 ? clamp01((localP - 0.68) / 0.26) : 0;
+  const showFlight = hasFlightToken && localP >= 0.16 && localP <= 0.56;
+  const flyOpacity = showFlight
+    ? Math.min(clamp01((localP - 0.16) / 0.08), clamp01((0.56 - localP) / 0.10))
+    : 0;
+  const landRingP = localP >= 0.52 && localP <= 0.82 ? clamp01((localP - 0.52) / 0.30) : 0;
 
   const activeNote =
-    localP < 0.65
+    localP < 0.62
       ? fromStage.note || toStage.note || slide.badgeText || ""
       : (transIdx === N - 2 ? toStage.note : fromStage.note) || toStage.note || slide.badgeText || "";
 
@@ -325,7 +357,7 @@ export function computeMorphFrame(
     stages,
     rows,
     connectors,
-    rowFontSize: layoutSpec.fontSize,
+    rowFontSize: Math.round(baseFont * fitScale),
     bottomNoteY,
     transIdx,
     localP,
@@ -349,6 +381,7 @@ export function computeMorphFrame(
     flyX,
     flyY,
     flyScale,
+    flyOpacity,
     landRingP,
   };
 }

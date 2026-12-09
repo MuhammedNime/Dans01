@@ -1,0 +1,273 @@
+export type SemanticCueKey =
+  | "opposite"
+  | "adjacent"
+  | "hypotenuse"
+  | "angle"
+  | "rightAngle"
+  | "circle"
+  | "vector"
+  | "area"
+  | "tangent"
+  | "numerator"
+  | "denominator";
+
+export interface NarrationCueState {
+  cues: Record<SemanticCueKey, number>;
+  activeCue: {
+    key: SemanticCueKey;
+    label: string;
+    strength: number;
+  } | null;
+  voicePulse: number;
+  breathScale: number;
+  activeWordIdx: number;
+  words: string[];
+  normalizedWords: string[];
+  wordWeights: number[];
+}
+
+export function normalizeArabicCueText(input: string): string {
+  return (input || "")
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/[.,،؛:!؟"'()[\]{}<>=+\-*/÷×^]/g, " ")
+    .toLowerCase()
+    .trim();
+}
+
+const CUE_DEFS: {
+  key: SemanticCueKey;
+  label: string;
+  pattern: RegExp;
+}[] = [
+  {
+    key: "opposite",
+    label: "المقابل",
+    pattern: /(?:^|\s)(?:ال)?مقابل(?:ه|ين|ات)?(?:\s|$)/,
+  },
+  {
+    key: "adjacent",
+    label: "المجاور",
+    pattern: /(?:^|\s)(?:ال)?(?:مجاور|جاور|قاعده)(?:ه|ين)?(?:\s|$)/,
+  },
+  {
+    key: "hypotenuse",
+    label: "الوتر",
+    pattern: /(?:^|\s)(?:ال)?وتر(?:ين)?(?:\s|$)/,
+  },
+  {
+    key: "angle",
+    label: "الزاوية θ",
+    pattern: /(?:زاويه|الزاويه|ثيتا|سيتا|θ|\bsin\b|\bcos\b|\btan\b|جيب|جتا|ظا|ظل)/,
+  },
+  {
+    key: "rightAngle",
+    label: "الزاوية 90°",
+    pattern: /(?:قائم|قائمه|90|تسعين)/,
+  },
+  {
+    key: "circle",
+    label: "الدائرة",
+    pattern: /(?:دائره|الدائره|قطر|القطر|محيط|وحده|دوري)/,
+  },
+  {
+    key: "vector",
+    label: "المتجه / العمود",
+    pattern: /(?:سهم|متجه|شعاع|اتجاه|عمود|ارتفاع|عود)/,
+  },
+  {
+    key: "area",
+    label: "المساحة",
+    pattern: /(?:مساحه|المساحه|تكامل|مظلل|مظلله)/,
+  },
+  {
+    key: "tangent",
+    label: "المماس",
+    pattern: /(?:مماس|المماس|ميل|الميل|مشتق|مشتقه|انحدار)/,
+  },
+  {
+    key: "numerator",
+    label: "البسط",
+    pattern: /(?:بسط|البسط|فوق|العلوي|اجزاء)/,
+  },
+  {
+    key: "denominator",
+    label: "المقام",
+    pattern: /(?:مقام|المقام|تحت|السفلي|الكل)/,
+  },
+];
+
+function smoothstep(x: number): number {
+  const c = Math.max(0, Math.min(1, x));
+  return c * c * (3 - 2 * c);
+}
+
+export function computeNarrationCueState(
+  narration: string,
+  progress: number,
+  slideElapsedSec: number
+): NarrationCueState {
+  const words = (narration || "").trim().split(/\s+/).filter(Boolean);
+  const normalizedWords = words.map((w) => normalizeArabicCueText(w));
+  const clampedP = Math.max(0, Math.min(1, progress));
+  const exactPos = clampedP * words.length;
+  const activeWordIdx =
+    words.length > 0
+      ? Math.min(words.length - 1, Math.floor(Math.min(0.9999, clampedP) * words.length))
+      : 0;
+
+  const wordWeights = words.map((_, idx) => {
+    const dist = Math.abs(exactPos - (idx + 0.5));
+    return smoothstep(1 - dist / 1.35);
+  });
+
+  const cues: Record<SemanticCueKey, number> = {
+    opposite: 0,
+    adjacent: 0,
+    hypotenuse: 0,
+    angle: 0,
+    rightAngle: 0,
+    circle: 0,
+    vector: 0,
+    area: 0,
+    tangent: 0,
+    numerator: 0,
+    denominator: 0,
+  };
+
+  for (let i = 0; i < normalizedWords.length; i++) {
+    const w = wordWeights[i];
+    if (w <= 0.01) continue;
+    const single = normalizedWords[i];
+    const bigram = i + 1 < normalizedWords.length ? `${single} ${normalizedWords[i + 1]}` : single;
+
+    for (const def of CUE_DEFS) {
+      if (def.pattern.test(single) || def.pattern.test(bigram)) {
+        cues[def.key] = Math.max(cues[def.key], w);
+      }
+    }
+  }
+
+  let activeCue: NarrationCueState["activeCue"] = null;
+  for (const def of CUE_DEFS) {
+    const strength = cues[def.key];
+    if (strength >= 0.22 && (!activeCue || strength > activeCue.strength)) {
+      activeCue = {
+        key: def.key,
+        label: def.label,
+        strength,
+      };
+    }
+  }
+
+  const isSpeaking = words.length > 0 && clampedP > 0.005 && clampedP < 0.995;
+  const wordFrac = exactPos - Math.floor(exactPos);
+  const wordEnvelope = isSpeaking ? Math.sin(Math.max(0, Math.min(1, wordFrac)) * Math.PI) : 0;
+  const syllableWave = 0.5 + 0.5 * Math.sin(slideElapsedSec * 10.5);
+  const voicePulse = isSpeaking
+    ? Math.min(1, 0.22 + 0.48 * wordEnvelope + 0.3 * syllableWave * (activeCue ? 1 : 0.72))
+    : 0;
+
+  const cueBoost = activeCue ? activeCue.strength : 0;
+  const breathScale =
+    1 + 0.028 * Math.sin(slideElapsedSec * 2.3) + 0.038 * cueBoost + 0.014 * voicePulse;
+
+  return {
+    cues,
+    activeCue,
+    voicePulse,
+    breathScale,
+    activeWordIdx,
+    words,
+    normalizedWords,
+    wordWeights,
+  };
+}
+
+export function matchLabelCue(
+  label: string | undefined,
+  cueState: NarrationCueState
+): number {
+  if (!label || !label.trim()) return 0;
+  const norm = normalizeArabicCueText(label);
+  if (!norm) return 0;
+
+  let best = 0;
+  for (const def of CUE_DEFS) {
+    if (def.pattern.test(norm)) {
+      best = Math.max(best, cueState.cues[def.key]);
+    }
+  }
+
+  // Also check direct token overlap with active spoken words
+  const labelTokens = norm.split(/\s+/).filter((t) => t.length >= 2);
+  if (labelTokens.length > 0) {
+    for (let i = 0; i < cueState.normalizedWords.length; i++) {
+      const wWeight = cueState.wordWeights[i];
+      if (wWeight <= 0.05) continue;
+      const spoken = cueState.normalizedWords[i];
+      for (const lt of labelTokens) {
+        if (spoken === lt || (lt.length >= 3 && (spoken.includes(lt) || lt.includes(spoken)))) {
+          best = Math.max(best, wWeight);
+        }
+      }
+    }
+  }
+
+  return Math.max(0, Math.min(1, best));
+}
+
+export function matchStepCue(
+  stepNote: string,
+  stepExpr: string,
+  cueState: NarrationCueState
+): number {
+  const combined = normalizeArabicCueText(`${stepNote} ${stepExpr}`);
+  if (!combined) return 0;
+  const tokens = combined.split(/\s+/).filter((t) => t.length >= 3);
+  if (tokens.length === 0) return 0;
+
+  let best = 0;
+  for (let i = 0; i < cueState.normalizedWords.length; i++) {
+    const wWeight = cueState.wordWeights[i];
+    if (wWeight <= 0.08) continue;
+    const spoken = cueState.normalizedWords[i];
+    if (spoken.length < 2) continue;
+    if (tokens.some((t) => t === spoken || t.includes(spoken) || spoken.includes(t))) {
+      best = Math.max(best, wWeight);
+    }
+  }
+  return Math.max(0, Math.min(1, best));
+}
+
+export function resolveTriangleSideRoles(
+  sideA?: string,
+  sideB?: string
+): {
+  sideARole: "opposite" | "adjacent";
+  sideBRole: "opposite" | "adjacent";
+  acuteVertex: "bottom_right" | "top_left";
+} {
+  const normA = normalizeArabicCueText(sideA || "");
+  const normB = normalizeArabicCueText(sideB || "");
+
+  const bIsOpp = /مقابل|opposite/.test(normB);
+  const aIsAdj = /مجاور|جاور|قاعده|adjacent|base/.test(normA);
+  const aIsOpp = /مقابل|opposite/.test(normA);
+
+  if ((bIsOpp || aIsAdj) && !aIsOpp) {
+    return {
+      sideARole: "adjacent",
+      sideBRole: "opposite",
+      acuteVertex: "top_left",
+    };
+  }
+
+  return {
+    sideARole: "opposite",
+    sideBRole: "adjacent",
+    acuteVertex: "bottom_right",
+  };
+}

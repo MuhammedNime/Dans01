@@ -1,4 +1,4 @@
-import type { VideoAspectRatio } from "../types";
+import type { ExportQuality, VideoAspectRatio } from "../types";
 
 export interface AspectRatioSpec {
   id: VideoAspectRatio;
@@ -126,6 +126,15 @@ const SPECS: Record<VideoAspectRatio, AspectRatioSpec> = {
   },
 };
 
+export const EXPORT_QUALITY_OPTIONS: {
+  value: ExportQuality;
+  label: string;
+  desc: string;
+}[] = [
+  { value: "1080p", label: "دقة عالية 1080p (Full HD)", desc: "الأفضل لليوتيوب" },
+  { value: "720p", label: "سريعة وخفيفة 720p (HD)", desc: "أسرع 2x للهواتف" },
+];
+
 export function resolveAspectRatio(ratio?: VideoAspectRatio): VideoAspectRatio {
   if (ratio === "16:9" || ratio === "1:1" || ratio === "9:16") return ratio;
   return "9:16";
@@ -133,4 +142,30 @@ export function resolveAspectRatio(ratio?: VideoAspectRatio): VideoAspectRatio {
 
 export function getAspectRatioSpec(ratio?: VideoAspectRatio): AspectRatioSpec {
   return SPECS[resolveAspectRatio(ratio)];
+}
+
+export function getExportDimensions(
+  ratio?: VideoAspectRatio,
+  quality?: ExportQuality
+): { width: number; height: number; bitrate: number; scaleX: number; scaleY: number } {
+  const spec = getAspectRatioSpec(ratio);
+  if (quality === "720p") {
+    const scale = 2 / 3;
+    const width = Math.round((spec.width * scale) / 2) * 2;
+    const height = Math.round((spec.height * scale) / 2) * 2;
+    return {
+      width,
+      height,
+      bitrate: 3_400_000,
+      scaleX: width / spec.width,
+      scaleY: height / spec.height,
+    };
+  }
+  return {
+    width: spec.width,
+    height: spec.height,
+    bitrate: 6_500_000,
+    scaleX: 1,
+    scaleY: 1,
+  };
 }

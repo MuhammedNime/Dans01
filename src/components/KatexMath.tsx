@@ -13,6 +13,7 @@ interface KatexMathProps {
   displayMode?: boolean;
   fontSizePx?: number;
   maxWidthPx?: number;
+  maxHeightPx?: number;
   color?: string;
   className?: string;
 }
@@ -73,6 +74,7 @@ export function KatexMath({
   displayMode = true,
   fontSizePx = 48,
   maxWidthPx,
+  maxHeightPx,
   color,
   className = "",
 }: KatexMathProps) {
@@ -82,17 +84,21 @@ export function KatexMath({
   const trimmed = (expr || "").trim();
 
   useLayoutEffect(() => {
-    if (!maxWidthPx || !innerRef.current) {
+    if ((!maxWidthPx && !maxHeightPx) || !innerRef.current) {
       setFitScale(1);
       return;
     }
     const naturalW = innerRef.current.scrollWidth;
-    if (naturalW > maxWidthPx && naturalW > 0) {
-      setFitScale(Math.max(0.35, maxWidthPx / naturalW));
+    const naturalH = innerRef.current.scrollHeight;
+    const scaleW = maxWidthPx && naturalW > maxWidthPx && naturalW > 0 ? maxWidthPx / naturalW : 1;
+    const scaleH = maxHeightPx && naturalH > maxHeightPx && naturalH > 0 ? maxHeightPx / naturalH : 1;
+    const nextScale = Math.min(scaleW, scaleH);
+    if (nextScale < 1) {
+      setFitScale(Math.max(0.32, nextScale));
     } else {
       setFitScale(1);
     }
-  }, [trimmed, notationMode, accentPart, crossOutPart, crossActive, fontSizePx, maxWidthPx, displayMode]);
+  }, [trimmed, notationMode, accentPart, crossOutPart, crossActive, fontSizePx, maxWidthPx, maxHeightPx, displayMode]);
 
   if (!trimmed) return null;
 

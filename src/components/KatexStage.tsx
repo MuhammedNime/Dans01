@@ -4,6 +4,18 @@ import { getAspectRatioSpec } from "../engine/aspectRatio";
 import { computeLogoPlacement } from "../engine/brandLogoLayout";
 import { localizeMathString } from "../engine/mathNotation";
 import { computeMorphFrame } from "../engine/morphTimeline";
+import {
+  computeNarrationCueState,
+  matchLabelCue,
+  matchStepCue,
+  resolveTriangleSideRoles,
+} from "../engine/narrationCue";
+import {
+  computeOrbitalRingGeometry,
+  isOrbitalRingCompatible,
+  resolveCardTone,
+  resolveHookStyle,
+} from "../engine/hookVariants";
 import { getEffectiveSlideDuration } from "../engine/slideTiming";
 import { resolveSlidePalette } from "../engine/themePalette";
 import type { ChannelBrand, DiagramColorRole, MathSlide, VideoAspectRatio } from "../types";
@@ -115,6 +127,7 @@ interface KatexStageProps {
   aspectRatio?: VideoAspectRatio;
   slideElapsedSec: number;
   globalElapsedSec?: number;
+  audioAmplitude?: number;
   onDragLogo?: (customX: number, customY: number) => void;
 }
 
@@ -126,6 +139,7 @@ export function KatexStage({
   aspectRatio,
   slideElapsedSec,
   globalElapsedSec,
+  audioAmplitude = 0,
   onDragLogo,
 }: KatexStageProps) {
   const spec = getAspectRatioSpec(aspectRatio);
@@ -169,12 +183,11 @@ export function KatexStage({
   const transTranslateY = transType === "slide_up" ? (1 - transP) * 70 : 0;
   const transScale = transType === "zoom" ? 0.92 + 0.08 * transP : 1;
 
-  // Captions logic matching 6-word karaoke window
-  const words = slide.narration.trim().split(/\s+/).filter(Boolean);
-  const activeWordIdx =
-    words.length > 0
-      ? Math.min(words.length - 1, Math.floor(Math.max(0, Math.min(0.999, progress)) * words.length))
-      : 0;
+  // Captions logic matching 6-word karaoke window + Voice-Synced Cue Engine
+  const cueState = computeNarrationCueState(slide.narration, progress, slideElapsedSec);
+  const liveVoicePulse = Math.max(cueState.voicePulse, Math.min(1, audioAmplitude * 1.45));
+  const words = cueState.words;
+  const activeWordIdx = cueState.activeWordIdx;
   const windowSize = 6;
   const windowStart = Math.floor(activeWordIdx / windowSize) * windowSize;
   const visibleWords = words.slice(windowStart, windowStart + windowSize);
@@ -353,184 +366,682 @@ export function KatexStage({
           }}
           className="pointer-events-none"
         >
-          {slide.layout === "hero_hook" && (
-            <>
-              <svg width="1080" height="1920" className="absolute inset-0">
-                <RadialTicksSvg
-                  cx={540}
-                  cy={stageCenterY - 20}
-                  innerR={235}
-                  outerR={280}
-                  count={24}
-                  rotationRad={slideElapsedSec * 0.25}
-                  color={palette.accent}
-                  opacity={0.45 * enter}
-                />
-              </svg>
-              <div
-                style={{
-                  position: "absolute",
-                  left: "70px",
-                  right: "70px",
-                  top: `${stageCenterY - 190}px`,
-                  height: "340px",
-                  transform: `scale(${0.88 + 0.12 * pop})`,
-                }}
-                className="flex items-center justify-center"
-              >
-                <KatexMath
-                  expr={slide.mainExpression}
-                  notationMode={notationMode}
-                  accentPart={slide.accentPart}
-                  crossOutPart={slide.crossOutPart}
-                  accentColor={palette.accent}
-                  crossActive={crossActive}
-                  fontSizePx={116}
-                  maxWidthPx={900}
-                  color={palette.ink}
-                />
-              </div>
-              {slide.secondaryExpression && (
+          {slide.layout === "hero_hook" && (() => {
+            const hookStyle = resolveHookStyle(slide, slideIndex);
+            const lineSweep = easeOutCubic(Math.min(1, slideElapsedSec / 0.65));
+
+            if (hookStyle === "orbital_ring") {
+              const geom = computeOrbitalRingGeometry(slide.mainExpression, stageCenterY, {
+                baseCyOffset: -85,
+                minInnerR: 210,
+                maxInnerR: 270,
+                baseFontPx: 108,
+              });
+              return (
+                <>
+                  <svg width="1080" height="1920" className="absolute inset-0">
+                    <circle
+                      cx={geom.cx}
+                      cy={geom.cy}
+                      r={geom.innerR - 14}
+                      fill={palette.cardBg}
+                      fillOpacity={0.55}
+                      stroke={palette.cardBorder}
+                      strokeWidth={2}
+                    />
+                    <RadialTicksSvg
+                      cx={geom.cx}
+                      cy={geom.cy}
+                      innerR={geom.innerR}
+                      outerR={geom.outerR}
+                      count={24}
+                      rotationRad={slideElapsedSec * 0.25}
+                      color={palette.accent}
+                      opacity={0.58 * enter}
+                    />
+                  </svg>
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: `${geom.cx - geom.exprMaxWidthPx / 2}px`,
+                      width: `${geom.exprMaxWidthPx}px`,
+                      top: `${geom.cy - 145}px`,
+                      height: "290px",
+                      transform: `scale(${0.88 + 0.12 * pop})`,
+                    }}
+                    className="flex items-center justify-center"
+                  >
+                    <KatexMath
+                      expr={slide.mainExpression}
+                      notationMode={notationMode}
+                      accentPart={slide.accentPart}
+                      crossOutPart={slide.crossOutPart}
+                      accentColor={palette.accent}
+                      crossActive={crossActive}
+                      fontSizePx={geom.exprFontPx}
+                      maxWidthPx={geom.exprMaxWidthPx}
+                      color={palette.ink}
+                    />
+                  </div>
+                  {slide.secondaryExpression && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: "80px",
+                        right: "80px",
+                        top: `${geom.secondaryY - 48}px`,
+                        height: "96px",
+                      }}
+                      className="flex items-center justify-center"
+                    >
+                      <KatexMath
+                        expr={slide.secondaryExpression}
+                        notationMode={notationMode}
+                        accentColor={palette.accent}
+                        fontSizePx={46}
+                        maxWidthPx={880}
+                        color={palette.muted}
+                      />
+                    </div>
+                  )}
+                  {slide.badgeText && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: `${geom.badgeY - 38}px`,
+                      }}
+                      className="flex justify-center"
+                    >
+                      <StagePill
+                        text={slide.badgeText}
+                        bgColor={palette.cardBg}
+                        textColor={palette.ink}
+                        borderColor={palette.cardBorder}
+                        fontSize={34}
+                        notationMode={notationMode}
+                        accentColor={palette.accent}
+                      />
+                    </div>
+                  )}
+                </>
+              );
+            }
+
+            if (hookStyle === "versus_split") {
+              const secReveal = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.18) / 0.45)));
+              return (
+                <>
+                  {/* Top Primary Question/Equation Card */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "88px",
+                      right: "88px",
+                      top: `${stageCenterY - 295}px`,
+                      height: "255px",
+                      backgroundColor: palette.cardBg,
+                      border: `2.5px solid ${palette.cardBorder}`,
+                      borderRadius: "34px",
+                      overflow: "hidden",
+                      transform: `scale(${0.92 + 0.08 * pop})`,
+                    }}
+                    className="flex items-center justify-center px-8"
+                  >
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        bottom: 0,
+                        right: 0,
+                        width: "12px",
+                        backgroundColor: palette.accent,
+                      }}
+                    />
+                    <KatexMath
+                      expr={slide.mainExpression}
+                      notationMode={notationMode}
+                      accentPart={slide.accentPart}
+                      crossOutPart={slide.crossOutPart}
+                      accentColor={palette.accent}
+                      crossActive={crossActive}
+                      fontSizePx={90}
+                      maxWidthPx={810}
+                      color={palette.ink}
+                    />
+                  </div>
+
+                  {/* Animated Bridge Circle */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "506px",
+                      top: `${stageCenterY - 36}px`,
+                      width: "68px",
+                      height: "68px",
+                      borderRadius: "9999px",
+                      backgroundColor: palette.accent,
+                      color: "#FFFFFF",
+                      transform: `scale(${pop})`,
+                      boxShadow: `0 10px 28px ${palette.accentSoft}`,
+                    }}
+                    className="flex items-center justify-center z-10 font-extrabold text-3xl"
+                  >
+                    ↓
+                  </div>
+
+                  {/* Bottom Contrast / Trap / Answer Card */}
+                  {slide.secondaryExpression && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: "118px",
+                        right: "118px",
+                        top: `${stageCenterY + 46}px`,
+                        height: "185px",
+                        backgroundColor: palette.accentSoft,
+                        border: `2.5px dashed ${palette.accent}`,
+                        borderRadius: "30px",
+                        opacity: secReveal,
+                        transform: `translateY(${(1 - secReveal) * 18}px)`,
+                      }}
+                      className="flex items-center justify-center px-8"
+                    >
+                      <KatexMath
+                        expr={slide.secondaryExpression}
+                        notationMode={notationMode}
+                        accentColor={palette.accent}
+                        fontSizePx={46}
+                        maxWidthPx={770}
+                        color={palette.ink}
+                      />
+                    </div>
+                  )}
+
+                  {slide.badgeText && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: `${stageCenterY + 282}px`,
+                      }}
+                      className="flex justify-center"
+                    >
+                      <StagePill
+                        text={slide.badgeText}
+                        bgColor={palette.badgeBg}
+                        textColor={palette.badgeText}
+                        fontSize={34}
+                        notationMode={notationMode}
+                        accentColor={palette.accent}
+                      />
+                    </div>
+                  )}
+                </>
+              );
+            }
+
+            if (hookStyle === "blueprint_grid") {
+              const tracerX = 140 + ((Math.sin(slideElapsedSec * 1.4) + 1) * 0.5) * 800;
+              return (
+                <>
+                  <svg width="1080" height="1920" className="absolute inset-0">
+                    <defs>
+                      <pattern id="bpSubGrid" width="48" height="48" patternUnits="userSpaceOnUse">
+                        <path d="M 48 0 L 0 0 0 48" fill="none" stroke={palette.cardBorder} strokeWidth="1" opacity="0.55" />
+                      </pattern>
+                    </defs>
+                    <rect
+                      x={88}
+                      y={stageCenterY - 260}
+                      width={904}
+                      height={350}
+                      rx={28}
+                      fill={palette.cardBg}
+                      fillOpacity={0.58}
+                    />
+                    <rect
+                      x={88}
+                      y={stageCenterY - 260}
+                      width={904}
+                      height={350}
+                      rx={28}
+                      fill="url(#bpSubGrid)"
+                    />
+                    {/* 4 Corner Reticles */}
+                    <g stroke={palette.accent} strokeWidth={7} strokeLinecap="round" fill="none" opacity={enter}>
+                      <polyline points={`88,${stageCenterY - 208} 88,${stageCenterY - 260} 142,${stageCenterY - 260}`} />
+                      <polyline points={`938,${stageCenterY - 260} 992,${stageCenterY - 260} 992,${stageCenterY - 208}`} />
+                      <polyline points={`88,${stageCenterY + 38} 88,${stageCenterY + 90} 142,${stageCenterY + 90}`} />
+                      <polyline points={`938,${stageCenterY + 90} 992,${stageCenterY + 90} 992,${stageCenterY + 38}`} />
+                    </g>
+                    {/* Bottom Horizontal Ruler & Gliding Marker */}
+                    <line
+                      x1={140}
+                      y1={stageCenterY + 90}
+                      x2={940}
+                      y2={stageCenterY + 90}
+                      stroke={palette.cardBorder}
+                      strokeWidth={3}
+                    />
+                    {Array.from({ length: 17 }).map((_, ti) => {
+                      const tx = 140 + ti * 50;
+                      const h = ti % 4 === 0 ? 18 : 10;
+                      return (
+                        <line
+                          key={ti}
+                          x1={tx}
+                          y1={stageCenterY + 90 - h / 2}
+                          x2={tx}
+                          y2={stageCenterY + 90 + h / 2}
+                          stroke={palette.accent}
+                          strokeWidth={ti % 4 === 0 ? 3 : 2}
+                          opacity={0.7}
+                        />
+                      );
+                    })}
+                    <circle cx={tracerX} cy={stageCenterY + 90} r={9} fill={palette.secondaryAccent} />
+                  </svg>
+
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "110px",
+                      right: "110px",
+                      top: `${stageCenterY - 230}px`,
+                      height: "280px",
+                      transform: `scale(${0.9 + 0.1 * pop})`,
+                    }}
+                    className="flex items-center justify-center"
+                  >
+                    <KatexMath
+                      expr={slide.mainExpression}
+                      notationMode={notationMode}
+                      accentPart={slide.accentPart}
+                      crossOutPart={slide.crossOutPart}
+                      accentColor={palette.accent}
+                      crossActive={crossActive}
+                      fontSizePx={96}
+                      maxWidthPx={820}
+                      color={palette.ink}
+                    />
+                  </div>
+
+                  {slide.secondaryExpression && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: "90px",
+                        right: "90px",
+                        top: `${stageCenterY + 132}px`,
+                        height: "100px",
+                      }}
+                      className="flex items-center justify-center"
+                    >
+                      <KatexMath
+                        expr={slide.secondaryExpression}
+                        notationMode={notationMode}
+                        accentColor={palette.accent}
+                        fontSizePx={46}
+                        maxWidthPx={860}
+                        color={palette.muted}
+                      />
+                    </div>
+                  )}
+
+                  {slide.badgeText && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: `${stageCenterY + 278}px`,
+                      }}
+                      className="flex justify-center"
+                    >
+                      <StagePill
+                        text={slide.badgeText}
+                        bgColor={palette.cardBg}
+                        textColor={palette.ink}
+                        borderColor={palette.accent}
+                        fontSize={34}
+                        notationMode={notationMode}
+                        accentColor={palette.accent}
+                      />
+                    </div>
+                  )}
+                </>
+              );
+            }
+
+            if (hookStyle === "spotlight_question") {
+              const barW = Math.round(540 * lineSweep);
+              return (
+                <>
+                  <svg width="1080" height="1920" className="absolute inset-0">
+                    <defs>
+                      <radialGradient id="hookSpotlightGrad" cx="50%" cy="50%" r="50%">
+                        <stop offset="0%" stopColor={palette.accent} stopOpacity="0.22" />
+                        <stop offset="65%" stopColor={palette.accent} stopOpacity="0.06" />
+                        <stop offset="100%" stopColor={palette.accent} stopOpacity="0" />
+                      </radialGradient>
+                    </defs>
+                    <circle cx={540} cy={stageCenterY - 85} r={390} fill="url(#hookSpotlightGrad)" />
+                    {/* Sweeping accent laser bar under main expression */}
+                    <line
+                      x1={540 - barW / 2}
+                      y1={stageCenterY + 72}
+                      x2={540 + barW / 2}
+                      y2={stageCenterY + 72}
+                      stroke={palette.accent}
+                      strokeWidth={7}
+                      strokeLinecap="round"
+                      opacity={0.9 * enter}
+                    />
+                    <circle
+                      cx={540 + barW / 2}
+                      cy={stageCenterY + 72}
+                      r={10}
+                      fill={palette.secondaryAccent}
+                      opacity={lineSweep}
+                    />
+                  </svg>
+
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "70px",
+                      right: "70px",
+                      top: `${stageCenterY - 245}px`,
+                      height: "300px",
+                      transform: `scale(${0.88 + 0.12 * pop})`,
+                    }}
+                    className="flex items-center justify-center"
+                  >
+                    <KatexMath
+                      expr={slide.mainExpression}
+                      notationMode={notationMode}
+                      accentPart={slide.accentPart}
+                      crossOutPart={slide.crossOutPart}
+                      accentColor={palette.accent}
+                      crossActive={crossActive}
+                      fontSizePx={108}
+                      maxWidthPx={890}
+                      color={palette.ink}
+                    />
+                  </div>
+
+                  {slide.secondaryExpression && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: "100px",
+                        right: "100px",
+                        top: `${stageCenterY + 115}px`,
+                        height: "110px",
+                      }}
+                      className="flex items-center justify-center"
+                    >
+                      <KatexMath
+                        expr={slide.secondaryExpression}
+                        notationMode={notationMode}
+                        accentColor={palette.accent}
+                        fontSizePx={46}
+                        maxWidthPx={860}
+                        color={palette.muted}
+                      />
+                    </div>
+                  )}
+
+                  {slide.badgeText && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: `${stageCenterY + 275}px`,
+                      }}
+                      className="flex justify-center"
+                    >
+                      <StagePill
+                        text={slide.badgeText}
+                        bgColor={palette.badgeBg}
+                        textColor={palette.badgeText}
+                        fontSize={34}
+                        notationMode={notationMode}
+                        accentColor={palette.accent}
+                      />
+                    </div>
+                  )}
+                </>
+              );
+            }
+
+            // Default / "framed_card": Elevated Spotlight Card with Accent Bar (Zero Circle Collision)
+            return (
+              <>
+                <svg width="1080" height="1920" className="absolute inset-0">
+                  <defs>
+                    <radialGradient id="hookCardAura" cx="50%" cy="50%" r="50%">
+                      <stop offset="0%" stopColor={palette.accent} stopOpacity="0.16" />
+                      <stop offset="100%" stopColor={palette.accent} stopOpacity="0" />
+                    </radialGradient>
+                  </defs>
+                  <circle cx={540} cy={stageCenterY - 80} r={420} fill="url(#hookCardAura)" />
+                </svg>
+
                 <div
                   style={{
                     position: "absolute",
-                    left: "80px",
-                    right: "80px",
-                    top: `${stageCenterY + 150}px`,
-                    height: "110px",
+                    left: "84px",
+                    right: "84px",
+                    top: `${stageCenterY - 255}px`,
+                    height: "335px",
+                    backgroundColor: palette.cardBg,
+                    border: `2.5px solid ${palette.cardBorder}`,
+                    borderRadius: "36px",
+                    overflow: "hidden",
+                    transform: `scale(${0.9 + 0.1 * pop})`,
+                    boxShadow: "0 18px 42px rgba(15, 23, 42, 0.08)",
                   }}
-                  className="flex items-center justify-center"
+                  className="flex items-center justify-center px-8"
                 >
+                  {/* Top glowing accent ribbon */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: "10px",
+                      backgroundColor: palette.accent,
+                    }}
+                  />
                   <KatexMath
-                    expr={slide.secondaryExpression}
-                    notationMode={notationMode}
-                    accentColor={palette.accent}
-                    fontSizePx={48}
-                    maxWidthPx={880}
-                    color={palette.muted}
-                  />
-                </div>
-              )}
-              {slide.badgeText && (
-                <div
-                  style={{
-                    position: "absolute",
-                    left: 0,
-                    right: 0,
-                    top: `${stageCenterY + 290}px`,
-                  }}
-                  className="flex justify-center"
-                >
-                  <StagePill
-                    text={slide.badgeText}
-                    bgColor={palette.cardBg}
-                    textColor={palette.ink}
-                    borderColor={palette.cardBorder}
-                    fontSize={34}
-                    notationMode={notationMode}
-                    accentColor={palette.accent}
-                  />
-                </div>
-              )}
-            </>
-          )}
-
-          {slide.layout === "step_equation" && (
-            <>
-              <div
-                style={{
-                  position: "absolute",
-                  left: "96px",
-                  right: "96px",
-                  top: `${stageCenterY - 310}px`,
-                  minHeight: "210px",
-                  backgroundColor: palette.cardBg,
-                  border: `2.5px solid ${palette.cardBorder}`,
-                  borderRadius: "32px",
-                  padding: "24px 36px",
-                }}
-                className="flex items-center justify-center"
-              >
-                <KatexMath
-                  expr={slide.mainExpression}
-                  notationMode={notationMode}
-                  accentPart={slide.accentPart}
-                  crossOutPart={slide.crossOutPart}
-                  accentColor={palette.accent}
-                  crossActive={crossActive}
-                  fontSizePx={72}
-                  maxWidthPx={810}
-                  color={palette.ink}
-                />
-              </div>
-
-              <svg width="1080" height="1920" className="absolute inset-0">
-                <g opacity={enter * 0.8} stroke={palette.accent} strokeWidth={6} strokeLinecap="round" fill="none">
-                  <line x1="540" y1={stageCenterY - 72} x2="540" y2={stageCenterY + 18} />
-                  <polyline points={`518,${stageCenterY - 6} 540,${stageCenterY + 20} 562,${stageCenterY - 6}`} />
-                </g>
-                {slide.secondaryExpression && (
-                  <RadialTicksSvg
-                    cx={540}
-                    cy={stageCenterY + 155}
-                    innerR={155}
-                    outerR={192}
-                    count={20}
-                    rotationRad={-slideElapsedSec * 0.2}
-                    color={palette.accent}
-                    opacity={0.3 * easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.25) / 0.45)))}
-                  />
-                )}
-              </svg>
-
-              {slide.secondaryExpression && (
-                <div
-                  style={{
-                    position: "absolute",
-                    left: "80px",
-                    right: "80px",
-                    top: `${stageCenterY + 60}px`,
-                    height: "190px",
-                    opacity: easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.25) / 0.45))),
-                  }}
-                  className="flex items-center justify-center"
-                >
-                  <KatexMath
-                    expr={slide.secondaryExpression}
+                    expr={slide.mainExpression}
                     notationMode={notationMode}
                     accentPart={slide.accentPart}
+                    crossOutPart={slide.crossOutPart}
                     accentColor={palette.accent}
-                    fontSizePx={76}
-                    maxWidthPx={880}
+                    crossActive={crossActive}
+                    fontSizePx={100}
+                    maxWidthPx={830}
                     color={palette.ink}
                   />
                 </div>
-              )}
 
-              {slide.badgeText && (
+                {slide.secondaryExpression && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "120px",
+                      right: "120px",
+                      top: `${stageCenterY + 120}px`,
+                      height: "110px",
+                      backgroundColor: palette.accentSoft,
+                      border: `2px solid ${palette.cardBorder}`,
+                      borderRadius: "24px",
+                    }}
+                    className="flex items-center justify-center px-6"
+                  >
+                    <KatexMath
+                      expr={slide.secondaryExpression}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                      fontSizePx={44}
+                      maxWidthPx={780}
+                      color={palette.ink}
+                    />
+                  </div>
+                )}
+
+                {slide.badgeText && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${stageCenterY + 278}px`,
+                    }}
+                    className="flex justify-center"
+                  >
+                    <StagePill
+                      text={slide.badgeText}
+                      bgColor={palette.cardBg}
+                      textColor={palette.ink}
+                      borderColor={palette.cardBorder}
+                      fontSize={34}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {slide.layout === "step_equation" && (() => {
+            const cardTone = resolveCardTone(slide, slideIndex);
+            const secReveal = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.25) / 0.45)));
+            const isEditorial = cardTone === "editorial";
+            const isTech = cardTone === "tech_grid";
+            return (
+              <>
                 <div
                   style={{
                     position: "absolute",
-                    left: 0,
-                    right: 0,
-                    top: `${stageCenterY + 305}px`,
-                    opacity: easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.25) / 0.45))),
+                    left: "96px",
+                    right: "96px",
+                    top: `${stageCenterY - 315}px`,
+                    minHeight: "205px",
+                    backgroundColor: palette.cardBg,
+                    border: `2.5px solid ${palette.cardBorder}`,
+                    borderRadius: isTech ? "22px" : "32px",
+                    padding: "24px 36px",
+                    overflow: "hidden",
                   }}
-                  className="flex justify-center"
+                  className="flex items-center justify-center"
                 >
-                  <StagePill
-                    text={slide.badgeText}
-                    bgColor={palette.accentSoft}
-                    textColor={palette.accent}
-                    borderColor={palette.accent}
-                    fontSize={34}
+                  {isEditorial && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        bottom: 0,
+                        right: 0,
+                        width: "10px",
+                        backgroundColor: palette.secondaryAccent,
+                      }}
+                    />
+                  )}
+                  <KatexMath
+                    expr={slide.mainExpression}
                     notationMode={notationMode}
+                    accentPart={slide.accentPart}
+                    crossOutPart={slide.crossOutPart}
                     accentColor={palette.accent}
+                    crossActive={crossActive}
+                    fontSizePx={72}
+                    maxWidthPx={810}
+                    color={palette.ink}
                   />
                 </div>
-              )}
-            </>
-          )}
+
+                <svg width="1080" height="1920" className="absolute inset-0">
+                  <g opacity={enter * 0.85} stroke={palette.accent} strokeWidth={6} strokeLinecap="round" fill="none">
+                    <line x1="540" y1={stageCenterY - 82} x2="540" y2={stageCenterY + 6} />
+                    <polyline points={`518,${stageCenterY - 18} 540,${stageCenterY + 8} 562,${stageCenterY - 18}`} />
+                  </g>
+                </svg>
+
+                {slide.secondaryExpression && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "96px",
+                      right: "96px",
+                      top: `${stageCenterY + 34}px`,
+                      minHeight: "215px",
+                      backgroundColor: isTech ? palette.cardBg : palette.accentSoft,
+                      border: `3px ${isTech ? "dashed" : "solid"} ${palette.accent}`,
+                      borderRadius: isTech ? "24px" : "34px",
+                      padding: "22px 36px",
+                      opacity: secReveal,
+                      transform: `scale(${0.95 + 0.05 * secReveal})`,
+                      overflow: "hidden",
+                    }}
+                    className="flex items-center justify-center"
+                  >
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: "8px",
+                        backgroundColor: palette.accent,
+                        opacity: cardTone === "bold_accent" ? 1 : 0.45,
+                      }}
+                    />
+                    <KatexMath
+                      expr={slide.secondaryExpression}
+                      notationMode={notationMode}
+                      accentPart={slide.accentPart}
+                      accentColor={palette.accent}
+                      fontSizePx={72}
+                      maxWidthPx={820}
+                      color={palette.ink}
+                    />
+                  </div>
+                )}
+
+                {slide.badgeText && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${stageCenterY + 305}px`,
+                      opacity: secReveal,
+                    }}
+                    className="flex justify-center"
+                  >
+                    <StagePill
+                      text={slide.badgeText}
+                      bgColor={palette.accentSoft}
+                      textColor={palette.accent}
+                      borderColor={palette.accent}
+                      fontSize={34}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           {slide.layout === "equation_morph" && (() => {
             const m = computeMorphFrame(slide, slideElapsedSec, duration, 540, stageCenterY);
@@ -683,10 +1194,10 @@ export function KatexStage({
                         borderRadius: "26px",
                         opacity: row.opacity * (row.isCompleted && !row.isSource && !row.isActiveTarget ? 0.86 : 1),
                         transform: `scale(${scale})`,
-                        padding: "0 36px",
+                        padding: "8px 32px",
                         boxShadow: row.isFinalAnswer ? "0 14px 36px rgba(230, 57, 40, 0.16)" : undefined,
                       }}
-                      className="flex items-center justify-center"
+                      className="flex items-center justify-center overflow-hidden"
                     >
                       <KatexMath
                         expr={row.stage.expr}
@@ -695,8 +1206,10 @@ export function KatexStage({
                         crossOutPart={row.crossToken}
                         accentColor={palette.accent}
                         crossActive={row.crossActive}
-                        fontSizePx={m.rowFontSize}
-                        maxWidthPx={820}
+                        displayMode={false}
+                        fontSizePx={row.fontSizePx}
+                        maxWidthPx={830}
+                        maxHeightPx={Math.max(46, row.height - 18)}
                         color={row.isFinalAnswer ? palette.accent : palette.ink}
                       />
                     </div>
@@ -755,18 +1268,19 @@ export function KatexStage({
                 </svg>
 
                 {/* Physically Flying KaTeX Token along Downward Bezier Arc */}
-                {m.showFlight && m.displayFlyingToken && (
+                {m.showFlight && m.displayFlyingToken && m.flyOpacity > 0.02 && (
                   <div
                     style={{
                       position: "absolute",
                       left: `${m.flyX}px`,
                       top: `${m.flyY}px`,
                       transform: `translate(-50%, -50%) scale(${m.flyScale})`,
+                      opacity: m.flyOpacity,
                       backgroundColor: palette.accent,
                       color: "#FFFFFF",
-                      borderRadius: "18px",
-                      padding: "8px 22px",
-                      boxShadow: "0 14px 32px rgba(230, 57, 40, 0.36)",
+                      borderRadius: "16px",
+                      padding: "6px 18px",
+                      boxShadow: "0 12px 26px rgba(230, 57, 40, 0.34)",
                     }}
                     className="flex items-center justify-center"
                   >
@@ -774,7 +1288,7 @@ export function KatexStage({
                       expr={m.displayFlyingToken}
                       notationMode={notationMode}
                       displayMode={false}
-                      fontSizePx={46}
+                      fontSizePx={32}
                       color="#FFFFFF"
                     />
                   </div>
@@ -836,6 +1350,8 @@ export function KatexStage({
                 const stepEnter = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - stepDelay) / 0.45)));
                 const ry = stageCenterY - 183 + idx * 165 + (1 - stepEnter) * 24;
                 const isLast = idx === (slide.steps?.length || 1) - 1;
+                const stepPulse = matchStepCue(step.note, step.expr, cueState);
+                const isSpokenActive = stepPulse > 0.16;
                 return (
                   <div
                     key={idx}
@@ -845,21 +1361,36 @@ export function KatexStage({
                       right: "88px",
                       top: `${ry}px`,
                       height: "136px",
-                      backgroundColor: palette.cardBg,
-                      border: `2px solid ${palette.cardBorder}`,
+                      backgroundColor: isSpokenActive ? palette.accentSoft : palette.cardBg,
+                      border: `${isSpokenActive ? 3.5 : 2}px solid ${isSpokenActive ? palette.accent : palette.cardBorder}`,
                       borderRadius: "28px",
                       opacity: stepEnter,
-                      padding: "0 36px",
+                      transform: `scale(${1 + 0.028 * stepPulse})`,
+                      boxShadow: isSpokenActive
+                        ? `0 12px 30px rgba(245, 158, 11, ${0.22 * stepPulse})`
+                        : undefined,
+                      padding: "10px 28px",
                     }}
-                    className="flex items-center justify-between gap-6"
+                    className="flex items-center justify-between gap-4 overflow-hidden"
                   >
-                    <div className="flex-1 flex items-center justify-center overflow-hidden">
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        bottom: 0,
+                        left: 0,
+                        width: "8px",
+                        backgroundColor: isLast || isSpokenActive ? palette.accent : palette.cardBorder,
+                      }}
+                    />
+                    <div className="flex-1 flex items-center justify-center overflow-hidden pl-2">
                       <KatexMath
                         expr={step.expr}
                         notationMode={notationMode}
                         accentColor={palette.accent}
-                        fontSizePx={42}
-                        maxWidthPx={410}
+                        fontSizePx={40}
+                        maxWidthPx={405}
+                        maxHeightPx={112}
                         color={isLast ? palette.accent : palette.ink}
                         displayMode={false}
                       />
@@ -867,14 +1398,28 @@ export function KatexStage({
                     <div
                       dir="rtl"
                       style={{
-                        fontSize: "30px",
+                        fontSize: "27px",
                         color: palette.muted,
                         fontFamily: "var(--font-sans)",
-                        maxWidth: "410px",
+                        maxWidth: "330px",
                       }}
-                      className="font-semibold text-right shrink-0"
+                      className="font-semibold text-right shrink-0 line-clamp-2 overflow-hidden"
                     >
                       {step.note}
+                    </div>
+                    <div
+                      style={{
+                        width: "48px",
+                        height: "48px",
+                        borderRadius: "14px",
+                        backgroundColor: isSpokenActive || isLast ? palette.accent : palette.accentSoft,
+                        color: isSpokenActive || isLast ? "#FFFFFF" : palette.accent,
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "24px",
+                      }}
+                      className="shrink-0 flex items-center justify-center font-extrabold"
+                    >
+                      {idx + 1}
                     </div>
                   </div>
                 );
@@ -903,83 +1448,101 @@ export function KatexStage({
             </>
           )}
 
-          {slide.layout === "radial_answer" && (
-            <>
-              <div
-                style={{
-                  position: "absolute",
-                  left: "80px",
-                  right: "80px",
-                  top: `${stageCenterY - 385}px`,
-                  height: "140px",
-                }}
-                className="flex items-center justify-center"
-              >
-                <KatexMath
-                  expr={slide.mainExpression}
-                  notationMode={notationMode}
-                  accentColor={palette.accent}
-                  fontSizePx={64}
-                  maxWidthPx={880}
-                  color={palette.muted}
-                />
-              </div>
+          {slide.layout === "radial_answer" && (() => {
+            const ansExpr = slide.secondaryExpression || slide.accentPart || slide.mainExpression;
+            const geom = computeOrbitalRingGeometry(ansExpr, stageCenterY, {
+              baseCyOffset: -20,
+              minInnerR: 225,
+              maxInnerR: 268,
+              baseFontPx: 132,
+            });
+            return (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: "80px",
+                    right: "80px",
+                    top: `${stageCenterY - 415}px`,
+                    height: "110px",
+                  }}
+                  className="flex items-center justify-center"
+                >
+                  <KatexMath
+                    expr={slide.mainExpression}
+                    notationMode={notationMode}
+                    accentColor={palette.accent}
+                    fontSizePx={60}
+                    maxWidthPx={880}
+                    color={palette.muted}
+                  />
+                </div>
 
-              <svg width="1080" height="1920" className="absolute inset-0">
-                <RadialTicksSvg
-                  cx={540}
-                  cy={stageCenterY - 20}
-                  innerR={225}
-                  outerR={275}
-                  count={24}
-                  rotationRad={slideElapsedSec * 0.35}
-                  color={palette.accent}
-                  opacity={0.85 * enter}
-                />
-              </svg>
+                <svg width="1080" height="1920" className="absolute inset-0">
+                  <circle
+                    cx={geom.cx}
+                    cy={geom.cy}
+                    r={geom.innerR - 14}
+                    fill={palette.cardBg}
+                    fillOpacity={0.65}
+                    stroke={palette.cardBorder}
+                    strokeWidth={2.5}
+                  />
+                  <RadialTicksSvg
+                    cx={geom.cx}
+                    cy={geom.cy}
+                    innerR={geom.innerR}
+                    outerR={geom.outerR}
+                    count={24}
+                    rotationRad={slideElapsedSec * 0.35}
+                    color={palette.accent}
+                    opacity={0.85 * enter}
+                  />
+                </svg>
 
-              <div
-                style={{
-                  position: "absolute",
-                  left: "80px",
-                  right: "80px",
-                  top: `${stageCenterY - 190}px`,
-                  height: "340px",
-                  transform: `scale(${0.82 + 0.18 * pop})`,
-                }}
-                className="flex items-center justify-center"
-              >
-                <KatexMath
-                  expr={slide.secondaryExpression || slide.accentPart || slide.mainExpression}
-                  notationMode={notationMode}
-                  accentPart={slide.accentPart || "."}
-                  accentColor={palette.accent}
-                  fontSizePx={136}
-                  maxWidthPx={860}
-                  color={palette.ink}
-                />
-              </div>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${geom.cx - geom.exprMaxWidthPx / 2}px`,
+                    width: `${geom.exprMaxWidthPx}px`,
+                    top: `${geom.cy - 150}px`,
+                    height: "300px",
+                    transform: `scale(${0.82 + 0.18 * pop})`,
+                  }}
+                  className="flex items-center justify-center"
+                >
+                  <KatexMath
+                    expr={ansExpr}
+                    notationMode={notationMode}
+                    accentPart={slide.accentPart || "."}
+                    accentColor={palette.accent}
+                    fontSizePx={geom.exprFontPx}
+                    maxWidthPx={geom.exprMaxWidthPx}
+                    color={palette.ink}
+                  />
+                </div>
 
-              <div
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  top: `${stageCenterY + 230}px`,
-                }}
-                className="flex justify-center"
-              >
-                <StagePill
-                  text={slide.badgeText || "الإجابة النهائية"}
-                  bgColor={palette.badgeBg}
-                  textColor={palette.badgeText}
-                  fontSize={36}
-                  notationMode={notationMode}
-                  accentColor={palette.accent}
-                />
-              </div>
-            </>
-          )}
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: `${Math.max(stageCenterY + 295, geom.cy + geom.outerR + 36)}px`,
+                  }}
+                  className="flex justify-center"
+                >
+                  <StagePill
+                    text={slide.badgeText || "الإجابة النهائية"}
+                    bgColor={palette.badgeBg}
+                    textColor={palette.badgeText}
+                    fontSize={36}
+                    notationMode={notationMode}
+                    accentColor={palette.accent}
+                  />
+                </div>
+              </>
+            );
+          })()}
 
           {slide.layout === "number_strip" && (
             <>
@@ -1081,6 +1644,12 @@ export function KatexStage({
             const pieX = 540;
             const pieY = stageCenterY - 120;
             const pieR = 205;
+            const numPulse = cueState.cues.numerator;
+            const denPulse = cueState.cues.denominator;
+            const pieScale =
+              1 +
+              0.022 * Math.sin(slideElapsedSec * 2.2) +
+              0.035 * Math.max(numPulse, denPulse, liveVoicePulse * 0.35);
             const endAngle = -Math.PI / 2 + animFill * Math.PI * 2;
             const largeArc = animFill > 0.5 ? 1 : 0;
             const wedgeEndX = pieX + Math.cos(endAngle) * (pieR - 3);
@@ -1089,36 +1658,58 @@ export function KatexStage({
             return (
               <>
                 <svg width="1080" height="1920" className="absolute inset-0">
-                  <circle
-                    cx={pieX}
-                    cy={pieY}
-                    r={pieR}
-                    fill={palette.cardBg}
-                    stroke={palette.cardBorder}
-                    strokeWidth={4}
-                  />
-                  {animFill >= 0.999 ? (
-                    <circle cx={pieX} cy={pieY} r={pieR - 3} fill={palette.accent} />
-                  ) : animFill > 0.001 ? (
-                    <path
-                      d={`M ${pieX} ${pieY} L ${pieX} ${pieY - (pieR - 3)} A ${pieR - 3} ${pieR - 3} 0 ${largeArc} 1 ${wedgeEndX} ${wedgeEndY} Z`}
-                      fill={palette.accent}
-                    />
-                  ) : null}
-                  {Array.from({ length: den }).map((_, i) => {
-                    const a = -Math.PI / 2 + (i / den) * Math.PI * 2;
-                    return (
-                      <line
-                        key={i}
-                        x1={pieX}
-                        y1={pieY}
-                        x2={pieX + Math.cos(a) * pieR}
-                        y2={pieY + Math.sin(a) * pieR}
-                        stroke={palette.bg}
-                        strokeWidth={6}
+                  <g transform={`translate(${pieX}, ${pieY}) scale(${pieScale}) translate(${-pieX}, ${-pieY})`}>
+                    {denPulse > 0.08 && (
+                      <circle
+                        cx={pieX}
+                        cy={pieY}
+                        r={pieR + 12 * denPulse}
+                        fill="none"
+                        stroke="#F59E0B"
+                        strokeWidth={10 * denPulse}
+                        opacity={0.45 * denPulse}
                       />
-                    );
-                  })}
+                    )}
+                    <circle
+                      cx={pieX}
+                      cy={pieY}
+                      r={pieR}
+                      fill={palette.cardBg}
+                      stroke={denPulse > 0.2 ? "#F59E0B" : palette.cardBorder}
+                      strokeWidth={4 + 4 * denPulse}
+                    />
+                    {animFill >= 0.999 ? (
+                      <circle cx={pieX} cy={pieY} r={pieR - 3} fill={palette.accent} />
+                    ) : animFill > 0.001 ? (
+                      <>
+                        {numPulse > 0.08 && (
+                          <path
+                            d={`M ${pieX} ${pieY} L ${pieX} ${pieY - (pieR + 10 * numPulse)} A ${pieR + 10 * numPulse} ${pieR + 10 * numPulse} 0 ${largeArc} 1 ${pieX + Math.cos(endAngle) * (pieR + 10 * numPulse)} ${pieY + Math.sin(endAngle) * (pieR + 10 * numPulse)} Z`}
+                            fill="#F59E0B"
+                            opacity={0.4 * numPulse}
+                          />
+                        )}
+                        <path
+                          d={`M ${pieX} ${pieY} L ${pieX} ${pieY - (pieR - 3)} A ${pieR - 3} ${pieR - 3} 0 ${largeArc} 1 ${wedgeEndX} ${wedgeEndY} Z`}
+                          fill={numPulse > 0.28 ? "#F59E0B" : palette.accent}
+                        />
+                      </>
+                    ) : null}
+                    {Array.from({ length: den }).map((_, i) => {
+                      const a = -Math.PI / 2 + (i / den) * Math.PI * 2;
+                      return (
+                        <line
+                          key={i}
+                          x1={pieX}
+                          y1={pieY}
+                          x2={pieX + Math.cos(a) * pieR}
+                          y2={pieY + Math.sin(a) * pieR}
+                          stroke={denPulse > 0.25 ? "#F59E0B" : palette.bg}
+                          strokeWidth={6 + 3 * denPulse}
+                        />
+                      );
+                    })}
+                  </g>
                 </svg>
 
                 <div
@@ -1501,71 +2092,382 @@ export function KatexStage({
             const cyPt = stageCenterY + 130;
             const drawP = easeOutCubic(Math.min(1, slideElapsedSec / 0.85));
 
-            const p1y = ay + (by - ay) * Math.min(1, drawP * 2);
-            const p2x = bx + (cxPt - bx) * Math.max(0, Math.min(1, (drawP - 0.35) / 0.4));
-            const p3 = Math.max(0, Math.min(1, (drawP - 0.65) / 0.35));
-            let polyPoints = `${ax},${ay} ${bx},${p1y}`;
-            if (drawP > 0.35) polyPoints += ` ${p2x},${by}`;
-            if (drawP > 0.65) polyPoints += ` ${cxPt + (ax - cxPt) * p3},${cyPt + (ay - cyPt) * p3}`;
+            const triCx = (ax + bx + cxPt) / 3;
+            const triCy = (ay + by + cyPt) / 3;
+            const roles = resolveTriangleSideRoles(vd.sideA, vd.sideB);
+            const sideAPulse = Math.max(cueState.cues[roles.sideARole], matchLabelCue(vd.sideA, cueState));
+            const sideBPulse = Math.max(cueState.cues[roles.sideBRole], matchLabelCue(vd.sideB, cueState));
+            const sideCPulse = Math.max(cueState.cues.hypotenuse, matchLabelCue(vd.sideC, cueState));
+            const anglePulse = cueState.cues.angle;
+            const rightAnglePulse = cueState.cues.rightAngle;
+            const circlePulse = Math.max(cueState.cues.circle, cueState.cues.hypotenuse * 0.45);
+            const vectorPulse = Math.max(cueState.cues.vector, sideAPulse * 0.65, sideBPulse * 0.65, sideCPulse * 0.65);
+
+            const maxCue = Math.max(sideAPulse, sideBPulse, sideCPulse, anglePulse, circlePulse);
+            const triScale = 1 + 0.024 * Math.sin(slideElapsedSec * 2.2) + 0.036 * Math.max(maxCue, liveVoicePulse * 0.4);
+
+            // Progressive edge endpoints
+            const p1t = Math.min(1, drawP * 2);
+            const p2t = Math.max(0, Math.min(1, (drawP - 0.3) / 0.4));
+            const p3t = Math.max(0, Math.min(1, (drawP - 0.6) / 0.4));
+
+            // Thales auxiliary circumcircle centered on hypotenuse midpoint
+            const hypMidX = (ax + cxPt) / 2;
+            const hypMidY = (ay + cyPt) / 2;
+            const hypR = Math.hypot(cxPt - ax, cyPt - ay) / 2;
+            const circDraw = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.14) / 0.35)));
+            const rodDraw = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.28) / 0.35)));
+
+            // Acute angle theta arc geometry
+            const thetaCx = roles.acuteVertex === "bottom_right" ? cxPt : ax;
+            const thetaCy = roles.acuteVertex === "bottom_right" ? cyPt : ay;
+            const thetaStartRad = roles.acuteVertex === "bottom_right" ? Math.PI : Math.PI / 2;
+            const thetaEndRad =
+              roles.acuteVertex === "bottom_right"
+                ? Math.atan2(ay - cyPt, ax - cxPt)
+                : Math.atan2(cyPt - ay, cxPt - ax);
+            const thetaR = 64 + 16 * anglePulse;
+            const tSx = thetaCx + thetaR * Math.cos(thetaStartRad);
+            const tSy = thetaCy + thetaR * Math.sin(thetaStartRad);
+            const tEx = thetaCx + thetaR * Math.cos(thetaEndRad);
+            const tEy = thetaCy + thetaR * Math.sin(thetaEndRad);
+            const thetaMid = (thetaStartRad + thetaEndRad) / 2;
+            const thetaSweep = roles.acuteVertex === "bottom_right" ? 1 : 0;
+
+            const glowColor = "#F59E0B";
+            const sideARoleLabel = roles.sideARole === "opposite" ? "المقابل" : "المجاور";
+            const sideBRoleLabel = roles.sideBRole === "opposite" ? "المقابل" : "المجاور";
+            const sideCRoleLabel = "الوتر";
+
+            // Helper to render each edge + glowing aura + elongating measurement rod
+            const renderSideEdge = (
+              key: string,
+              x1: number,
+              y1: number,
+              x2: number,
+              y2: number,
+              t: number,
+              pulse: number,
+              baseColor: string,
+              outNormalX: number,
+              outNormalY: number
+            ) => {
+              if (t <= 0.01) return null;
+              const dx = x2 - x1;
+              const dy = y2 - y1;
+              const len = Math.max(1, Math.hypot(dx, dy));
+              const ux = dx / len;
+              const uy = dy / len;
+              const ex = x1 + dx * t;
+              const ey = y1 + dy * t;
+              const extendPx = 18 * pulse;
+              const sxExt = x1 - ux * extendPx;
+              const syExt = y1 - uy * extendPx;
+              const exExt = ex + ux * extendPx;
+              const eyExt = ey + uy * extendPx;
+              const rodOffset = 18 + 10 * pulse;
+              const rx1 = sxExt + outNormalX * rodOffset;
+              const ry1 = syExt + outNormalY * rodOffset;
+              const rx2 = exExt + outNormalX * rodOffset;
+              const ry2 = eyExt + outNormalY * rodOffset;
+
+              const activeColor = pulse > 0.25 ? glowColor : baseColor;
+
+              return (
+                <g key={key}>
+                  {pulse > 0.05 && (
+                    <line
+                      x1={sxExt}
+                      y1={syExt}
+                      x2={exExt}
+                      y2={eyExt}
+                      stroke={glowColor}
+                      strokeWidth={14 + 20 * pulse}
+                      strokeLinecap="round"
+                      opacity={0.42 * pulse}
+                    />
+                  )}
+                  <line
+                    x1={pulse > 0.12 ? sxExt : x1}
+                    y1={pulse > 0.12 ? syExt : y1}
+                    x2={pulse > 0.12 ? exExt : ex}
+                    y2={pulse > 0.12 ? eyExt : ey}
+                    stroke={activeColor}
+                    strokeWidth={10 + 7 * pulse}
+                    strokeLinecap="round"
+                  />
+                  {pulse > 0.14 && t > 0.8 && (
+                    <g opacity={Math.min(1, pulse * 1.15)}>
+                      <line
+                        x1={rx1}
+                        y1={ry1}
+                        x2={rx2}
+                        y2={ry2}
+                        stroke={glowColor}
+                        strokeWidth={4}
+                        strokeDasharray="10 6"
+                        strokeLinecap="round"
+                      />
+                      <circle cx={rx1} cy={ry1} r={6} fill={glowColor} />
+                      <circle cx={rx2} cy={ry2} r={6} fill={glowColor} />
+                    </g>
+                  )}
+                </g>
+              );
+            };
+
+            const sideALabelStr = vd.sideA || "a";
+            const sideBLabelStr = vd.sideB || "b";
+            const sideCLabelStr = vd.sideC || "?";
 
             return (
               <>
                 <svg width="1080" height="1920" className="absolute inset-0">
-                  <polyline
-                    points={polyPoints}
-                    fill="none"
-                    stroke={palette.ink}
-                    strokeWidth={10}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <rect
-                    x={bx}
-                    y={by - 42}
-                    width={42}
-                    height={42}
-                    fill="none"
-                    stroke={palette.accent}
-                    strokeWidth={5}
-                  />
+                  <g transform={`translate(${triCx}, ${triCy}) scale(${triScale}) translate(${-triCx}, ${-triCy})`}>
+                    {/* Auxiliary Thales circumcircle ("ينضاف لو دائرة") */}
+                    {circDraw > 0.02 && (
+                      <g>
+                        {circlePulse > 0.08 && (
+                          <circle
+                            cx={hypMidX}
+                            cy={hypMidY}
+                            r={hypR}
+                            fill="none"
+                            stroke={glowColor}
+                            strokeWidth={12 * circlePulse}
+                            opacity={0.35 * circlePulse}
+                          />
+                        )}
+                        <circle
+                          cx={hypMidX}
+                          cy={hypMidY}
+                          r={hypR}
+                          fill={circlePulse > 0.15 ? glowColor : "none"}
+                          fillOpacity={circlePulse > 0.15 ? 0.07 * circlePulse : 0}
+                          stroke={circlePulse > 0.2 ? glowColor : palette.muted}
+                          strokeWidth={circlePulse > 0.2 ? 4.5 : 2.5}
+                          strokeDasharray={circDraw < 0.99 ? "1" : "12 9"}
+                          pathLength={circDraw < 0.99 ? 1 : undefined}
+                          strokeDashoffset={circDraw < 0.99 ? 1 - circDraw : undefined}
+                          opacity={0.26 + 0.62 * circlePulse}
+                        />
+                      </g>
+                    )}
+
+                    {/* Breathing translucent triangle interior */}
+                    {drawP > 0.7 && (
+                      <polygon
+                        points={`${ax},${ay} ${bx},${by} ${cxPt},${cyPt}`}
+                        fill={palette.accent}
+                        fillOpacity={0.08 + 0.08 * liveVoicePulse}
+                      />
+                    )}
+
+                    {/* Auxiliary radius/median rod from hypotenuse center to right angle ("ينضاف لو عود") */}
+                    {rodDraw > 0.02 && (
+                      <g opacity={0.35 + 0.65 * Math.max(vectorPulse, circlePulse)}>
+                        {vectorPulse > 0.15 && (
+                          <line
+                            x1={hypMidX}
+                            y1={hypMidY}
+                            x2={hypMidX + (bx - hypMidX) * rodDraw}
+                            y2={hypMidY + (by - hypMidY) * rodDraw}
+                            stroke={glowColor}
+                            strokeWidth={12 * vectorPulse}
+                            strokeLinecap="round"
+                            opacity={0.38 * vectorPulse}
+                          />
+                        )}
+                        <line
+                          x1={hypMidX}
+                          y1={hypMidY}
+                          x2={hypMidX + (bx - hypMidX) * rodDraw}
+                          y2={hypMidY + (by - hypMidY) * rodDraw}
+                          stroke={vectorPulse > 0.2 ? glowColor : palette.secondaryAccent}
+                          strokeWidth={3.5 + 3 * vectorPulse}
+                          strokeDasharray="10 7"
+                          strokeLinecap="round"
+                        />
+                        <circle cx={hypMidX} cy={hypMidY} r={6 + 3 * circlePulse} fill={palette.secondaryAccent} />
+                      </g>
+                    )}
+
+                    {/* Acute angle θ sector + arc */}
+                    {drawP > 0.45 && (
+                      <g>
+                        {anglePulse > 0.08 && (
+                          <path
+                            d={`M ${thetaCx} ${thetaCy} L ${tSx} ${tSy} A ${thetaR + 10} ${thetaR + 10} 0 0 ${thetaSweep} ${tEx} ${tEy} Z`}
+                            fill={glowColor}
+                            opacity={0.28 * anglePulse}
+                          />
+                        )}
+                        <path
+                          d={`M ${thetaCx} ${thetaCy} L ${tSx} ${tSy} A ${thetaR} ${thetaR} 0 0 ${thetaSweep} ${tEx} ${tEy} Z`}
+                          fill={anglePulse > 0.2 ? glowColor : palette.accent}
+                          fillOpacity={0.18 + 0.26 * anglePulse}
+                        />
+                        <path
+                          d={`M ${tSx} ${tSy} A ${thetaR} ${thetaR} 0 0 ${thetaSweep} ${tEx} ${tEy}`}
+                          fill="none"
+                          stroke={anglePulse > 0.2 ? glowColor : palette.accent}
+                          strokeWidth={4 + 4 * anglePulse}
+                          strokeLinecap="round"
+                        />
+                        <text
+                          x={thetaCx + (thetaR + 28) * Math.cos(thetaMid)}
+                          y={thetaCy + (thetaR + 28) * Math.sin(thetaMid) + 9}
+                          textAnchor="middle"
+                          fill={anglePulse > 0.2 ? glowColor : palette.accent}
+                          fontSize={anglePulse > 0.2 ? "36" : "28"}
+                          fontFamily="var(--font-mono)"
+                          fontWeight="800"
+                        >
+                          θ
+                        </text>
+                      </g>
+                    )}
+
+                    {/* Right-angle square marker */}
+                    <rect
+                      x={bx}
+                      y={by - 42}
+                      width={42}
+                      height={42}
+                      fill={rightAnglePulse > 0.15 ? glowColor : "none"}
+                      fillOpacity={rightAnglePulse > 0.15 ? 0.24 * rightAnglePulse : 0}
+                      stroke={rightAnglePulse > 0.2 ? glowColor : palette.accent}
+                      strokeWidth={5 + 4 * rightAnglePulse}
+                    />
+
+                    {/* Individual voice-synced glowing & elongating edges */}
+                    {renderSideEdge("sideA", ax, ay, bx, by, p1t, sideAPulse, palette.ink, -1, 0)}
+                    {renderSideEdge("sideB", bx, by, cxPt, cyPt, p2t, sideBPulse, palette.ink, 0, 1)}
+                    {renderSideEdge(
+                      "sideC",
+                      cxPt,
+                      cyPt,
+                      ax,
+                      ay,
+                      p3t,
+                      sideCPulse,
+                      palette.accent,
+                      0.62,
+                      -0.78
+                    )}
+                  </g>
                 </svg>
 
-                {/* Side Labels in KaTeX */}
+                {/* Side Labels in KaTeX with Voice-Synced Highlight Pill */}
                 <div
                   style={{
                     position: "absolute",
-                    left: `${bx - 125}px`,
-                    top: `${(ay + by) / 2 - 40}px`,
-                    width: "90px",
-                    height: "80px",
+                    left: `${bx - 165}px`,
+                    top: `${(ay + by) / 2 - 52}px`,
+                    width: "130px",
+                    minHeight: "94px",
+                    transform: `scale(${1 + 0.16 * sideAPulse})`,
+                    backgroundColor: sideAPulse > 0.18 ? "rgba(245, 158, 11, 0.16)" : "transparent",
+                    border: sideAPulse > 0.18 ? `2.5px solid ${glowColor}` : "2.5px solid transparent",
+                    borderRadius: "20px",
+                    transition: "transform 90ms ease-out",
                   }}
-                  className="flex items-center justify-center"
+                  className="flex flex-col items-center justify-center gap-0.5 px-1"
                 >
-                  <KatexMath expr={vd.sideA || "a"} notationMode={notationMode} fontSizePx={54} color={palette.ink} displayMode={false} />
+                  <KatexMath
+                    expr={sideALabelStr}
+                    notationMode={notationMode}
+                    fontSizePx={52}
+                    color={sideAPulse > 0.22 ? glowColor : palette.ink}
+                    displayMode={false}
+                  />
+                  {!/مقابل|مجاور/.test(sideALabelStr) && (
+                    <span
+                      dir="rtl"
+                      style={{
+                        fontSize: "20px",
+                        color: sideAPulse > 0.2 ? glowColor : palette.muted,
+                        fontFamily: "var(--font-sans)",
+                      }}
+                      className="font-extrabold"
+                    >
+                      {sideARoleLabel}
+                    </span>
+                  )}
                 </div>
+
                 <div
                   style={{
                     position: "absolute",
-                    left: `${(bx + cxPt) / 2 - 60}px`,
-                    top: `${by + 25}px`,
-                    width: "120px",
-                    height: "80px",
+                    left: `${(bx + cxPt) / 2 - 80}px`,
+                    top: `${by + 24}px`,
+                    width: "160px",
+                    minHeight: "94px",
+                    transform: `scale(${1 + 0.16 * sideBPulse})`,
+                    backgroundColor: sideBPulse > 0.18 ? "rgba(245, 158, 11, 0.16)" : "transparent",
+                    border: sideBPulse > 0.18 ? `2.5px solid ${glowColor}` : "2.5px solid transparent",
+                    borderRadius: "20px",
+                    transition: "transform 90ms ease-out",
                   }}
-                  className="flex items-center justify-center"
+                  className="flex flex-col items-center justify-center gap-0.5 px-1"
                 >
-                  <KatexMath expr={vd.sideB || "b"} notationMode={notationMode} fontSizePx={54} color={palette.ink} displayMode={false} />
+                  <KatexMath
+                    expr={sideBLabelStr}
+                    notationMode={notationMode}
+                    fontSizePx={52}
+                    color={sideBPulse > 0.22 ? glowColor : palette.ink}
+                    displayMode={false}
+                  />
+                  {!/مقابل|مجاور/.test(sideBLabelStr) && (
+                    <span
+                      dir="rtl"
+                      style={{
+                        fontSize: "20px",
+                        color: sideBPulse > 0.2 ? glowColor : palette.muted,
+                        fontFamily: "var(--font-sans)",
+                      }}
+                      className="font-extrabold"
+                    >
+                      {sideBRoleLabel}
+                    </span>
+                  )}
                 </div>
+
                 <div
                   style={{
                     position: "absolute",
                     left: `${(ax + cxPt) / 2 + 12}px`,
-                    top: `${(ay + cyPt) / 2 - 80}px`,
-                    width: "110px",
-                    height: "80px",
+                    top: `${(ay + cyPt) / 2 - 96}px`,
+                    width: "145px",
+                    minHeight: "94px",
+                    transform: `scale(${1 + 0.16 * sideCPulse})`,
+                    backgroundColor: sideCPulse > 0.18 ? "rgba(245, 158, 11, 0.18)" : "transparent",
+                    border: sideCPulse > 0.18 ? `2.5px solid ${glowColor}` : "2.5px solid transparent",
+                    borderRadius: "20px",
+                    transition: "transform 90ms ease-out",
                   }}
-                  className="flex items-center justify-center"
+                  className="flex flex-col items-center justify-center gap-0.5 px-1"
                 >
-                  <KatexMath expr={vd.sideC || "?"} notationMode={notationMode} fontSizePx={60} color={palette.accent} displayMode={false} />
+                  <KatexMath
+                    expr={sideCLabelStr}
+                    notationMode={notationMode}
+                    fontSizePx={56}
+                    color={sideCPulse > 0.22 ? glowColor : palette.accent}
+                    displayMode={false}
+                  />
+                  {!/وتر/.test(sideCLabelStr) && (
+                    <span
+                      dir="rtl"
+                      style={{
+                        fontSize: "20px",
+                        color: sideCPulse > 0.2 ? glowColor : palette.accent,
+                        fontFamily: "var(--font-sans)",
+                      }}
+                      className="font-extrabold"
+                    >
+                      {sideCRoleLabel}
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1573,8 +2475,8 @@ export function KatexStage({
                     position: "absolute",
                     left: "80px",
                     right: "80px",
-                    top: `${stageCenterY + 215}px`,
-                    height: "120px",
+                    top: `${stageCenterY + 230}px`,
+                    height: "115px",
                   }}
                   className="flex items-center justify-center"
                 >
@@ -1583,7 +2485,7 @@ export function KatexStage({
                     notationMode={notationMode}
                     accentPart={slide.accentPart}
                     accentColor={palette.accent}
-                    fontSizePx={66}
+                    fontSizePx={64}
                     maxWidthPx={900}
                     color={palette.ink}
                   />
@@ -1595,7 +2497,7 @@ export function KatexStage({
                       position: "absolute",
                       left: 0,
                       right: 0,
-                      top: `${stageCenterY + 345}px`,
+                      top: `${stageCenterY + 355}px`,
                     }}
                     className="flex justify-center"
                   >
@@ -1796,9 +2698,9 @@ export function KatexStage({
                           revealed && isMistake ? palette.accent : palette.cardBorder
                         }`,
                         borderRadius: "26px",
-                        padding: "0 34px",
+                        padding: "10px 32px",
                       }}
-                      className="flex items-center justify-between gap-5"
+                      className="flex items-center justify-between gap-5 overflow-hidden"
                     >
                       <div className="flex-1 flex items-center justify-center overflow-hidden">
                         <KatexMath
@@ -1808,7 +2710,8 @@ export function KatexStage({
                           crossOutPart={revealed && isMistake ? st.expr : undefined}
                           crossActive={revealed && isMistake}
                           fontSizePx={40}
-                          maxWidthPx={450}
+                          maxWidthPx={440}
+                          maxHeightPx={108}
                           color={revealed && isMistake ? palette.accent : palette.ink}
                           displayMode={false}
                         />
@@ -1821,7 +2724,7 @@ export function KatexStage({
                           fontFamily: "var(--font-sans)",
                           maxWidth: "350px",
                         }}
-                        className="font-bold text-right shrink-0"
+                        className="font-bold text-right shrink-0 line-clamp-2 overflow-hidden"
                       >
                         {revealed && isMistake ? "✗ هنا الخطأ!" : st.note}
                       </div>
@@ -1979,9 +2882,19 @@ export function KatexStage({
             const countdownSec = 3;
             const rem = Math.max(0, countdownSec - slideElapsedSec);
             const arcFrac = Math.min(1, slideElapsedSec / countdownSec);
-            const r = 56;
+            const r = 52;
             const circ = 2 * Math.PI * r;
-            const ringY = stageCenterY - 260;
+            const ringY = stageCenterY - 355;
+            const challengeAnswer = slide.visualData?.challengeAnswer?.trim() || "";
+            const showAnswer = Boolean(challengeAnswer && slideElapsedSec >= 3.05);
+            const answerPop = showAnswer ? easeOutBack(Math.min(1, (slideElapsedSec - 3.05) / 0.45)) : 1;
+            const useOrbital = isOrbitalRingCompatible(slide);
+            const geom = computeOrbitalRingGeometry(slide.mainExpression, stageCenterY, {
+              baseCyOffset: -65,
+              minInnerR: 205,
+              maxInnerR: 245,
+              baseFontPx: 102,
+            });
 
             return (
               <>
@@ -2006,26 +2919,46 @@ export function KatexStage({
                     strokeDashoffset={circ * arcFrac}
                     transform={`rotate(-90 540 ${ringY})`}
                   />
-                  <RadialTicksSvg
-                    cx={540}
-                    cy={stageCenterY - 20}
-                    innerR={230}
-                    outerR={280}
-                    count={28}
-                    rotationRad={slideElapsedSec * 0.4}
-                    color={palette.accent}
-                    opacity={0.5 * enter}
-                  />
+                  {useOrbital ? (
+                    <RadialTicksSvg
+                      cx={geom.cx}
+                      cy={geom.cy}
+                      innerR={geom.innerR}
+                      outerR={geom.outerR}
+                      count={28}
+                      rotationRad={slideElapsedSec * 0.4}
+                      color={palette.accent}
+                      opacity={0.55 * enter}
+                    />
+                  ) : (
+                    <g opacity={enter}>
+                      <rect
+                        x={90}
+                        y={stageCenterY - 235}
+                        width={900}
+                        height={295}
+                        rx={34}
+                        fill={palette.cardBg}
+                        fillOpacity={0.75}
+                        stroke={palette.cardBorder}
+                        strokeWidth={2.5}
+                      />
+                      <g stroke={palette.accent} strokeWidth={7} strokeLinecap="round" fill="none">
+                        <polyline points={`90,${stageCenterY - 185} 90,${stageCenterY - 235} 145,${stageCenterY - 235}`} />
+                        <polyline points={`935,${stageCenterY + 60} 990,${stageCenterY + 60} 990,${stageCenterY + 10}`} />
+                      </g>
+                    </g>
+                  )}
                 </svg>
 
                 <div
                   style={{
                     position: "absolute",
-                    left: "484px",
-                    top: `${ringY - 56}px`,
-                    width: "112px",
-                    height: "112px",
-                    fontSize: "44px",
+                    left: "488px",
+                    top: `${ringY - 52}px`,
+                    width: "104px",
+                    height: "104px",
+                    fontSize: "42px",
                     color: palette.ink,
                     fontFamily: "var(--font-mono)",
                   }}
@@ -2037,10 +2970,10 @@ export function KatexStage({
                 <div
                   style={{
                     position: "absolute",
-                    left: "80px",
-                    right: "80px",
-                    top: `${stageCenterY - 190}px`,
-                    height: "340px",
+                    left: useOrbital ? `${geom.cx - geom.exprMaxWidthPx / 2}px` : "110px",
+                    width: useOrbital ? `${geom.exprMaxWidthPx}px` : "860px",
+                    top: useOrbital ? `${geom.cy - 140}px` : `${stageCenterY - 215}px`,
+                    height: "260px",
                     transform: `scale(${0.9 + 0.1 * pop})`,
                   }}
                   className="flex items-center justify-center"
@@ -2050,8 +2983,8 @@ export function KatexStage({
                     notationMode={notationMode}
                     accentPart={slide.accentPart || "?"}
                     accentColor={palette.accent}
-                    fontSizePx={110}
-                    maxWidthPx={900}
+                    fontSizePx={useOrbital ? geom.exprFontPx : 102}
+                    maxWidthPx={useOrbital ? geom.exprMaxWidthPx : 820}
                     color={palette.ink}
                   />
                 </div>
@@ -2062,8 +2995,8 @@ export function KatexStage({
                       position: "absolute",
                       left: "80px",
                       right: "80px",
-                      top: `${stageCenterY + 135}px`,
-                      height: "110px",
+                      top: `${useOrbital ? geom.cy + geom.outerR + 28 : stageCenterY + 95}px`,
+                      height: "100px",
                     }}
                     className="flex items-center justify-center"
                   >
@@ -2072,7 +3005,7 @@ export function KatexStage({
                       notationMode={notationMode}
                       accentColor={palette.accent}
                       fontSizePx={42}
-                      maxWidthPx={880}
+                      maxWidthPx={860}
                       color={palette.muted}
                     />
                   </div>
@@ -2083,17 +3016,22 @@ export function KatexStage({
                     position: "absolute",
                     left: 0,
                     right: 0,
-                    top: `${stageCenterY + 285}px`,
+                    top: `${useOrbital ? Math.max(stageCenterY + 305, geom.cy + geom.outerR + 135) : stageCenterY + 255}px`,
+                    transform: showAnswer ? `scale(${0.82 + 0.18 * answerPop})` : undefined,
                   }}
                   className="flex justify-center"
                 >
                   <StagePill
-                    text={slide.badgeText || "اكتب الإجابة بالتعليقات"}
-                    bgColor={palette.badgeBg}
-                    textColor={palette.badgeText}
+                    text={
+                      showAnswer
+                        ? `الإجابة: ${challengeAnswer}`
+                        : slide.badgeText || "اكتب الإجابة بالتعليقات"
+                    }
+                    bgColor={showAnswer ? palette.accent : palette.badgeBg}
+                    textColor={showAnswer ? "#FFFFFF" : palette.badgeText}
                     fontSize={36}
                     notationMode={notationMode}
-                    accentColor={palette.accent}
+                    accentColor={showAnswer ? "#FFFFFF" : palette.accent}
                   />
                 </div>
               </>
@@ -2110,6 +3048,13 @@ export function KatexStage({
               return palette.accent;
             };
             const clipId = `diag-board-clip-${slide.id}`;
+            const boardCx = board.x + board.w / 2;
+            const boardCy = board.y + board.h / 2;
+            const diagBreath =
+              1 +
+              0.015 * Math.sin(slideElapsedSec * 2.2) +
+              0.02 * Math.max(cueState.activeCue ? cueState.activeCue.strength : 0, liveVoicePulse * 0.45);
+            const glowColor = "#F59E0B";
 
             return (
               <>
@@ -2121,8 +3066,13 @@ export function KatexStage({
                     width: `${board.w}px`,
                     height: `${board.h}px`,
                     backgroundColor: palette.cardBg,
-                    border: `2.5px solid ${palette.cardBorder}`,
+                    border: `${cueState.activeCue ? 3.5 : 2.5}px solid ${
+                      cueState.activeCue ? palette.accent : palette.cardBorder
+                    }`,
                     borderRadius: "28px",
+                    boxShadow: cueState.activeCue
+                      ? `0 0 34px rgba(245, 158, 11, ${0.22 * cueState.activeCue.strength})`
+                      : undefined,
                   }}
                 />
 
@@ -2230,291 +3180,436 @@ export function KatexStage({
                       </g>
                     )}
 
-                    {/* Animated Function Curves & Tracer Dots */}
-                    {frame.curves.map((curve, cIdx) => {
-                      const col = resolveDiagramColor(curve.color);
-                      return (
-                        <g key={`curve-${cIdx}`}>
-                          {curve.segments.map((seg, sIdx) => {
-                            const d = seg
-                              .map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-                              .join(" ");
-                            return (
-                              <path
-                                key={sIdx}
-                                d={d}
-                                fill="none"
-                                stroke={col}
-                                strokeWidth={5.5}
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
-                            );
-                          })}
+                    {/* Living breathing container for curves & geometric shapes */}
+                    <g transform={`translate(${boardCx}, ${boardCy}) scale(${diagBreath}) translate(${-boardCx}, ${-boardCy})`}>
+                      {/* Animated Function Curves, Integral Shading, Tangents & Tracer Dots */}
+                      {frame.curves.map((curve, cIdx) => {
+                        const col = resolveDiagramColor(curve.color);
+                        const curvePulse = Math.max(
+                          matchLabelCue(curve.label, cueState),
+                          curve.tangent ? cueState.cues.tangent : 0,
+                          curve.areaPolygon ? cueState.cues.area : 0
+                        );
+                        const activeCol = curvePulse > 0.25 ? glowColor : col;
+                        const areaPulse = cueState.cues.area;
+                        const tangentPulse = cueState.cues.tangent;
 
-                          {curve.label && curve.labelPos && (
-                            <g>
-                              <rect
-                                x={curve.labelPos.x - 56}
-                                y={curve.labelPos.y - 18}
-                                width={112}
-                                height={32}
-                                rx={10}
-                                fill={palette.cardBg}
-                                fillOpacity={0.9}
-                                stroke={col}
-                                strokeWidth={2}
+                        return (
+                          <g key={`curve-${cIdx}`}>
+                            {curve.areaPolygon && curve.areaPolygon.length >= 4 && (
+                              <polygon
+                                points={curve.areaPolygon
+                                  .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+                                  .join(" ")}
+                                fill={areaPulse > 0.2 ? glowColor : col}
+                                fillOpacity={0.22 + 0.22 * areaPulse}
                               />
-                              <text
-                                x={curve.labelPos.x}
-                                y={curve.labelPos.y + 5}
-                                textAnchor="middle"
-                                fill={col}
-                                fontSize="22"
-                                fontFamily="var(--font-mono)"
-                                fontWeight="700"
-                              >
-                                {curve.label}
-                              </text>
-                            </g>
-                          )}
+                            )}
 
-                          {curve.dot && (() => {
-                            const d = curve.dot;
-                            const pillX = Math.max(board.x + 84, Math.min(board.x + board.w - 84, d.x));
-                            const pillY = d.y - 34 < board.y + 24 ? d.y + 34 : d.y - 34;
-                            return (
+                            {curve.segments.map((seg, sIdx) => {
+                              const d = seg
+                                .map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+                                .join(" ");
+                              return (
+                                <g key={sIdx}>
+                                  {curvePulse > 0.06 && (
+                                    <path
+                                      d={d}
+                                      fill="none"
+                                      stroke={glowColor}
+                                      strokeWidth={14 + 12 * curvePulse}
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      opacity={0.34 * curvePulse}
+                                    />
+                                  )}
+                                  <path
+                                    d={d}
+                                    fill="none"
+                                    stroke={activeCol}
+                                    strokeWidth={5.5 + 4 * curvePulse}
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </g>
+                              );
+                            })}
+
+                            {curve.tangent && (
                               <g>
+                                {tangentPulse > 0.08 && (
+                                  <line
+                                    x1={curve.tangent.x1}
+                                    y1={curve.tangent.y1}
+                                    x2={curve.tangent.x2}
+                                    y2={curve.tangent.y2}
+                                    stroke={glowColor}
+                                    strokeWidth={12 * tangentPulse}
+                                    strokeLinecap="round"
+                                    opacity={0.35 * tangentPulse}
+                                  />
+                                )}
                                 <line
-                                  x1={d.x}
-                                  y1={d.y}
-                                  x2={d.x}
-                                  y2={d.axisY}
-                                  stroke={col}
-                                  strokeWidth={2}
-                                  strokeDasharray="8 6"
-                                  opacity={0.6}
+                                  x1={curve.tangent.x1}
+                                  y1={curve.tangent.y1}
+                                  x2={curve.tangent.x2}
+                                  y2={curve.tangent.y2}
+                                  stroke={tangentPulse > 0.2 ? glowColor : palette.ink}
+                                  strokeWidth={3.5 + 3.5 * tangentPulse}
+                                  strokeDasharray="10 6"
+                                  strokeLinecap="round"
                                 />
-                                <line
-                                  x1={d.x}
-                                  y1={d.y}
-                                  x2={d.axisX}
-                                  y2={d.y}
-                                  stroke={col}
-                                  strokeWidth={2}
-                                  strokeDasharray="8 6"
-                                  opacity={0.6}
-                                />
-                                <circle cx={d.x} cy={d.y} r={16} fill={col} opacity={0.22} />
-                                <circle cx={d.x} cy={d.y} r={8.5} fill={col} />
-                                <circle cx={d.x} cy={d.y} r={3.5} fill="#FFFFFF" />
                                 <rect
-                                  x={pillX - 66}
-                                  y={pillY - 17}
-                                  width={132}
+                                  x={board.x + 18}
+                                  y={board.y + 18 + cIdx * 42}
+                                  width={144}
                                   height={34}
-                                  rx={17}
-                                  fill={col}
+                                  rx={12}
+                                  fill={tangentPulse > 0.2 ? glowColor : palette.ink}
+                                  fillOpacity={0.92}
                                 />
                                 <text
-                                  x={pillX}
-                                  y={pillY + 6}
+                                  x={board.x + 90}
+                                  y={board.y + 41 + cIdx * 42}
                                   textAnchor="middle"
-                                  fill="#FFFFFF"
+                                  fill={palette.bg}
                                   fontSize="20"
                                   fontFamily="var(--font-mono)"
                                   fontWeight="700"
                                 >
-                                  ({d.mathX}, {d.mathY})
+                                  m = {curve.tangent.slope}
                                 </text>
                               </g>
-                            );
-                          })()}
-                        </g>
-                      );
-                    })}
-
-                    {/* Animated Geometric Shapes */}
-                    {frame.shapes.map((sh, idx) => {
-                      if (sh.alpha <= 0.01) return null;
-                      const col = resolveDiagramColor(sh.color);
-                      const dashAttr = sh.dashed ? "10 8" : undefined;
-                      let labelPos: { x: number; y: number } | null = null;
-
-                      let shapeEl: React.ReactNode = null;
-                      if (sh.kind === "line" || sh.kind === "arrow") {
-                        const ex = sh.px + (sh.px2 - sh.px) * sh.drawFraction;
-                        const ey = sh.py + (sh.py2 - sh.py) * sh.drawFraction;
-                        const angle = Math.atan2(sh.py2 - sh.py, sh.px2 - sh.px);
-                        const headLen = 18;
-                        const ax1 = ex - headLen * Math.cos(angle - Math.PI / 6);
-                        const ay1 = ey - headLen * Math.sin(angle - Math.PI / 6);
-                        const ax2 = ex - headLen * Math.cos(angle + Math.PI / 6);
-                        const ay2 = ey - headLen * Math.sin(angle + Math.PI / 6);
-                        labelPos = { x: (sh.px + ex) / 2, y: (sh.py + ey) / 2 - 18 };
-                        shapeEl = (
-                          <g>
-                            <line
-                              x1={sh.px}
-                              y1={sh.py}
-                              x2={ex}
-                              y2={ey}
-                              stroke={col}
-                              strokeWidth={5}
-                              strokeLinecap="round"
-                              strokeDasharray={dashAttr}
-                            />
-                            {sh.kind === "arrow" && sh.drawFraction > 0.12 && (
-                              <path
-                                d={`M ${ax1.toFixed(1)} ${ay1.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)} L ${ax2.toFixed(1)} ${ay2.toFixed(1)}`}
-                                fill="none"
-                                stroke={col}
-                                strokeWidth={5}
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
                             )}
+
+                            {curve.label && curve.labelPos && (() => {
+                              const lblW = Math.max(112, Math.min(260, curve.label.length * 15 + 30));
+                              const lx = Math.max(board.x + lblW / 2 + 10, Math.min(board.x + board.w - lblW / 2 - 10, curve.labelPos.x));
+                              const ly = Math.max(board.y + 28, Math.min(board.y + board.h - 28, curve.labelPos.y));
+                              return (
+                                <g transform={`translate(${lx}, ${ly}) scale(${1 + 0.14 * curvePulse}) translate(${-lx}, ${-ly})`}>
+                                  <rect
+                                    x={lx - lblW / 2}
+                                    y={ly - 18}
+                                    width={lblW}
+                                    height={34}
+                                    rx={10}
+                                    fill={curvePulse > 0.25 ? activeCol : palette.cardBg}
+                                    fillOpacity={0.94}
+                                    stroke={activeCol}
+                                    strokeWidth={2 + 1.5 * curvePulse}
+                                  />
+                                  <text
+                                    x={lx}
+                                    y={ly + 5}
+                                    textAnchor="middle"
+                                    fill={curvePulse > 0.25 ? "#FFFFFF" : activeCol}
+                                    fontSize="21"
+                                    fontFamily="var(--font-mono)"
+                                    fontWeight="700"
+                                  >
+                                    {curve.label}
+                                  </text>
+                                </g>
+                              );
+                            })()}
+
+                            {curve.dot && (() => {
+                              const d = curve.dot;
+                              const pillX = Math.max(board.x + 84, Math.min(board.x + board.w - 84, d.x));
+                              const pillY = d.y - 34 < board.y + 24 ? d.y + 34 : d.y - 34;
+                              return (
+                                <g>
+                                  <line
+                                    x1={d.x}
+                                    y1={d.y}
+                                    x2={d.x}
+                                    y2={d.axisY}
+                                    stroke={col}
+                                    strokeWidth={2}
+                                    strokeDasharray="8 6"
+                                    opacity={0.6}
+                                  />
+                                  <line
+                                    x1={d.x}
+                                    y1={d.y}
+                                    x2={d.axisX}
+                                    y2={d.y}
+                                    stroke={col}
+                                    strokeWidth={2}
+                                    strokeDasharray="8 6"
+                                    opacity={0.6}
+                                  />
+                                  <circle cx={d.x} cy={d.y} r={16 + 6 * liveVoicePulse} fill={col} opacity={0.22 + 0.15 * liveVoicePulse} />
+                                  <circle cx={d.x} cy={d.y} r={8.5} fill={col} />
+                                  <circle cx={d.x} cy={d.y} r={3.5} fill="#FFFFFF" />
+                                  <rect
+                                    x={pillX - 66}
+                                    y={pillY - 17}
+                                    width={132}
+                                    height={34}
+                                    rx={17}
+                                    fill={col}
+                                  />
+                                  <text
+                                    x={pillX}
+                                    y={pillY + 6}
+                                    textAnchor="middle"
+                                    fill="#FFFFFF"
+                                    fontSize="20"
+                                    fontFamily="var(--font-mono)"
+                                    fontWeight="700"
+                                  >
+                                    ({d.mathX}, {d.mathY})
+                                  </text>
+                                </g>
+                              );
+                            })()}
                           </g>
                         );
-                      } else if (sh.kind === "circle") {
-                        labelPos = { x: sh.px, y: sh.py - sh.ry - 16 };
-                        shapeEl = (
-                          <g>
-                            {sh.fill && (
+                      })}
+
+                      {/* Animated Geometric Shapes with Voice-Synced Highlight, Glow & Elongation */}
+                      {frame.shapes.map((sh, idx) => {
+                        if (sh.alpha <= 0.01) return null;
+                        const col = resolveDiagramColor(sh.color);
+                        const shapePulse = Math.max(
+                          matchLabelCue(sh.label, cueState),
+                          sh.kind === "circle" ? cueState.cues.circle * 0.85 : 0,
+                          sh.kind === "arc" ? cueState.cues.angle * 0.85 : 0,
+                          sh.kind === "arrow" ? cueState.cues.vector * 0.8 : 0
+                        );
+                        const activeCol = shapePulse > 0.25 ? glowColor : col;
+                        const dashAttr = sh.dashed ? "10 8" : undefined;
+                        let labelPos: { x: number; y: number } | null = null;
+
+                        let shapeEl: React.ReactNode = null;
+                        if (sh.kind === "line" || sh.kind === "arrow") {
+                          const rawEx = sh.px + (sh.px2 - sh.px) * sh.drawFraction;
+                          const rawEy = sh.py + (sh.py2 - sh.py) * sh.drawFraction;
+                          const angle = Math.atan2(sh.py2 - sh.py, sh.px2 - sh.px);
+                          const ext = 16 * shapePulse * sh.drawFraction;
+                          const sxExt = sh.px - Math.cos(angle) * ext * 0.45;
+                          const syExt = sh.py - Math.sin(angle) * ext * 0.45;
+                          const ex = rawEx + Math.cos(angle) * ext;
+                          const ey = rawEy + Math.sin(angle) * ext;
+                          const headLen = 18 + 6 * shapePulse;
+                          const ax1 = ex - headLen * Math.cos(angle - Math.PI / 6);
+                          const ay1 = ey - headLen * Math.sin(angle - Math.PI / 6);
+                          const ax2 = ex - headLen * Math.cos(angle + Math.PI / 6);
+                          const ay2 = ey - headLen * Math.sin(angle + Math.PI / 6);
+                          labelPos = { x: (sxExt + ex) / 2, y: (syExt + ey) / 2 - 18 };
+                          shapeEl = (
+                            <g>
+                              {shapePulse > 0.05 && (
+                                <line
+                                  x1={sxExt}
+                                  y1={syExt}
+                                  x2={ex}
+                                  y2={ey}
+                                  stroke={glowColor}
+                                  strokeWidth={14 + 14 * shapePulse}
+                                  strokeLinecap="round"
+                                  opacity={0.38 * shapePulse}
+                                />
+                              )}
+                              <line
+                                x1={sxExt}
+                                y1={syExt}
+                                x2={ex}
+                                y2={ey}
+                                stroke={activeCol}
+                                strokeWidth={5 + 5.5 * shapePulse}
+                                strokeLinecap="round"
+                                strokeDasharray={dashAttr}
+                              />
+                              {sh.kind === "arrow" && sh.drawFraction > 0.12 && (
+                                <path
+                                  d={`M ${ax1.toFixed(1)} ${ay1.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)} L ${ax2.toFixed(1)} ${ay2.toFixed(1)}`}
+                                  fill="none"
+                                  stroke={activeCol}
+                                  strokeWidth={5 + 4 * shapePulse}
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              )}
+                            </g>
+                          );
+                        } else if (sh.kind === "circle") {
+                          const rxCur = sh.rx + 8 * shapePulse;
+                          const ryCur = sh.ry + 8 * shapePulse;
+                          labelPos = { x: sh.px, y: sh.py - ryCur - 16 };
+                          shapeEl = (
+                            <g>
+                              {shapePulse > 0.05 && (
+                                <ellipse
+                                  cx={sh.px}
+                                  cy={sh.py}
+                                  rx={rxCur}
+                                  ry={ryCur}
+                                  fill="none"
+                                  stroke={glowColor}
+                                  strokeWidth={14 * shapePulse}
+                                  opacity={0.35 * shapePulse}
+                                />
+                              )}
+                              {(sh.fill || shapePulse > 0.25) && (
+                                <ellipse
+                                  cx={sh.px}
+                                  cy={sh.py}
+                                  rx={rxCur}
+                                  ry={ryCur}
+                                  fill={activeCol}
+                                  fillOpacity={(sh.fill ? sh.fillOpacity : 0.08) * sh.drawFraction + 0.12 * shapePulse}
+                                />
+                              )}
                               <ellipse
                                 cx={sh.px}
                                 cy={sh.py}
-                                rx={sh.rx}
-                                ry={sh.ry}
-                                fill={col}
-                                fillOpacity={sh.fillOpacity * sh.drawFraction}
+                                rx={rxCur}
+                                ry={ryCur}
+                                fill="none"
+                                stroke={activeCol}
+                                strokeWidth={4.5 + 4 * shapePulse}
+                                strokeDasharray={sh.drawFraction < 0.999 ? "1" : dashAttr}
+                                pathLength={sh.drawFraction < 0.999 ? 1 : undefined}
+                                strokeDashoffset={sh.drawFraction < 0.999 ? 1 - sh.drawFraction : undefined}
                               />
-                            )}
-                            <ellipse
-                              cx={sh.px}
-                              cy={sh.py}
-                              rx={sh.rx}
-                              ry={sh.ry}
-                              fill="none"
-                              stroke={col}
-                              strokeWidth={4.5}
+                            </g>
+                          );
+                        } else if (sh.kind === "arc") {
+                          const rxCur = sh.rx + 10 * shapePulse;
+                          const ryCur = sh.ry + 10 * shapePulse;
+                          const sx = sh.px + rxCur * Math.cos(sh.startAngleRad);
+                          const sy = sh.py + ryCur * Math.sin(sh.startAngleRad);
+                          const ex = sh.px + rxCur * Math.cos(sh.endAngleRad);
+                          const ey = sh.py + ryCur * Math.sin(sh.endAngleRad);
+                          const deltaRad = sh.startAngleRad - sh.endAngleRad;
+                          const largeArc = Math.abs(deltaRad) > Math.PI ? 1 : 0;
+                          const sweep = deltaRad >= 0 ? 0 : 1;
+                          const midAngle = (sh.startAngleRad + sh.endAngleRad) / 2;
+                          labelPos = {
+                            x: sh.px + (rxCur + 28) * Math.cos(midAngle),
+                            y: sh.py + (ryCur + 28) * Math.sin(midAngle),
+                          };
+                          const arcPath = `M ${sx.toFixed(1)} ${sy.toFixed(1)} A ${rxCur.toFixed(1)} ${ryCur.toFixed(1)} 0 ${largeArc} ${sweep} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+                          const sectorPath = `M ${sh.px.toFixed(1)} ${sh.py.toFixed(1)} L ${sx.toFixed(1)} ${sy.toFixed(1)} A ${rxCur.toFixed(1)} ${ryCur.toFixed(1)} 0 ${largeArc} ${sweep} ${ex.toFixed(1)} ${ey.toFixed(1)} Z`;
+                          shapeEl = (
+                            <g>
+                              {shapePulse > 0.05 && (
+                                <path
+                                  d={arcPath}
+                                  fill="none"
+                                  stroke={glowColor}
+                                  strokeWidth={14 * shapePulse}
+                                  strokeLinecap="round"
+                                  opacity={0.38 * shapePulse}
+                                />
+                              )}
+                              {sh.fill && (
+                                <path
+                                  d={sectorPath}
+                                  fill={activeCol}
+                                  fillOpacity={sh.fillOpacity + 0.24 * shapePulse}
+                                />
+                              )}
+                              <path
+                                d={arcPath}
+                                fill="none"
+                                stroke={activeCol}
+                                strokeWidth={4.5 + 4 * shapePulse}
+                                strokeLinecap="round"
+                                strokeDasharray={dashAttr}
+                              />
+                            </g>
+                          );
+                        } else if (sh.kind === "rect") {
+                          const rotDeg = (sh.rotationRad * 180) / Math.PI;
+                          labelPos = { x: sh.px, y: sh.py };
+                          shapeEl = (
+                            <rect
+                              x={sh.px - sh.widthPx / 2}
+                              y={sh.py - sh.heightPx / 2}
+                              width={sh.widthPx}
+                              height={sh.heightPx}
+                              rx={10}
+                              fill={sh.fill ? activeCol : "none"}
+                              fillOpacity={sh.fill ? sh.fillOpacity + 0.14 * shapePulse : 0}
+                              stroke={activeCol}
+                              strokeWidth={4.5 + 3.5 * shapePulse}
+                              strokeDasharray={dashAttr}
+                              transform={`rotate(${rotDeg} ${sh.px} ${sh.py})`}
+                            />
+                          );
+                        } else if (sh.kind === "polygon" && sh.pointsPx.length >= 2) {
+                          const ptsAttr = sh.pointsPx.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+                          const cxPoly = sh.pointsPx.reduce((s, p) => s + p.x, 0) / sh.pointsPx.length;
+                          const cyPoly = sh.pointsPx.reduce((s, p) => s + p.y, 0) / sh.pointsPx.length;
+                          labelPos = { x: cxPoly, y: cyPoly };
+                          shapeEl = (
+                            <polygon
+                              points={ptsAttr}
+                              fill={sh.fill ? activeCol : "none"}
+                              fillOpacity={sh.fill ? (sh.fillOpacity + 0.12 * liveVoicePulse) * sh.drawFraction : 0}
+                              stroke={activeCol}
+                              strokeWidth={4.5 + 3 * shapePulse}
+                              strokeLinejoin="round"
                               strokeDasharray={sh.drawFraction < 0.999 ? "1" : dashAttr}
                               pathLength={sh.drawFraction < 0.999 ? 1 : undefined}
                               strokeDashoffset={sh.drawFraction < 0.999 ? 1 - sh.drawFraction : undefined}
                             />
-                          </g>
-                        );
-                      } else if (sh.kind === "arc") {
-                        const sx = sh.px + sh.rx * Math.cos(sh.startAngleRad);
-                        const sy = sh.py + sh.ry * Math.sin(sh.startAngleRad);
-                        const ex = sh.px + sh.rx * Math.cos(sh.endAngleRad);
-                        const ey = sh.py + sh.ry * Math.sin(sh.endAngleRad);
-                        const deltaRad = sh.startAngleRad - sh.endAngleRad;
-                        const largeArc = Math.abs(deltaRad) > Math.PI ? 1 : 0;
-                        const sweep = deltaRad >= 0 ? 0 : 1;
-                        const midAngle = (sh.startAngleRad + sh.endAngleRad) / 2;
-                        labelPos = {
-                          x: sh.px + (sh.rx + 28) * Math.cos(midAngle),
-                          y: sh.py + (sh.ry + 28) * Math.sin(midAngle),
-                        };
-                        const arcPath = `M ${sx.toFixed(1)} ${sy.toFixed(1)} A ${sh.rx.toFixed(1)} ${sh.ry.toFixed(1)} 0 ${largeArc} ${sweep} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
-                        const sectorPath = `M ${sh.px.toFixed(1)} ${sh.py.toFixed(1)} L ${sx.toFixed(1)} ${sy.toFixed(1)} A ${sh.rx.toFixed(1)} ${sh.ry.toFixed(1)} 0 ${largeArc} ${sweep} ${ex.toFixed(1)} ${ey.toFixed(1)} Z`;
-                        shapeEl = (
-                          <g>
-                            {sh.fill && (
-                              <path
-                                d={sectorPath}
-                                fill={col}
-                                fillOpacity={sh.fillOpacity}
-                              />
-                            )}
-                            <path
-                              d={arcPath}
-                              fill="none"
-                              stroke={col}
-                              strokeWidth={4.5}
-                              strokeLinecap="round"
-                              strokeDasharray={dashAttr}
-                            />
-                          </g>
-                        );
-                      } else if (sh.kind === "rect") {
-                        const rotDeg = (sh.rotationRad * 180) / Math.PI;
-                        labelPos = { x: sh.px, y: sh.py };
-                        shapeEl = (
-                          <rect
-                            x={sh.px - sh.widthPx / 2}
-                            y={sh.py - sh.heightPx / 2}
-                            width={sh.widthPx}
-                            height={sh.heightPx}
-                            rx={10}
-                            fill={sh.fill ? col : "none"}
-                            fillOpacity={sh.fill ? sh.fillOpacity : 0}
-                            stroke={col}
-                            strokeWidth={4.5}
-                            strokeDasharray={dashAttr}
-                            transform={`rotate(${rotDeg} ${sh.px} ${sh.py})`}
-                          />
-                        );
-                      } else if (sh.kind === "polygon" && sh.pointsPx.length >= 2) {
-                        const ptsAttr = sh.pointsPx.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-                        const cxPoly = sh.pointsPx.reduce((s, p) => s + p.x, 0) / sh.pointsPx.length;
-                        const cyPoly = sh.pointsPx.reduce((s, p) => s + p.y, 0) / sh.pointsPx.length;
-                        labelPos = { x: cxPoly, y: cyPoly };
-                        shapeEl = (
-                          <polygon
-                            points={ptsAttr}
-                            fill={sh.fill ? col : "none"}
-                            fillOpacity={sh.fill ? sh.fillOpacity * sh.drawFraction : 0}
-                            stroke={col}
-                            strokeWidth={4.5}
-                            strokeLinejoin="round"
-                            strokeDasharray={sh.drawFraction < 0.999 ? "1" : dashAttr}
-                            pathLength={sh.drawFraction < 0.999 ? 1 : undefined}
-                            strokeDashoffset={sh.drawFraction < 0.999 ? 1 - sh.drawFraction : undefined}
-                          />
-                        );
-                      } else if (sh.kind === "point") {
-                        labelPos = { x: sh.px + 22, y: sh.py - 18 };
-                        shapeEl = (
-                          <g>
-                            <circle cx={sh.px} cy={sh.py} r={16} fill={col} opacity={0.22} />
-                            <circle cx={sh.px} cy={sh.py} r={8} fill={col} />
-                            <circle cx={sh.px} cy={sh.py} r={3} fill="#FFFFFF" />
-                          </g>
-                        );
-                      }
-
-                      return (
-                        <g key={`sh-${idx}`} opacity={sh.alpha}>
-                          {shapeEl}
-                          {sh.label && labelPos && (
+                          );
+                        } else if (sh.kind === "point") {
+                          labelPos = { x: sh.px + 22, y: sh.py - 18 };
+                          shapeEl = (
                             <g>
-                              <rect
-                                x={labelPos.x - 24}
-                                y={labelPos.y - 16}
-                                width={48}
-                                height={30}
-                                rx={8}
-                                fill={palette.cardBg}
-                                fillOpacity={0.85}
-                              />
-                              <text
-                                x={labelPos.x}
-                                y={labelPos.y + 6}
-                                textAnchor="middle"
-                                fill={col}
-                                fontSize="24"
-                                fontFamily="var(--font-mono)"
-                                fontWeight="700"
-                              >
-                                {sh.label}
-                              </text>
+                              <circle cx={sh.px} cy={sh.py} r={16 + 8 * shapePulse} fill={activeCol} opacity={0.22 + 0.25 * shapePulse} />
+                              <circle cx={sh.px} cy={sh.py} r={8 + 2 * shapePulse} fill={activeCol} />
+                              <circle cx={sh.px} cy={sh.py} r={3} fill="#FFFFFF" />
                             </g>
-                          )}
-                        </g>
-                      );
-                    })}
+                          );
+                        }
+
+                        return (
+                          <g key={`sh-${idx}`} opacity={sh.alpha}>
+                            {shapeEl}
+                            {sh.label && labelPos && (() => {
+                              const lblW = Math.max(48, Math.min(200, sh.label.length * 16 + 26));
+                              const lx = Math.max(board.x + lblW / 2 + 8, Math.min(board.x + board.w - lblW / 2 - 8, labelPos.x));
+                              const ly = Math.max(board.y + 24, Math.min(board.y + board.h - 24, labelPos.y));
+                              const isLit = shapePulse > 0.22;
+                              return (
+                                <g transform={`translate(${lx}, ${ly}) scale(${1 + 0.18 * shapePulse}) translate(${-lx}, ${-ly})`}>
+                                  <rect
+                                    x={lx - lblW / 2}
+                                    y={ly - 17}
+                                    width={lblW}
+                                    height={34}
+                                    rx={10}
+                                    fill={isLit ? glowColor : palette.cardBg}
+                                    fillOpacity={isLit ? 0.96 : 0.9}
+                                    stroke={isLit ? glowColor : col}
+                                    strokeOpacity={isLit ? 1 : 0.35}
+                                    strokeWidth={isLit ? 2.5 : 1.5}
+                                  />
+                                  <text
+                                    x={lx}
+                                    y={ly + 6}
+                                    textAnchor="middle"
+                                    fill={isLit ? "#FFFFFF" : col}
+                                    fontSize="22"
+                                    fontFamily="var(--font-sans), var(--font-mono)"
+                                    fontWeight="700"
+                                  >
+                                    {sh.label}
+                                  </text>
+                                </g>
+                              );
+                            })()}
+                          </g>
+                        );
+                      })}
+                    </g>
                   </g>
                 </svg>
 
@@ -2639,44 +3734,63 @@ export function KatexStage({
           );
         })()}
 
-        {/* Synchronized Word-by-Word Arabic Captions (Optional) */}
-        {overlay.showCaptions && !slide.hideCaption && visibleWords.length > 0 && (
-          <div
-            dir="rtl"
-            style={{
-              position: "absolute",
-              left: `${spec.captionMarginX}px`,
-              right: `${spec.captionMarginX}px`,
-              top: `${spec.captionTopPx}px`,
-              minHeight: "100px",
-              fontSize: `${spec.captionFontSize}px`,
-              fontFamily: "var(--font-sans)",
-              lineHeight: 1.45,
-            }}
-            className="flex flex-wrap items-center justify-center gap-x-[18px] gap-y-[8px] font-bold text-center"
-          >
-            {visibleWords.map((w, i) => {
-              const isCurrent = i === localActive;
-              const isPast = i < localActive;
-              return (
-                <span
-                  key={`${windowStart}-${i}`}
-                  style={{
-                    color: isCurrent ? "#FFFFFF" : palette.muted,
-                    backgroundColor: isCurrent ? palette.accent : "transparent",
-                    padding: isCurrent ? "4px 18px" : "4px 2px",
-                    borderRadius: "14px",
-                    opacity: isCurrent ? 1 : isPast ? 0.85 : 0.45,
-                    transform: isCurrent ? "scale(1.06)" : "scale(1)",
-                    transition: "transform 120ms ease-out",
-                  }}
-                >
-                  {w}
-                </span>
-              );
-            })}
-          </div>
-        )}
+        {/* Synchronized Word-by-Word Arabic Captions (Optional & Customizable) */}
+        {overlay.showCaptions && !slide.hideCaption && visibleWords.length > 0 && (() => {
+          const capPos = overlay.captionPosition || "bottom";
+          const capScale = Math.max(0.75, Math.min(1.35, overlay.captionScale ?? 1));
+          const highlightStyle = overlay.captionHighlightStyle || "pill";
+          const topPx =
+            capPos === "top"
+              ? spec.id === "9:16"
+                ? 365
+                : Math.round(spec.height * 0.21)
+              : capPos === "middle"
+                ? spec.id === "9:16"
+                  ? 1245
+                  : Math.round(spec.height * 0.67)
+                : spec.captionTopPx;
+
+          return (
+            <div
+              dir="rtl"
+              style={{
+                position: "absolute",
+                left: `${spec.captionMarginX}px`,
+                right: `${spec.captionMarginX}px`,
+                top: `${topPx}px`,
+                minHeight: "100px",
+                fontSize: `${Math.round(spec.captionFontSize * capScale)}px`,
+                fontFamily: "var(--font-sans)",
+                lineHeight: 1.45,
+              }}
+              className="flex flex-wrap items-center justify-center gap-x-[18px] gap-y-[8px] font-bold text-center"
+            >
+              {visibleWords.map((w, i) => {
+                const isCurrent = i === localActive;
+                const isPast = i < localActive;
+                const usePill = highlightStyle === "pill";
+                return (
+                  <span
+                    key={`${windowStart}-${i}`}
+                    style={{
+                      color: isCurrent ? (usePill ? "#FFFFFF" : palette.accent) : palette.muted,
+                      backgroundColor: isCurrent && usePill ? palette.accent : "transparent",
+                      padding: isCurrent && usePill ? "4px 18px" : "4px 2px",
+                      borderRadius: "14px",
+                      opacity: isCurrent ? 1 : isPast ? 0.85 : 0.45,
+                      transform: isCurrent ? "scale(1.06)" : "scale(1)",
+                      textShadow:
+                        isCurrent && !usePill ? "0 2px 10px rgba(0,0,0,0.16)" : undefined,
+                      transition: "transform 120ms ease-out",
+                    }}
+                  >
+                    {w}
+                  </span>
+                );
+              })}
+            </div>
+          );
+        })()}
 
         {/* Thin Bottom Overall Progress Bar (Optional) */}
         {overlay.showProgressBar && (

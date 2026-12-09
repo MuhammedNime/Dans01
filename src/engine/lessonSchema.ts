@@ -1,3 +1,10 @@
+import {
+  ALLOWED_CARD_TONES,
+  ALLOWED_HOOK_STYLES,
+  isOrbitalRingCompatible,
+  resolveHookStyle,
+} from "./hookVariants";
+
 export const ALLOWED_VOICES = new Set(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]);
 
 export const ALLOWED_LAYOUTS = new Set([
@@ -32,31 +39,64 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - mainExpression: تعبير رياضي واضح يدعم الكسور (8/9 أو (a+b)/c) والأسس (x^2، 8^(x-4)) والجذور (√25، √(c^2)).
    - narration: شرح صوتي واضح ومترابط بالعربية الفصحى السلسة (10 إلى 24 كلمة يشرح فيها المعلم *لماذا* نفعل كل خطوة في الشريحة بالترتيب، وبأرقام مكتوبة حروفاً لتُقرأ بدقة).
 4. استخدام التخطيطات (layout) بإتقان:
-   - "hero_hook": مدخل مشوّق يطرح السؤال أو الفكرة الأساسية.
+   - "hero_hook": مدخل مشوّق يطرح السؤال أو الفكرة الأساسية. **تنويع إلزامي للشكل البصري**: حدّد \`visualData.hookStyle\` بأحد القوالب الخمسة ولا تكرر نفس الشكل في كل فيديو:
+     * \`"framed_card"\`: بطاقة أضواء بارزة بإطار نظيف وتفصيل سفلي (الأفضل للمعادلات المتوسطة والطويلة).
+     * \`"versus_split"\`: بطاقتان متقابلتان للسؤال والمقارنة أو الفخ (الأفضل للأخطاء الشائعة والمقارنات ومعادلات التحويل ذات الأسهم \`->\`).
+     * \`"spotlight_question"\`: بقعة ضوء سينمائية وخط توكيد متحرك.
+     * \`"blueprint_grid"\`: لوحة هندسية بزوايا قياس ومسطرة (ممتازة للهندسة والرسوم والجبر الدقيق).
+     * \`"orbital_ring"\`: حلقة إشعاعية دائرية — **تُستخدم فقط** عندما تكون \`mainExpression\` قصيرة جداً (أقل من 8 أحرف مثل \`√87 = ?\` أو \`sin(30)\`)؛ يُمنع تماماً اختيار \`orbital_ring\` للمعادلات الطويلة أو التي تحتوي \`->\` أو أكثر من حد!
+   - يمكنك أيضاً تحديد \`visualData.cardTone\` (\`"clean" | "bold_accent" | "editorial" | "tech_grid"\`) لإعطاء القوالب طابعاً بصرياً مختلفاً ومتجدداً لكل درس.
    - "equation_morph": **مهم جداً عند حل أي معادلة أو اشتقاق!** يعرض 3 إلى 5 سطور متتالية تنزل لأسفل السبورة داخل نفس الشريحة! يجب تعبئة visualData.morphStages بمصفوفة من 3 إلى 5 عناصر متسلسلة:
      كل مرحلة تحتوي { expr, movingToken, toToken, motionType, note } حيث:
      * expr: المعادلة في هذا السطر (مثل "c^2 = 25" ثم "√(c^2) = √25" ثم "c = 5")
      * movingToken: الرمز أو العدد الذي يتحرك من هذا السطر للسطر التالي (مثل "^2" أو "- 4" أو "2")
      * toToken: شكله في السطر التالي (مثل "√" أو "+ 4" أو "^2")
-     * motionType: أحد ("to_exponent" | "cross_equals" | "flip_sign" | "arc_up" | "cancel_merge")
+     * motionType: أحد ("to_exponent" | "cross_equals" | "flip_sign" | "arc_up" | "cancel_merge") — استخدم "cancel_merge" فقط لاختصار حدود متعاكسة، واستخدم "arc_up" للتعويض أو الحساب مثل sin(30) إلى 0.5.
      * note: سبب الخطوة بالعربية باختصار (مثل "بأخذ الجذر التربيعي للطرفين"، "نختصر الجذر مع التربيع").
      لا تضع عنصراً واحداً فقط في morphStages أبداً؛ ضع 3 إلى 5 مراحل متكاملة حتى يصل للحل النهائي!
    - "step_equation": تحويل بسيط من خطوتين (أعلى ثم أسفل) مع إمكانية crossOutPart.
    - "steps_list": قائمة من 2 إلى 4 خطوات { expr, note }.
    - "radial_answer": إبراز الناتج النهائي داخل حلقة إشعاعية.
    - "number_strip": شريط أرقام متسلسل (stripItems: [{ label, sub, active }]).
-   - "fraction_circle": دائرة كسور/نسب مئوية متحركة (visualData.numerator و visualData.denominator).
-   - "area_model": نموذج مساحة 2×2 (topLabelA, topLabelB, sideLabelA, sideLabelB, topLeft, topRight, bottomLeft, bottomRight).
+   - "fraction_circle": دائرة كسور/نسب مئوية متحركة: يجب تعبئة كل من visualData.numerator (البسط) و visualData.denominator (المقام عدد صحيح بين 1 و 24).
+   - "area_model": نموذج مساحة 2×2: يجب تعبئة جميع الحقول الثمانية (topLabelA, topLabelB, sideLabelA, sideLabelB, topLeft, topRight, bottomLeft, bottomRight) بالكامل.
    - "number_line": خط أعداد مع مؤشر متحرك (lineMin, lineMax, markerValue, markerLabel).
    - "right_triangle": مثلث فيثاغورس قائم الزاوية (sideA, sideB, sideC).
    - "balance_scale": ميزان المعادلات بكفتين (leftPan, rightPan).
-   - "find_mistake": عرض 3 خطوات فيها خطأ شائع (steps + visualData.mistakeLineIndex + visualData.correctionText).
-   - "split_compare": مقارنة الطريقة التقليدية بالذكية (traditionalLabel, traditionalLines, shortcutLabel, shortcutLine).
-   - "challenge_outro": تحدٍ مع عداد 3-2-1 للمشاهدين.
-   - "animated_diagram": **لوحة رسم بياني وهندسي متحرك في الزمن الحقيقي!** استخدمه كلما احتاج الشرح إلى تحريك رسم توضيحي أثناء الكلام (مثل رسم منحنى دالة \`x^2\` أو \`sin(x)\` أو خط مستقيم مع نقطة متحركة تتبع المنحنى، أو دوران زاوية \`arc\` وسهم \`arrow\` في دائرة الوحدة، أو تحريك وتدوير مضلع \`polygon\`/مثلث/مستطيل لإثبات مساحة، أو انزلاق متجهات). عبّئ \`visualData.animatedDiagram\`:
-     * الإحداثيات: \`xMin, xMax, yMin, yMax, showGrid, showAxes\`.
-     * \`functions\`: مصفوفة دوال \`{ expr, label, color, drawStart, drawEnd, trackDot, trackFromX, trackToX, trackStart, trackEnd }\` حيث \`expr\` بصيغة قياسية بالإنجليزية مثل \`"x^2"\` أو \`"2*x + 1"\` أو \`"sin(x)"\`.
-     * \`elements\`: مصفوفة عناصر هندسية متحركة \`{ kind, x, y, toX, toY, x2, y2, toX2, toY2, radius, toRadius, startAngleDeg, endAngleDeg, toEndAngleDeg, width, height, points, rotationDeg, toRotationDeg, color, fill, fillOpacity, dashed, drawProgress, loopOscillate, appearAt, animStart, animEnd, label }\` حيث \`kind\` أحد (\`point\`, \`line\`, \`arrow\`, \`circle\`, \`arc\`, \`rect\`, \`polygon\`) والأوقات \`appearAt/animStart/animEnd\` نسب بين 0 و 1.`;
+   - "find_mistake": عرض 3 خطوات في مصفوفة steps فيها خطأ شائع + visualData.mistakeLineIndex (رقم السطر الخاطئ 0-2) + visualData.correctionText (التصحيح المختصر).
+   - "split_compare": مقارنة الطريقة التقليدية بالذكية: يجب تعبئة traditionalLabel, traditionalLines (مصفوفة من سطرين أو 3 أسطر), shortcutLabel, shortcutLine.
+   - "challenge_outro": تحدٍ مع عداد 3-2-1 للمشاهدين (ويمكن وضع الإجابة المختصرة في visualData.challengeAnswer لتظهر بعد انتهاء العد).
+   - "animated_diagram": **لوحة رسم بياني وهندسي متحرك في الزمن الحقيقي!** استخدمه فقط عندما يطابق الرسم موضوع الشريحة تماماً:
+     * أضف حيوية متزامنة مع الشرح: مثلثات ومضلعات تتنفس وتكبر/تصغر (scale و toScale مع loopOscillate: true)، أسهم أو أعمدة مساعدة (arrow بتسمية "عود")، ودوائر مساعدة (circle بتسمية "دائرة") وأقواس زاوية (arc بتسمية "θ") لتضيء وتتفاعل لحظة نطق أسمائها في الصوت!
+     * لدروس حساب المثلثات (\`sin, cos, tan\`، المقابل والوتر) أو الهندسة: ارسم مثلثاً قائماً أو دائرة وحدة عبر \`elements\` (\`polygon\`, \`line\`, \`arc\`, \`arrow\` مع \`label: "المقابل"\` / \`"الوتر"\` / \`"θ"\` و \`showAxes: false\`) أو منحنى \`sin(x)\` — يُمنع تماماً رسم \`x^2\` في دروس حساب المثلثات أو الكسور!
+     * لدروس التربيع والتفاضل والتكامل فقط: استخدم منحنى \`x^2\` أو الدالة المذكورة مع \`tangentDot\` أو \`fillUnderCurve\`.
+     * الإحداثيات: \`xMin, xMax, yMin, yMax\` يجب أن تكون أرقاماً صغيرة منطقية بين \`-20\` و \`20\` مثل \`xMin: -5, xMax: 5, yMin: -2, yMax: 10\` مع \`showGrid: true, showAxes: true\`.
+     * \`functions\`: مصفوفة دوال \`{ expr, label, color, drawStart, drawEnd, trackDot, trackFromX, trackToX, trackStart, trackEnd, fillUnderCurve, areaFromX, areaToX, tangentDot }\` حيث \`expr\` بصيغة قياسية بالإنجليزية مثل \`"2*x + 1"\` أو \`"sin(x)"\` أو \`"x^2"\`.
+     * \`elements\`: مصفوفة عناصر هندسية متحركة \`{ kind, x, y, toX, toY, x2, y2, toX2, toY2, radius, toRadius, startAngleDeg, endAngleDeg, toEndAngleDeg, width, height, points, rotationDeg, toRotationDeg, color, fill, fillOpacity, dashed, drawProgress, loopOscillate, appearAt, animStart, animEnd, label }\` حيث \`kind\` أحد (\`point\`, \`line\`, \`arrow\`, \`circle\`, \`arc\`, \`rect\`, \`polygon\`) والأوقات \`appearAt/animStart/animEnd\` نسب بين 0 و 1.
+5. لا تضع داخل visualData إلا الحقول الخاصة بتخطيط الشريحة المختار فقط.
+6. أعد استجابة JSON صالحة فقط بدون أي نص خارجي، بهذه البنية:
+{
+  "title": "عنوان الفيديو الجذاب ليوتيوب شورتس",
+  "hashtags": "#رياضيات #تعليم #maths #shorts",
+  "description": "وصف قصير للفيديو",
+  "slides": [
+    {
+      "layout": "أحد التخطيطات الـ 15 المذكورة أعلاه",
+      "theme": "light | dark | navy | chalkboard",
+      "kicker": "...",
+      "title": "...",
+      "mainExpression": "...",
+      "secondaryExpression": "",
+      "accentPart": "",
+      "crossOutPart": "",
+      "badgeText": "",
+      "narration": "...",
+      "steps": [],
+      "stripItems": [],
+      "visualData": {}
+    }
+  ]
+}`;
 
 export const slideItemSchema = {
   type: "OBJECT",
@@ -104,6 +144,15 @@ export const slideItemSchema = {
     visualData: {
       type: "OBJECT",
       properties: {
+        hookStyle: {
+          type: "STRING",
+          description:
+            "For hero_hook: choose varied visual template among framed_card, versus_split, spotlight_question, blueprint_grid, orbital_ring (use orbital_ring ONLY for very short <= 8 char expressions; never for wide equations or arrows).",
+        },
+        cardTone: {
+          type: "STRING",
+          description: "Visual card styling tone: clean, bold_accent, editorial, or tech_grid",
+        },
         numerator: { type: "NUMBER" },
         denominator: { type: "NUMBER" },
         topLabelA: { type: "STRING" },
@@ -132,6 +181,10 @@ export const slideItemSchema = {
         },
         shortcutLabel: { type: "STRING" },
         shortcutLine: { type: "STRING" },
+        challengeAnswer: {
+          type: "STRING",
+          description: "Optional final answer revealed after 3-2-1 countdown on challenge_outro",
+        },
         morphStages: {
           type: "ARRAY",
           description:
@@ -186,6 +239,10 @@ export const slideItemSchema = {
                   trackToX: { type: "NUMBER" },
                   trackStart: { type: "NUMBER" },
                   trackEnd: { type: "NUMBER" },
+                  fillUnderCurve: { type: "BOOLEAN" },
+                  areaFromX: { type: "NUMBER" },
+                  areaToX: { type: "NUMBER" },
+                  tangentDot: { type: "BOOLEAN" },
                 },
                 required: ["expr"],
               },
@@ -265,17 +322,77 @@ export const lessonResponseSchema = {
   required: ["title", "hashtags", "description", "slides"],
 };
 
+function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function parseFractionFromExpr(expr: string): { num: number; den: number } | null {
+  const latexMatch = expr.match(/\\frac\{(\d+)\}\{(\d+)\}/);
+  if (latexMatch) {
+    const num = Number(latexMatch[1]);
+    const den = Number(latexMatch[2]);
+    if (Number.isFinite(num) && Number.isFinite(den) && den >= 1) {
+      return { num, den };
+    }
+  }
+  const slashMatch = expr.match(/(\d+)\s*\/\s*(\d+)/);
+  if (slashMatch) {
+    const num = Number(slashMatch[1]);
+    const den = Number(slashMatch[2]);
+    if (Number.isFinite(num) && Number.isFinite(den) && den >= 1) {
+      return { num, den };
+    }
+  }
+  const pctMatch = expr.match(/(\d+(?:\.\d+)?)\s*%/);
+  if (pctMatch) {
+    const pct = Number(pctMatch[1]);
+    if (Number.isFinite(pct) && pct >= 0 && pct <= 100) {
+      return { num: Math.round(pct / 10), den: 10 };
+    }
+  }
+  return null;
+}
+
 export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, existingId?: string) {
   const layout = ALLOWED_LAYOUTS.has(String(s.layout)) ? String(s.layout) : "step_equation";
   const mainExpr = String(s.mainExpression || "");
   const secExpr = String(s.secondaryExpression || "");
-  let rawVisual =
+  const rawVisual =
     s.visualData && typeof s.visualData === "object"
-      ? ({ ...(s.visualData as Record<string, unknown>) })
-      : undefined;
+      ? (s.visualData as Record<string, unknown>)
+      : {};
 
-  if (layout === "equation_morph") {
-    const existingStages = Array.isArray(rawVisual?.morphStages)
+  let normalizedSteps = Array.isArray(s.steps)
+    ? s.steps.slice(0, 4).map((st: Record<string, unknown>) => ({
+        expr: String(st?.expr || ""),
+        note: String(st?.note || ""),
+      }))
+    : [];
+
+  let cleanVisual: Record<string, unknown> | undefined;
+
+  if (layout === "hero_hook") {
+    const rawHook = String(rawVisual.hookStyle || "");
+    const candidateSlide = {
+      title: String(s.title || ""),
+      kicker: String(s.kicker || ""),
+      mainExpression: mainExpr,
+      secondaryExpression: secExpr,
+      visualData: ALLOWED_HOOK_STYLES.includes(rawHook as (typeof ALLOWED_HOOK_STYLES)[number])
+        ? { hookStyle: rawHook as (typeof ALLOWED_HOOK_STYLES)[number] }
+        : undefined,
+    };
+    let resolvedHook = resolveHookStyle(candidateSlide, idx);
+    if (resolvedHook === "orbital_ring" && !isOrbitalRingCompatible(candidateSlide)) {
+      resolvedHook = secExpr ? "versus_split" : "framed_card";
+    }
+    cleanVisual = {
+      hookStyle: resolvedHook,
+    };
+  } else if (layout === "equation_morph") {
+    const existingStages = Array.isArray(rawVisual.morphStages)
       ? rawVisual.morphStages.filter(
           (m): m is Record<string, unknown> =>
             Boolean(m && typeof m === "object" && String((m as Record<string, unknown>).expr || "").trim())
@@ -293,8 +410,7 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         secExpr && secExpr !== String(first.expr)
           ? secExpr
           : String(first.expr);
-      rawVisual = {
-        ...(rawVisual || {}),
+      cleanVisual = {
         morphStages: [
           first,
           {
@@ -304,30 +420,130 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         ],
       };
     } else {
-      rawVisual = {
-        ...(rawVisual || {}),
+      cleanVisual = {
         morphStages: existingStages.slice(0, 5),
       };
     }
-  }
-
-  if (layout === "animated_diagram") {
+  } else if (layout === "fraction_circle") {
+    const parsedFrac = parseFractionFromExpr(mainExpr) || parseFractionFromExpr(secExpr);
+    const rawDen = Number(rawVisual.denominator);
+    const den =
+      Number.isFinite(rawDen) && rawDen >= 1 && rawDen <= 24
+        ? Math.round(rawDen)
+        : parsedFrac
+          ? Math.max(1, Math.min(24, Math.round(parsedFrac.den)))
+          : 4;
+    const rawNum = Number(rawVisual.numerator);
+    const num =
+      Number.isFinite(rawNum) && rawNum > 0
+        ? Math.min(den, Math.round(rawNum))
+        : parsedFrac
+          ? Math.min(den, Math.max(0, Math.round(parsedFrac.num)))
+          : Number.isFinite(rawNum) && rawNum === 0
+            ? 0
+            : Math.min(den, 3);
+    cleanVisual = { numerator: num, denominator: den };
+  } else if (layout === "area_model") {
+    const topA = String(rawVisual.topLabelA || "").trim() || "10";
+    const topB = String(rawVisual.topLabelB || "").trim() || "4";
+    const sideA = String(rawVisual.sideLabelA || "").trim() || topA;
+    const sideB = String(rawVisual.sideLabelB || "").trim() || "2";
+    const mulOrFallback = (a: string, b: string, existing: unknown, fb: string) => {
+      const ex = String(existing || "").trim();
+      if (ex) return ex;
+      const na = Number(a);
+      const nb = Number(b);
+      if (Number.isFinite(na) && Number.isFinite(nb)) return String(na * nb);
+      return fb;
+    };
+    cleanVisual = {
+      topLabelA: topA,
+      topLabelB: topB,
+      sideLabelA: sideA,
+      sideLabelB: sideB,
+      topLeft: mulOrFallback(topA, sideA, rawVisual.topLeft, `${sideA}×${topA}`),
+      topRight: mulOrFallback(topB, sideA, rawVisual.topRight, `${sideA}×${topB}`),
+      bottomLeft: mulOrFallback(topA, sideB, rawVisual.bottomLeft, `${sideB}×${topA}`),
+      bottomRight: mulOrFallback(topB, sideB, rawVisual.bottomRight, `${sideB}×${topB}`),
+    };
+  } else if (layout === "number_line") {
+    const lineMin = clampNumber(rawVisual.lineMin, -1000, 1000, 0);
+    let lineMax = clampNumber(rawVisual.lineMax, -1000, 1000, lineMin + 10);
+    if (lineMax <= lineMin) lineMax = lineMin + 10;
+    const markerValue = clampNumber(rawVisual.markerValue, lineMin, lineMax, (lineMin + lineMax) / 2);
+    cleanVisual = {
+      lineMin,
+      lineMax,
+      markerValue,
+      markerLabel: String(rawVisual.markerLabel || String(markerValue)),
+    };
+  } else if (layout === "right_triangle") {
+    cleanVisual = {
+      sideA: String(rawVisual.sideA || "").trim() || "3",
+      sideB: String(rawVisual.sideB || "").trim() || "4",
+      sideC: String(rawVisual.sideC || "").trim() || "5",
+    };
+  } else if (layout === "balance_scale") {
+    cleanVisual = {
+      leftPan: String(rawVisual.leftPan || "").trim() || mainExpr.split("=")[0]?.trim() || "2x + 4",
+      rightPan: String(rawVisual.rightPan || "").trim() || mainExpr.split("=")[1]?.trim() || "14",
+    };
+  } else if (layout === "find_mistake") {
+    if (normalizedSteps.length === 0) {
+      normalizedSteps = [
+        { expr: mainExpr || "(x + 3)^2", note: "المسألة الأصلية" },
+        { expr: secExpr || "x^2 + 9", note: "خطوة فيها خطأ شائع" },
+      ];
+    }
+    const rawIdx = Number(rawVisual.mistakeLineIndex);
+    const mistakeIdx = Number.isFinite(rawIdx)
+      ? Math.max(0, Math.min(normalizedSteps.length - 1, Math.round(rawIdx)))
+      : Math.max(0, normalizedSteps.length - 1);
+    cleanVisual = {
+      mistakeLineIndex: mistakeIdx,
+      correctionText: String(rawVisual.correctionText || "").trim() || String(s.badgeText || "راجع هذه الخطوة بدقة"),
+    };
+  } else if (layout === "split_compare") {
+    const lines = Array.isArray(rawVisual.traditionalLines)
+      ? rawVisual.traditionalLines.map((x) => String(x || "").trim()).filter(Boolean)
+      : [];
+    cleanVisual = {
+      traditionalLabel: String(rawVisual.traditionalLabel || "").trim() || "الطريقة التقليدية",
+      traditionalLines: lines.length > 0 ? lines.slice(0, 4) : [mainExpr || "حساب مطوّل خطوة بخطوة"],
+      shortcutLabel: String(rawVisual.shortcutLabel || "").trim() || "الطريقة الذهنية السريعة",
+      shortcutLine: String(rawVisual.shortcutLine || "").trim() || secExpr || mainExpr || "الاختصار الذكي",
+    };
+  } else if (layout === "challenge_outro") {
+    const chAns = String(rawVisual.challengeAnswer || "").trim();
+    if (chAns) {
+      cleanVisual = { challengeAnswer: chAns };
+    }
+  } else if (layout === "animated_diagram") {
     const rawDiag =
-      rawVisual?.animatedDiagram && typeof rawVisual.animatedDiagram === "object"
+      rawVisual.animatedDiagram && typeof rawVisual.animatedDiagram === "object"
         ? (rawVisual.animatedDiagram as Record<string, unknown>)
         : {};
-    const xMin = Number.isFinite(Number(rawDiag.xMin)) ? Number(rawDiag.xMin) : -5;
-    const xMaxRaw = Number(rawDiag.xMax);
-    const xMax = Number.isFinite(xMaxRaw) && xMaxRaw > xMin ? xMaxRaw : xMin + 10;
-    const yMin = Number.isFinite(Number(rawDiag.yMin)) ? Number(rawDiag.yMin) : -4;
-    const yMaxRaw = Number(rawDiag.yMax);
-    const yMax = Number.isFinite(yMaxRaw) && yMaxRaw > yMin ? yMaxRaw : yMin + 8;
+    const xMin = clampNumber(rawDiag.xMin, -100, 100, -5);
+    let xMax = clampNumber(rawDiag.xMax, -100, 100, xMin + 10);
+    if (xMax - xMin < 0.5 || xMax - xMin > 200) xMax = xMin + 10;
+
+    const yMin = clampNumber(rawDiag.yMin, -100, 100, -4);
+    let yMax = clampNumber(rawDiag.yMax, -100, 100, yMin + 8);
+    if (yMax - yMin < 0.5 || yMax - yMin > 200) yMax = yMin + 8;
 
     const rawFns = Array.isArray(rawDiag.functions)
-      ? rawDiag.functions.filter(
-          (f): f is Record<string, unknown> =>
-            Boolean(f && typeof f === "object" && String((f as Record<string, unknown>).expr || "").trim())
-        )
+      ? rawDiag.functions
+          .filter(
+            (f): f is Record<string, unknown> =>
+              Boolean(f && typeof f === "object" && String((f as Record<string, unknown>).expr || "").trim())
+          )
+          .map((f): Record<string, unknown> => ({
+            ...f,
+            ...(f.trackFromX !== undefined ? { trackFromX: clampNumber(f.trackFromX, xMin, xMax, xMin + 1) } : {}),
+            ...(f.trackToX !== undefined ? { trackToX: clampNumber(f.trackToX, xMin, xMax, xMax - 1) } : {}),
+            ...(f.areaFromX !== undefined ? { areaFromX: clampNumber(f.areaFromX, xMin, xMax, 0) } : {}),
+            ...(f.areaToX !== undefined ? { areaToX: clampNumber(f.areaToX, xMin, xMax, xMax - 1) } : {}),
+          }))
       : [];
     const rawEls = Array.isArray(rawDiag.elements)
       ? rawDiag.elements.filter(
@@ -335,38 +551,171 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         )
       : [];
 
+    const slideContextText = `${String(s.title || "")} ${String(s.kicker || "")} ${mainExpr} ${secExpr} ${String(s.narration || "")}`;
+    const isTrigContext =
+      /sin|cos|tan|جيب|ظل|مثلث|مقابل|مجاور|وتر|فيثاغورس|زاوية|θ/i.test(slideContextText);
+    const isQuadraticOrCalculusContext =
+      /x\^2|x²|تربيع|مكافئ|بارابولا|مشتق|تكامل|مساحة تحت|منحنى تربيعي/i.test(slideContextText);
+    const onlyGenericX2Curve =
+      rawEls.length === 0 &&
+      rawFns.length === 1 &&
+      String(rawFns[0].expr || "").replace(/\s+/g, "").toLowerCase() === "x^2";
+
     const hasContent = rawFns.length > 0 || rawEls.length > 0;
-    rawVisual = {
-      ...(rawVisual || {}),
-      animatedDiagram: {
-        showGrid: rawDiag.showGrid !== false,
-        showAxes: rawDiag.showAxes !== false,
-        xMin,
-        xMax,
-        yMin,
-        yMax,
-        functions: hasContent
-          ? rawFns.slice(0, 4)
-          : [
-              {
-                expr: "x^2",
-                label: "y = x²",
-                color: "accent",
-                drawStart: 0.05,
-                drawEnd: 0.5,
-                trackDot: true,
-                trackFromX: xMin + 1,
-                trackToX: xMax - 1,
-                trackStart: 0.4,
-                trackEnd: 0.92,
-              },
-            ],
-        elements: rawEls.slice(0, 10),
-      },
-    };
+    const useTrigFallback =
+      isTrigContext && !isQuadraticOrCalculusContext && (!hasContent || onlyGenericX2Curve);
+
+    if (useTrigFallback) {
+      cleanVisual = {
+        animatedDiagram: {
+          showGrid: true,
+          showAxes: false,
+          xMin: -0.9,
+          xMax: 6.1,
+          yMin: -1.1,
+          yMax: 4.9,
+          functions: [],
+          elements: [
+            {
+              kind: "circle",
+              x: 2.7,
+              y: 2.0,
+              radius: 2.58,
+              toRadius: 2.66,
+              color: "muted",
+              dashed: true,
+              drawProgress: true,
+              loopOscillate: true,
+              appearAt: 0.25,
+              animStart: 0.25,
+              animEnd: 0.85,
+              label: "دائرة",
+            },
+            {
+              kind: "polygon",
+              x: 2.7,
+              y: 2.0,
+              points: [
+                { x: -2.1, y: -1.5 },
+                { x: 2.1, y: -1.5 },
+                { x: 2.1, y: 1.5 },
+              ],
+              scale: 0.94,
+              toScale: 1.04,
+              loopOscillate: true,
+              color: "muted",
+              fill: true,
+              fillOpacity: 0.16,
+              appearAt: 0,
+              animStart: 0.1,
+              animEnd: 0.92,
+            },
+            {
+              kind: "line",
+              x: 0.6,
+              y: 0.5,
+              x2: 4.8,
+              y2: 0.5,
+              color: "ink",
+              drawProgress: true,
+              appearAt: 0.05,
+              animEnd: 0.32,
+              label: "المجاور",
+            },
+            {
+              kind: "line",
+              x: 4.8,
+              y: 0.5,
+              x2: 4.8,
+              y2: 3.5,
+              color: "accent",
+              drawProgress: true,
+              appearAt: 0.18,
+              animEnd: 0.52,
+              label: "المقابل",
+            },
+            {
+              kind: "line",
+              x: 0.6,
+              y: 0.5,
+              x2: 4.8,
+              y2: 3.5,
+              color: "secondary",
+              drawProgress: true,
+              appearAt: 0.32,
+              animEnd: 0.68,
+              label: "الوتر",
+            },
+            {
+              kind: "arrow",
+              x: 2.7,
+              y: 2.0,
+              x2: 4.8,
+              y2: 0.5,
+              color: "secondary",
+              dashed: true,
+              drawProgress: true,
+              appearAt: 0.42,
+              animStart: 0.42,
+              animEnd: 0.78,
+              label: "عود",
+            },
+            {
+              kind: "arc",
+              x: 0.6,
+              y: 0.5,
+              radius: 0.92,
+              startAngleDeg: 0,
+              endAngleDeg: 10,
+              toEndAngleDeg: 35.5,
+              color: "accent",
+              fill: true,
+              fillOpacity: 0.28,
+              appearAt: 0.22,
+              animStart: 0.25,
+              animEnd: 0.72,
+              label: "θ",
+            },
+          ],
+        },
+      };
+    } else {
+      cleanVisual = {
+        animatedDiagram: {
+          showGrid: rawDiag.showGrid !== false,
+          showAxes: rawDiag.showAxes !== false,
+          xMin,
+          xMax,
+          yMin,
+          yMax,
+          functions: hasContent
+            ? rawFns.slice(0, 4)
+            : [
+                {
+                  expr: isQuadraticOrCalculusContext ? "x^2" : "x + 1",
+                  label: isQuadraticOrCalculusContext ? "y = x²" : "y = x + 1",
+                  color: "accent",
+                  drawStart: 0.05,
+                  drawEnd: 0.5,
+                  trackDot: true,
+                  trackFromX: xMin + 1,
+                  trackToX: xMax - 1,
+                  trackStart: 0.4,
+                  trackEnd: 0.92,
+                },
+              ],
+          elements: rawEls.slice(0, 10),
+        },
+      };
+    }
   }
 
-  const morphCount = Array.isArray(rawVisual?.morphStages) ? rawVisual.morphStages.length : 0;
+  const rawTone = String(rawVisual.cardTone || "");
+  if (ALLOWED_CARD_TONES.includes(rawTone as (typeof ALLOWED_CARD_TONES)[number])) {
+    cleanVisual = { ...(cleanVisual || {}), cardTone: rawTone };
+  }
+
+  const morphCount = Array.isArray(cleanVisual?.morphStages) ? cleanVisual.morphStages.length : 0;
   const wordCount = String(s.narration || "").split(/\s+/).filter(Boolean).length;
   const baseDur = Math.max(2.8, Math.min(11, wordCount * 0.45 + 1.0));
   const durationSec =
@@ -374,7 +723,9 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
       ? Math.min(15, Math.max(baseDur, morphCount * 2.25))
       : layout === "animated_diagram"
         ? Math.max(baseDur, 4.8)
-        : baseDur;
+        : layout === "challenge_outro" && cleanVisual?.challengeAnswer
+          ? Math.max(baseDur, 5.2)
+          : baseDur;
 
   return {
     id: existingId || `slide-${Date.now()}-${idx}`,
@@ -388,12 +739,7 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
     crossOutPart: String(s.crossOutPart || ""),
     badgeText: String(s.badgeText || ""),
     narration: String(s.narration || ""),
-    steps: Array.isArray(s.steps)
-      ? s.steps.slice(0, 4).map((st: Record<string, unknown>) => ({
-          expr: String(st?.expr || ""),
-          note: String(st?.note || ""),
-        }))
-      : [],
+    steps: normalizedSteps,
     stripItems: Array.isArray(s.stripItems)
       ? s.stripItems.slice(0, 8).map((it: Record<string, unknown>) => ({
           label: String(it?.label || ""),
@@ -401,9 +747,57 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
           active: Boolean(it?.active),
         }))
       : [],
-    visualData: rawVisual,
+    visualData: cleanVisual,
     durationSec,
   };
+}
+
+export function splitTextForTtsChunks(text: string, maxChunkLen = 420): string[] {
+  const cleaned = text.replace(/\s+/g, " ").trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= maxChunkLen) return [cleaned];
+
+  const sentences = cleaned
+    .split(/(?<=[.!?؟،؛\n])\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  let current = "";
+
+  for (const sentence of sentences) {
+    if (sentence.length > maxChunkLen) {
+      if (current) {
+        chunks.push(current);
+        current = "";
+      }
+      const words = sentence.split(/\s+/);
+      let buf = "";
+      for (const word of words) {
+        if (!buf) {
+          buf = word;
+        } else if (buf.length + 1 + word.length <= maxChunkLen) {
+          buf += " " + word;
+        } else {
+          chunks.push(buf);
+          buf = word;
+        }
+      }
+      if (buf) current = buf;
+      continue;
+    }
+
+    if (!current) {
+      current = sentence;
+    } else if (current.length + 1 + sentence.length <= maxChunkLen) {
+      current += " " + sentence;
+    } else {
+      chunks.push(current);
+      current = sentence;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
 }
 
 export function buildLessonPrompt(params: {

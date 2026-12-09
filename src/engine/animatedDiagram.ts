@@ -230,6 +230,7 @@ export interface DiagramBoardBox {
 
 export interface ComputedCurveFrame {
   segments: { x: number; y: number }[][];
+  areaPolygon?: { x: number; y: number }[];
   color: DiagramColorRole;
   label?: string;
   labelPos?: { x: number; y: number };
@@ -240,6 +241,13 @@ export interface ComputedCurveFrame {
     axisY: number;
     mathX: number;
     mathY: number;
+  };
+  tangent?: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    slope: number;
   };
 }
 
@@ -299,10 +307,18 @@ function lerp(a: number, b: number, t: number): number {
 }
 
 function pickTickStep(span: number): number {
+  if (!Number.isFinite(span) || span <= 0) return 1;
   if (span <= 4) return 0.5;
   if (span <= 14) return 1;
   if (span <= 30) return 2;
-  return 5;
+  if (span <= 80) return 5;
+  return Math.max(10, Math.ceil(span / 12));
+}
+
+function sanitizeBound(raw: unknown, fallback: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || Math.abs(n) > 1000) return fallback;
+  return n;
 }
 
 export function computeAnimatedDiagramFrame(
@@ -311,10 +327,17 @@ export function computeAnimatedDiagramFrame(
   board: DiagramBoardBox
 ): ComputedDiagramFrame {
   const data = rawData || ANIMATED_DIAGRAM_PRESETS[0].data;
-  const xMin = Number.isFinite(data.xMin) ? Number(data.xMin) : -5;
-  const xMax = Number.isFinite(data.xMax) && Number(data.xMax) > xMin ? Number(data.xMax) : xMin + 10;
-  const yMin = Number.isFinite(data.yMin) ? Number(data.yMin) : -4;
-  const yMax = Number.isFinite(data.yMax) && Number(data.yMax) > yMin ? Number(data.yMax) : yMin + 8;
+  const xMin = sanitizeBound(data.xMin, -5);
+  let xMax = sanitizeBound(data.xMax, xMin + 10);
+  if (xMax - xMin < 0.2 || xMax - xMin > 1000) {
+    xMax = xMin + 10;
+  }
+
+  const yMin = sanitizeBound(data.yMin, -4);
+  let yMax = sanitizeBound(data.yMax, yMin + 8);
+  if (yMax - yMin < 0.2 || yMax - yMin > 1000) {
+    yMax = yMin + 8;
+  }
 
   const spanX = xMax - xMin;
   const spanY = yMax - yMin;
@@ -328,7 +351,11 @@ export function computeAnimatedDiagramFrame(
   const stepY = pickTickStep(spanY);
   const gridX: number[] = [];
   const xTicks: { px: number; label: string }[] = [];
-  for (let gx = Math.ceil(xMin / stepX) * stepX; gx <= xMax + 1e-6; gx += stepX) {
+  for (
+    let gx = Math.ceil(xMin / stepX) * stepX, guard = 0;
+    gx <= xMax + 1e-6 && guard < 120;
+    gx += stepX, guard++
+  ) {
     const val = Math.round(gx * 100) / 100;
     const px = toPx(val);
     gridX.push(px);
@@ -339,7 +366,11 @@ export function computeAnimatedDiagramFrame(
 
   const gridY: number[] = [];
   const yTicks: { py: number; label: string }[] = [];
-  for (let gy = Math.ceil(yMin / stepY) * stepY; gy <= yMax + 1e-6; gy += stepY) {
+  for (
+    let gy = Math.ceil(yMin / stepY) * stepY, guard = 0;
+    gy <= yMax + 1e-6 && guard < 120;
+    gy += stepY, guard++
+  ) {
     const val = Math.round(gy * 100) / 100;
     const py = toPy(val);
     gridY.push(py);
@@ -386,25 +417,54 @@ export function computeAnimatedDiagramFrame(
     }
     if (currentSeg.length >= 2) segments.push(currentSeg);
 
+    // Optional shaded area under curve (definite integral visualization)
+    let areaPolygon: { x: number; y: number }[] | undefined;
+    if (fn.fillUnderCurve && drawP > 0.04) {
+      const aFromRaw = sanitizeBound(fn.areaFromX, xMin + spanX * 0.25);
+      const aToRaw = sanitizeBound(fn.areaToX, xMax - spanX * 0.25);
+      const aLeft = Math.max(xMin, Math.min(aFromRaw, aToRaw));
+      const aRight = Math.min(xMax, Math.max(aFromRaw, aToRaw));
+      const areaP = easeInOutCubic((progress - (dStart + 0.12)) / 0.5);
+      const curRight = lerp(aLeft, aRight, areaP);
+      if (curRight - aLeft > 0.05) {
+        const baselineY = Math.max(board.y, Math.min(board.y + board.h, toPy(0)));
+        const pts: { x: number; y: number }[] = [{ x: toPx(aLeft), y: baselineY }];
+        const areaSamples = 48;
+        for (let i = 0; i <= areaSamples; i++) {
+          const mx = lerp(aLeft, curRight, i / areaSamples);
+          const my = evaluateMathExpr(fn.expr, mx);
+          if (my !== null) {
+            const clampedPy = Math.max(board.y, Math.min(board.y + board.h, toPy(my)));
+            pts.push({ x: toPx(mx), y: clampedPy });
+          }
+        }
+        pts.push({ x: toPx(curRight), y: baselineY });
+        if (pts.length >= 4) {
+          areaPolygon = pts;
+        }
+      }
+    }
+
     let labelPos: { x: number; y: number } | undefined;
     if (fn.label && segments.length > 0) {
       const lastSeg = segments[segments.length - 1];
       const pt = lastSeg[Math.max(0, lastSeg.length - 4)];
       if (pt) {
         labelPos = {
-          x: Math.max(board.x + 70, Math.min(board.x + board.w - 70, pt.x - 16)),
-          y: Math.max(board.y + 34, Math.min(board.y + board.h - 34, pt.y - 26)),
+          x: Math.max(board.x + 84, Math.min(board.x + board.w - 84, pt.x - 16)),
+          y: Math.max(board.y + 42, Math.min(board.y + board.h - 32, pt.y - 26)),
         };
       }
     }
 
     let dot: ComputedCurveFrame["dot"];
+    let tangent: ComputedCurveFrame["tangent"];
     if (fn.trackDot && progress >= (fn.trackStart ?? 0.35)) {
       const tStart = clamp01(fn.trackStart ?? 0.35);
       const tEnd = Math.max(tStart + 0.05, clamp01(fn.trackEnd ?? 0.92));
       const tp = easeInOutCubic((progress - tStart) / (tEnd - tStart));
-      const fromX = fn.trackFromX ?? xMin + spanX * 0.18;
-      const toX = fn.trackToX ?? xMax - spanX * 0.18;
+      const fromX = sanitizeBound(fn.trackFromX, xMin + spanX * 0.18);
+      const toX = sanitizeBound(fn.trackToX, xMax - spanX * 0.18);
       const mathX = lerp(fromX, toX, tp);
       const mathY = evaluateMathExpr(fn.expr, mathX);
       if (mathY !== null) {
@@ -416,15 +476,39 @@ export function computeAnimatedDiagramFrame(
           mathX: Math.round(mathX * 100) / 100,
           mathY: Math.round(mathY * 100) / 100,
         };
+        if (fn.tangentDot) {
+          const h = 0.002;
+          const yPlus = evaluateMathExpr(fn.expr, mathX + h);
+          const yMinus = evaluateMathExpr(fn.expr, mathX - h);
+          if (yPlus !== null && yMinus !== null) {
+            const slope = (yPlus - yMinus) / (2 * h);
+            if (Number.isFinite(slope)) {
+              const dx = spanX * 0.22;
+              const x1 = mathX - dx;
+              const y1 = mathY - slope * dx;
+              const x2 = mathX + dx;
+              const y2 = mathY + slope * dx;
+              tangent = {
+                x1: toPx(x1),
+                y1: toPy(y1),
+                x2: toPx(x2),
+                y2: toPy(y2),
+                slope: Math.round(slope * 100) / 100,
+              };
+            }
+          }
+        }
       }
     }
 
     return {
       segments,
+      areaPolygon,
       color: fn.color || "accent",
       label: fn.label,
       labelPos,
       dot,
+      tangent,
     };
   });
 
@@ -786,6 +870,59 @@ export const ANIMATED_DIAGRAM_PRESETS: {
           trackToX: 4,
           trackStart: 0.42,
           trackEnd: 0.92,
+        },
+      ],
+      elements: [],
+    },
+  },
+  {
+    id: "integral_area",
+    label: "المساحة تحت المنحنى (تكامل ∫x²dx)",
+    data: {
+      showGrid: true,
+      showAxes: true,
+      xMin: -1,
+      xMax: 4,
+      yMin: -1,
+      yMax: 9,
+      functions: [
+        {
+          expr: "x^2",
+          label: "y = x²",
+          color: "accent",
+          drawStart: 0.04,
+          drawEnd: 0.4,
+          fillUnderCurve: true,
+          areaFromX: 0,
+          areaToX: 2.6,
+        },
+      ],
+      elements: [],
+    },
+  },
+  {
+    id: "tangent_derivative",
+    label: "المماس والمشتقة على y = x²",
+    data: {
+      showGrid: true,
+      showAxes: true,
+      xMin: -3.5,
+      xMax: 3.5,
+      yMin: -1,
+      yMax: 8,
+      functions: [
+        {
+          expr: "x^2",
+          label: "y = x²",
+          color: "secondary",
+          drawStart: 0.04,
+          drawEnd: 0.36,
+          trackDot: true,
+          tangentDot: true,
+          trackFromX: -2.2,
+          trackToX: 2.2,
+          trackStart: 0.35,
+          trackEnd: 0.95,
         },
       ],
       elements: [],
