@@ -531,3 +531,82 @@ export interface MathProject {
   brand: ChannelBrand;
   slides: MathSlide[];
 }
+
+export type QuotaRole = "ai" | "tts" | "vision";
+export type QuotaKeyHealth = "ready" | "rpm_cooldown" | "daily_exhausted" | "invalid";
+export type QuotaCategoryId =
+  | "videoLesson"
+  | "ttsAudio"
+  | "visionLesson"
+  | "slideImprove"
+  | "planChat";
+
+export interface QuotaKeySlotStatus {
+  slotId: string;
+  index: number;
+  source: "dedicated" | "shared" | "both";
+  status: QuotaKeyHealth;
+  cooldownRemainingSec: number;
+  requestsToday: number;
+  successesToday: number;
+  rateLimitsToday: number;
+  tokensToday: number;
+  lastErrorCode: string | null;
+  lastErrorText: string | null;
+  lastUsedAt: string | null;
+}
+
+export interface QuotaCategoryStats {
+  id: QuotaCategoryId;
+  label: string;
+  role: QuotaRole;
+  requests: number;
+  successes: number;
+  failures: number;
+  rateLimited: number;
+  promptTokens: number;
+  outputTokens: number;
+  itemsGenerated: number;
+  lastUsedAt: string | null;
+  lastModel: string | null;
+}
+
+export interface QuotaPoolSummary {
+  role: QuotaRole;
+  label: string;
+  totalKeys: number;
+  dedicatedKeys: number;
+  sharedKeys: number;
+  readyKeys: number;
+  cooldownKeys: number;
+  dailyExhaustedKeys: number;
+  invalidKeys: number;
+  minCooldownRemainingSec: number;
+  requestsToday: number;
+  successesToday: number;
+  tokensToday: number;
+  estimatedRpdPerProject: number;
+  estimatedTotalRpd: number;
+  estimatedRemainingRpd: number;
+  suspectedSharedProject: boolean;
+  keys: QuotaKeySlotStatus[];
+}
+
+export interface QuotaStatusSnapshot {
+  pacificDay: string;
+  nextDailyResetIso: string;
+  msUntilDailyReset: number;
+  uniqueKeysCount: number;
+  totalConfiguredSlots: number;
+  pools: Record<QuotaRole, QuotaPoolSummary>;
+  categories: Record<QuotaCategoryId, QuotaCategoryStats>;
+  recentEvents: Array<{
+    at: string;
+    category: QuotaCategoryId;
+    role: QuotaRole;
+    slotId: string;
+    outcome: "ok" | "rpm" | "rpd" | "invalid" | "error";
+    detail: string;
+  }>;
+}
+

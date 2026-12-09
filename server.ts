@@ -25,50 +25,20 @@ import {
 } from "./src/engine/lessonSchema.ts";
 import { autoFixAllSlides, autoFixSlide } from "./src/engine/mathValidator.ts";
 import { enforceLessonDomainGuardrails, resolveMathDomain } from "./src/engine/mathDomains.ts";
-import type { MathSlide } from "./src/types.ts";
+import type { MathSlide, QuotaCategoryId, QuotaRole } from "./src/types.ts";
+import { quotaTracker } from "./serverQuota.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 
-type KeyRole = "ai" | "vision" | "tts";
+type KeyRole = QuotaRole;
 
 const roleRoundRobin: Record<KeyRole, number> = { ai: 0, vision: 0, tts: 0 };
-const keyCooldownUntil = new Map<string, number>();
 
 function getServerKeys(role: KeyRole): string[] {
-  const roleKeys =
-    role === "vision"
-      ? parseApiKeyList(process.env.GEMINI_VISION_KEYS)
-      : role === "tts"
-        ? parseApiKeyList(process.env.GEMINI_TTS_KEYS)
-        : parseApiKeyList(process.env.GEMINI_AI_KEYS);
-  const sharedKeys = parseApiKeyList(process.env.GEMINI_API_KEYS, process.env.GEMINI_API_KEY);
-  return parseApiKeyList(...roleKeys, ...sharedKeys);
-}
-
-function getOrderedServerKeys(role: KeyRole): string[] {
-  const all = getServerKeys(role);
-  if (all.length === 0) return [];
-  const now = Date.now();
-  const startIdx = roleRoundRobin[role] % all.length;
-  roleRoundRobin[role] = (startIdx + 1) % all.length;
-  const rotated = [...all.slice(startIdx), ...all.slice(0, startIdx)];
-  const ready = rotated.filter((k) => (keyCooldownUntil.get(k) || 0) <= now);
-  const cooled = rotated.filter((k) => (keyCooldownUntil.get(k) || 0) > now);
-  return [...ready, ...cooled];
-}
-
-function markServerKeyFailure(key: string, errText: string) {
-  const now = Date.now();
-  if (errText.includes("API_KEY_INVALID") || errText.includes("PERMISSION_DENIED") || errText.includes("403")) {
-    keyCooldownUntil.set(key, now + 10 * 60_000);
-  } else if (errText.includes("429") || errText.includes("RESOURCE_EXHAUSTED") || errText.includes("quota")) {
-    keyCooldownUntil.set(key, now + 65_000);
-  } else if (isTransientErrorText(errText)) {
-    keyCooldownUntil.set(key, now + 8_000);
-  }
+  return quotaTracker.getPoolCandidates(role).map((c) => c.apiKey);
 }
 
 function createServerAiClient(apiKey: string, apiVersion?: string) {
@@ -83,22 +53,71 @@ function createServerAiClient(apiKey: string, apiVersion?: string) {
   });
 }
 
+class QuotaExhaustedError extends Error {
+  retryAfterSec: number;
+  isDaily: boolean;
+  constructor(message: string, retryAfterSec: number, isDaily: boolean) {
+    super(message);
+    this.retryAfterSec = retryAfterSec;
+    this.isDaily = isDaily;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function runWithServerKeyRotation<T>(
   role: KeyRole,
-  fn: (apiKey: string) => Promise<T>
+  category: QuotaCategoryId,
+  fn: (apiKey: string, slotId: string) => Promise<T>
 ): Promise<T> {
-  const keys = getOrderedServerKeys(role);
-  if (keys.length === 0) {
+  const ordered = quotaTracker.getOrderedCandidates(role, roleRoundRobin[role]);
+  roleRoundRobin[role] = ordered.nextRoundRobinIdx;
+
+  if (ordered.candidates.length === 0) {
     throw new Error("MISSING_GEMINI_API_KEY");
   }
+
+  // If every key is in short RPM cooldown (<= 14s), wait once for the earliest key to recover
+  if (ordered.minCooldownRemainingMs > 0 && ordered.minCooldownRemainingMs <= 14_000) {
+    await sleep(ordered.minCooldownRemainingMs + 250);
+  }
+
+  const snapshot = quotaTracker.getSnapshot();
+  const keyStatusBySlot = new Map(snapshot.pools[role].keys.map((k) => [k.slotId, k]));
+
+  const usableCandidates = ordered.candidates.filter((c) => {
+    const info = keyStatusBySlot.get(c.slotId);
+    if (!info) return true;
+    // Skip keys known to be invalid or daily-exhausted unless ALL keys are exhausted
+    return info.status !== "invalid" && info.status !== "daily_exhausted";
+  });
+
+  const targetCandidates = usableCandidates.length > 0 ? usableCandidates : ordered.candidates;
+
   let lastErr: unknown = null;
-  for (const key of keys) {
+  let lastRetrySec = 0;
+  let sawDailyExhausted = false;
+
+  for (const cand of targetCandidates) {
+    quotaTracker.recordAttempt(category, cand.slotId);
     try {
-      return await fn(key);
+      return await fn(cand.apiKey, cand.slotId);
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
-      markServerKeyFailure(key, msg);
+      const failure = quotaTracker.recordFailure({
+        category,
+        role,
+        slotId: cand.slotId,
+        errText: msg,
+      });
+      if (failure.kind === "rpd") sawDailyExhausted = true;
+      if (failure.cooldownMs > 0) {
+        const sec = Math.ceil(failure.cooldownMs / 1000);
+        if (lastRetrySec === 0 || sec < lastRetrySec) lastRetrySec = sec;
+      }
       // Do not burn multiple full-timeout cycles rotating keys on DEADLINE_EXCEEDED;
       // bubble immediately so model fallback can run right away.
       if (msg.includes("DEADLINE_EXCEEDED") || !isRotatableKeyErrorText(msg)) {
@@ -106,11 +125,20 @@ async function runWithServerKeyRotation<T>(
       }
     }
   }
-  throw lastErr;
-}
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  const lastMsg = lastErr instanceof Error ? lastErr.message : String(lastErr || "");
+  if (
+    lastMsg.includes("429") ||
+    lastMsg.includes("RESOURCE_EXHAUSTED") ||
+    lastMsg.toLowerCase().includes("quota")
+  ) {
+    throw new QuotaExhaustedError(
+      lastMsg,
+      Math.max(5, Math.min(lastRetrySec || 60, 120)),
+      sawDailyExhausted
+    );
+  }
+  throw lastErr;
 }
 
 async function callWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2, baseDelayMs = 700): Promise<T> {
@@ -148,7 +176,16 @@ function extractReadableErrorMessage(raw: string): string {
   return trimmed;
 }
 
-function getErrorInfo(err: unknown): { status: number; message: string } {
+function getErrorInfo(err: unknown): { status: number; message: string; retryAfterSec?: number } {
+  if (err instanceof QuotaExhaustedError) {
+    return {
+      status: 429,
+      retryAfterSec: err.retryAfterSec,
+      message: err.isDaily
+        ? "انتهت الحصة اليومية للمفاتيح المستخدمة في هذا القسم. راجع عداد الحصص أو استخدم مفاتيح من مشاريع مستقلة."
+        : `تم بلوغ حد الطلبات في الدقيقة (RPM) عبر المفاتيح المتاحة. انتظر ~${Math.min(err.retryAfterSec, 65)} ثانية وسيتم التبريد تلقائياً.`,
+    };
+  }
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes("MISSING_GEMINI_API_KEY")) {
     return {
@@ -165,6 +202,7 @@ function getErrorInfo(err: unknown): { status: number; message: string } {
   if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes("429")) {
     return {
       status: 429,
+      retryAfterSec: 20,
       message: "تم تجاوز حد الطلبات المؤقت لواجهة Gemini. انتظر لحظات وحاول مجدداً.",
     };
   }
@@ -232,6 +270,16 @@ async function startServer() {
 
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.get("/api/quota-status", (_req, res) => {
+    res.json(quotaTracker.getSnapshot());
+  });
+
+  app.post("/api/quota-reset", (req, res) => {
+    const resetCounts = Boolean(req.body?.resetCounts);
+    quotaTracker.resetCooldowns(resetCounts);
+    res.json(quotaTracker.getSnapshot());
   });
 
   app.post("/api/generate-lesson", async (req, res) => {
@@ -311,13 +359,14 @@ async function startServer() {
       const primaryTimeoutMs = isLargeLesson ? 52000 : isDeep ? 42000 : hasImage ? 36000 : 30000;
       const fallbackTimeoutMs = isLargeLesson ? 55000 : 38000;
 
+      const lessonCategory: QuotaCategoryId = hasImage ? "visionLesson" : "videoLesson";
       const invokeLessonModel = async (
         model: string,
         thinkingLevel: ThinkingLevel | null,
         timeoutMs: number,
         useSchema = true
       ) =>
-        runWithServerKeyRotation(role, async (apiKey) => {
+        runWithServerKeyRotation(role, lessonCategory, async (apiKey, slotId) => {
           const startedAt = Date.now();
           const ai = createServerAiClient(apiKey);
           const executeCall = async (withSchema: boolean) => {
@@ -370,6 +419,15 @@ async function startServer() {
                 ? parsed.slides
                 : [];
             if (rawSlides.length === 0) throw new Error("EMPTY_SLIDES_ARRAY");
+            quotaTracker.recordSuccess({
+              category: lessonCategory,
+              role,
+              slotId,
+              model,
+              promptTokens: response.usageMetadata?.promptTokenCount,
+              outputTokens: response.usageMetadata?.candidatesTokenCount,
+              itemsGenerated: rawSlides.length,
+            });
             console.log(`[generate-lesson] ${model} succeeded in ${Date.now() - startedAt}ms (${rawSlides.length} slides)`);
             return { parsed, rawSlides };
           } catch (err) {
@@ -419,7 +477,7 @@ async function startServer() {
       });
     } catch (err) {
       const info = getErrorInfo(err);
-      return res.status(info.status).json({ error: info.message });
+      return res.status(info.status).json({ error: info.message, ...(info.retryAfterSec ? { retryAfterSec: info.retryAfterSec } : {}) });
     }
   });
 
@@ -461,7 +519,7 @@ async function startServer() {
       const prompt = buildImproveSlidePrompt(slide, projectTitle, mode, lessonContext);
 
       const invokeImprove = async (model: string, thinkingLevel: ThinkingLevel | null, timeoutMs: number) =>
-        runWithServerKeyRotation("ai", async (apiKey) => {
+        runWithServerKeyRotation("ai", "slideImprove", async (apiKey, slotId) => {
           const ai = createServerAiClient(apiKey);
           const executeImprove = async (withSchema: boolean) => {
             const callPromise = ai.models.generateContent({
@@ -493,7 +551,17 @@ async function startServer() {
           }
           const rawText = (response.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
           if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-          return JSON.parse(rawText) as Record<string, unknown>;
+          const parsedObj = JSON.parse(rawText) as Record<string, unknown>;
+          quotaTracker.recordSuccess({
+            category: "slideImprove",
+            role: "ai",
+            slotId,
+            model,
+            promptTokens: response.usageMetadata?.promptTokenCount,
+            outputTokens: response.usageMetadata?.candidatesTokenCount,
+            itemsGenerated: 1,
+          });
+          return parsedObj;
         });
 
       let improvedRaw: Record<string, unknown>;
@@ -515,7 +583,7 @@ async function startServer() {
       return res.json({ slide: verified });
     } catch (err) {
       const info = getErrorInfo(err);
-      return res.status(info.status).json({ error: info.message });
+      return res.status(info.status).json({ error: info.message, ...(info.retryAfterSec ? { retryAfterSec: info.retryAfterSec } : {}) });
     }
   });
 
@@ -582,12 +650,13 @@ async function startServer() {
           }
         : prompt;
 
+      const chatCategory: QuotaCategoryId = hasImage ? "visionLesson" : "planChat";
       const invokePlanChat = async (
         model: string,
         thinkingLevel: ThinkingLevel | null,
         timeoutMs: number
       ) =>
-        runWithServerKeyRotation(role, async (apiKey) => {
+        runWithServerKeyRotation(role, chatCategory, async (apiKey, slotId) => {
           const ai = createServerAiClient(apiKey);
           const executeCall = async (withSchema: boolean) => {
             const callPromise = ai.models.generateContent({
@@ -619,7 +688,17 @@ async function startServer() {
           }
           const rawText = (response.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
           if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-          return JSON.parse(rawText) as Record<string, unknown>;
+          const parsedObj = JSON.parse(rawText) as Record<string, unknown>;
+          quotaTracker.recordSuccess({
+            category: chatCategory,
+            role,
+            slotId,
+            model,
+            promptTokens: response.usageMetadata?.promptTokenCount,
+            outputTokens: response.usageMetadata?.candidatesTokenCount,
+            itemsGenerated: 1,
+          });
+          return parsedObj;
         });
 
       let parsed: Record<string, unknown>;
@@ -638,7 +717,7 @@ async function startServer() {
       });
     } catch (err) {
       const info = getErrorInfo(err);
-      return res.status(info.status).json({ error: info.message });
+      return res.status(info.status).json({ error: info.message, ...(info.retryAfterSec ? { retryAfterSec: info.retryAfterSec } : {}) });
     }
   });
 
@@ -672,9 +751,9 @@ async function startServer() {
         const spokenChunk = normalizeNarrationForTts(chunkText) || chunkText;
         const response = await callWithRetry(
           () =>
-            runWithServerKeyRotation("tts", async (apiKey) => {
+            runWithServerKeyRotation("tts", "ttsAudio", async (apiKey, slotId) => {
               const ttsAi = createServerAiClient(apiKey, "v1beta");
-              return ttsAi.models.generateContent({
+              const ttsResp = await ttsAi.models.generateContent({
                 model: "gemini-3.8-flash-lite-tts",
                 contents: [
                   {
@@ -698,8 +777,21 @@ async function startServer() {
                   },
                 },
               });
+              const hasAudio = Boolean(ttsResp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data);
+              if (hasAudio) {
+                quotaTracker.recordSuccess({
+                  category: "ttsAudio",
+                  role: "tts",
+                  slotId,
+                  model: "gemini-3.8-flash-lite-tts",
+                  promptTokens: ttsResp.usageMetadata?.promptTokenCount,
+                  outputTokens: ttsResp.usageMetadata?.candidatesTokenCount,
+                  itemsGenerated: 1,
+                });
+              }
+              return ttsResp;
             }),
-          3,
+          2,
           650
         );
 
@@ -728,7 +820,7 @@ async function startServer() {
       });
     } catch (err) {
       const info = getErrorInfo(err);
-      return res.status(info.status).json({ error: info.message });
+      return res.status(info.status).json({ error: info.message, ...(info.retryAfterSec ? { retryAfterSec: info.retryAfterSec } : {}) });
     }
   });
 

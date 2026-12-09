@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import {
+  Activity,
   Camera,
   CheckCircle2,
   Cloud,
@@ -40,6 +41,7 @@ import {
   type StudioPreferencesPayload,
 } from "./engine/cloudSync";
 import { BrandLogoStudio } from "./components/BrandLogoStudio";
+import { QuotaCounterModal } from "./components/QuotaCounterModal";
 import { SlideEditor, type SlideImproveMode } from "./components/SlideEditor";
 import { type PreviewSeekSignal, StagePreview } from "./components/StagePreview";
 import { type SidebarSection, StudioSidebar } from "./components/StudioSidebar";
@@ -100,6 +102,7 @@ import type {
   NotationMode,
   OverlaySettings,
   PlanChatMessage,
+  QuotaStatusSnapshot,
   SlideHeaderAlign,
   SlideTheme,
   SlideTransitionType,
@@ -346,6 +349,55 @@ export default function App() {
   const ttsCancelRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  const [quotaStatus, setQuotaStatus] = useState<QuotaStatusSnapshot | null>(null);
+  const [isQuotaModalOpen, setIsQuotaModalOpen] = useState(false);
+  const [isLoadingQuota, setIsLoadingQuota] = useState(false);
+
+  const refreshQuotaStatus = async () => {
+    if (isStandaloneClientAiMode()) return;
+    setIsLoadingQuota(true);
+    try {
+      const res = await fetch("/api/quota-status");
+      if (res.ok) {
+        const data = (await res.json()) as QuotaStatusSnapshot;
+        setQuotaStatus(data);
+      }
+    } catch {
+      // ignore background status fetch failure
+    } finally {
+      setIsLoadingQuota(false);
+    }
+  };
+
+  const handleResetQuotaCooldowns = async (resetCounts = false) => {
+    if (isStandaloneClientAiMode()) return;
+    setIsLoadingQuota(true);
+    try {
+      const res = await fetch("/api/quota-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resetCounts }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as QuotaStatusSnapshot;
+        setQuotaStatus(data);
+        setNoticeMsg(
+          resetCounts
+            ? "تم تصفير عداد الحصص وإحصائيات اليوم."
+            : "تم فك التبريد المؤقت عن جميع المفاتيح لإعادة الفحص."
+        );
+      }
+    } catch {
+      // ignore
+    } finally {
+      setIsLoadingQuota(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshQuotaStatus();
+  }, []);
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
@@ -636,9 +688,32 @@ export default function App() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      const code =
+        err && typeof err === "object" && "code" in err
+          ? String((err as { code?: unknown }).code || "")
+          : "";
       const msg = err instanceof Error ? err.message : "";
-      if (msg.includes("popup-closed-by-user")) return;
-      setErrorMsg("تعذّر تسجيل الدخول بحساب Google. تأكد من السماح بالنوافذ المنبثقة وحاول مجدداً.");
+      if (code === "auth/popup-closed-by-user" || msg.includes("popup-closed-by-user")) {
+        return;
+      }
+      setIsSidebarOpen(false);
+      if (code === "auth/unauthorized-domain" || msg.includes("unauthorized-domain")) {
+        setErrorMsg(
+          `نطاق التطبيق الحالي (${window.location.hostname}) غير مضاف في النطاقات المصرح بها (Authorized Domains) بمشروع Firebase.`
+        );
+        return;
+      }
+      if (code === "auth/popup-blocked" || msg.includes("popup-blocked")) {
+        setErrorMsg("المتصفح حظر نافذة تسجيل الدخول المنبثقة. اسمح بالنوافذ المنبثقة لهذا الموقع وحاول مجدداً.");
+        return;
+      }
+      if (code === "auth/operation-not-allowed" || msg.includes("operation-not-allowed")) {
+        setErrorMsg("تسجيل الدخول بحساب Google غير مفعّل في إعدادات Firebase Authentication.");
+        return;
+      }
+      setErrorMsg(
+        `تعذّر تسجيل الدخول بحساب Google${code ? ` (${code})` : ""}. تأكد من السماح بالنوافذ المنبثقة وحاول مجدداً.`
+      );
     }
   };
 
@@ -792,8 +867,10 @@ export default function App() {
     try {
       data = JSON.parse(rawText);
     } catch {
+      void refreshQuotaStatus();
       throw new Error("استجابة غير صالحة من الخادم. حاول مجدداً.");
     }
+    void refreshQuotaStatus();
     if (!res.ok) {
       throw new Error(typeof data.error === "string" ? data.error : "تعذّر توليد السيناريو.");
     }
@@ -978,6 +1055,7 @@ export default function App() {
       setErrorMsg(err instanceof Error ? err.message : "حدث خطأ أثناء مناقشة الخطة.");
     } finally {
       setIsPlanningChat(false);
+      void refreshQuotaStatus();
     }
   };
 
@@ -1228,6 +1306,7 @@ export default function App() {
       setErrorMsg(err instanceof Error ? err.message : "تعذّر تحسين المشهد.");
     } finally {
       setIsImprovingSlide(false);
+      void refreshQuotaStatus();
     }
   };
 
@@ -1260,7 +1339,14 @@ export default function App() {
         throw new Error("استجابة غير صالحة من خدمة الصوت. حاول مجدداً.");
       }
       if (!res.ok) {
-        throw new Error(typeof data.error === "string" ? data.error : "فشل توليد الصوت.");
+        const err = new Error(
+          typeof data.error === "string" ? data.error : "فشل توليد الصوت."
+        ) as Error & { status?: number; retryAfterSec?: number };
+        err.status = res.status;
+        if (typeof data.retryAfterSec === "number") {
+          err.retryAfterSec = data.retryAfterSec;
+        }
+        throw err;
       }
       audioBase64 = String(data.audioBase64 || "");
     }
@@ -1291,6 +1377,7 @@ export default function App() {
       setErrorMsg(err instanceof Error ? err.message : "حدث خطأ أثناء توليد الصوت.");
     } finally {
       setTtsLoadingIdx(null);
+      void refreshQuotaStatus();
     }
   };
 
@@ -1315,15 +1402,34 @@ export default function App() {
     let completed = 0;
     let succeeded = 0;
     let firstError: unknown = null;
-    const concurrency = Math.min(3, targetIndices.length);
+    const concurrency = Math.min(2, targetIndices.length);
 
-    const worker = async () => {
+    const worker = async (workerOffset: number) => {
+      if (workerOffset > 0) {
+        await new Promise((r) => setTimeout(r, workerOffset * 260));
+      }
       while (!ttsCancelRef.current && !firstError) {
         const nextIdxPos = cursor++;
         if (nextIdxPos >= targetIndices.length) break;
         const slideIdx = targetIndices[nextIdxPos];
         try {
-          const updated = await generateTtsForSlide(slideIdx, snapshot);
+          let updated: MathSlide | null = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              updated = await generateTtsForSlide(slideIdx, snapshot);
+              break;
+            } catch (slideErr) {
+              const e = slideErr as Error & { status?: number; retryAfterSec?: number };
+              const isRateLimit = e?.status === 429 || (e?.message || "").includes("429") || (e?.message || "").includes("حد الطلبات");
+              const waitSec = Math.min(Math.max(e?.retryAfterSec || 10, 4), 22);
+              if (isRateLimit && attempt < 2 && !ttsCancelRef.current && waitSec <= 22) {
+                setNoticeMsg(`ضغط حصة الدقيقة (RPM) — انتظار تلقائي ${waitSec}ث لإكمال الصوت...`);
+                await new Promise((r) => setTimeout(r, waitSec * 1000));
+                continue;
+              }
+              throw slideErr;
+            }
+          }
           if (updated) {
             succeeded++;
             setProject((prev) => ({
@@ -1331,6 +1437,7 @@ export default function App() {
               slides: prev.slides.map((s, i) => (i === slideIdx ? updated : s)),
             }));
           }
+          await new Promise((r) => setTimeout(r, 180));
         } catch (err) {
           if (!firstError) firstError = err;
           break;
@@ -1342,7 +1449,7 @@ export default function App() {
     };
 
     try {
-      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      await Promise.all(Array.from({ length: concurrency }, (_, idx) => worker(idx)));
       if (firstError) {
         setErrorMsg(firstError instanceof Error ? firstError.message : "توقف توليد الصوت بسبب خطأ.");
       } else if (ttsCancelRef.current) {
@@ -1358,6 +1465,7 @@ export default function App() {
       setTtsLoadingIdx(null);
       setTtsBatchProgress(null);
       ttsCancelRef.current = false;
+      void refreshQuotaStatus();
     }
   };
 
@@ -1869,6 +1977,30 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            {!isStandaloneClientAiMode() && (
+              <button
+                type="button"
+                onClick={() => setIsQuotaModalOpen(true)}
+                title="عداد الحصص المجانية وحالة المفاتيح"
+                className={`min-h-[38px] lg:min-h-[40px] flex items-center gap-1.5 px-2.5 sm:px-3 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                  quotaStatus && quotaStatus.uniqueKeysCount === 0
+                    ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                    : quotaStatus &&
+                        quotaStatus.pools.ai.readyKeys === 0 &&
+                        quotaStatus.pools.tts.readyKeys === 0
+                      ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                      : "border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100"
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5 shrink-0 text-[#0284C7]" />
+                <span className="hidden sm:inline">الحصص</span>
+                {quotaStatus && (
+                  <span className="font-mono-num text-[11px] text-slate-600">
+                    {quotaStatus.pools.ai.readyKeys}/{quotaStatus.pools.ai.totalKeys}
+                  </span>
+                )}
+              </button>
+            )}
             {authReady && (
               cloudUser ? (
                 <button
@@ -3493,6 +3625,15 @@ export default function App() {
           <span className="text-[10px] font-semibold whitespace-nowrap">التصدير</span>
         </button>
       </nav>
+
+      <QuotaCounterModal
+        isOpen={isQuotaModalOpen}
+        onClose={() => setIsQuotaModalOpen(false)}
+        quotaStatus={quotaStatus}
+        isLoading={isLoadingQuota}
+        onRefresh={() => void refreshQuotaStatus()}
+        onResetCooldowns={(resetCounts) => void handleResetQuotaCooldowns(resetCounts)}
+      />
     </div>
   );
 }
