@@ -358,8 +358,8 @@ export async function generateLessonDirect(params: {
     : [{ text: prompt }];
 
   const isLarge = isAutoSlideCount || numericCount > 15;
-  const primaryTimeoutMs = isLarge ? 52000 : isDeep ? 42000 : hasImage ? 36000 : 30000;
-  const fallbackTimeoutMs = isLarge ? 55000 : 38000;
+  const primaryTimeoutMs = isLarge ? 85000 : isDeep ? 68000 : hasImage ? 50000 : 45000;
+  const fallbackTimeoutMs = isLarge ? 75000 : 48000;
 
   const invoke = async (model: string, thinkingLevel: "LOW" | "MEDIUM" | "HIGH" | null, timeoutMs: number) =>
     runWithKeyRotation(role, async (apiKey) => {

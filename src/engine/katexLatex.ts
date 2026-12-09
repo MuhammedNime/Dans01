@@ -91,7 +91,7 @@ function readForwardAtom(
     const grp = readBalanced(str, start);
     return { content: grp.content, end: grp.end, wasGrouped: true };
   }
-  const m = str.slice(start).match(/^([A-Za-z0-9\u0600-\u06FF.]+|\?+)/);
+  const m = str.slice(start).match(/^([+-]?(?:\\[A-Za-z]+|[A-Za-z0-9\u0600-\u06FF.]+)|\?+)/);
   if (m) {
     return { content: m[1], end: start + m[1].length, wasGrouped: false };
   }
@@ -169,7 +169,7 @@ function popBackwardAtom(
   }
 
   const val = last.value;
-  const m = val.match(/^(.*?)([A-Za-z0-9\u0600-\u06FF.]+)\s*$/);
+  const m = val.match(/^(.*?)(\\[A-Za-z]+|[A-Za-z0-9\u0600-\u06FF.]+'+|[A-Za-z0-9\u0600-\u06FF.]+)\s*$/);
   if (m && m[2]) {
     const prefix = m[1];
     const token = m[2];
@@ -335,12 +335,23 @@ function escapePlainTextChunk(text: string): string {
     .replace(/≤/g, " \\le ")
     .replace(/≥/g, " \\ge ")
     .replace(/±/g, " \\pm ")
+    .replace(/->/g, " \\to ")
     .replace(/→/g, " \\rightarrow ")
     .replace(/←/g, " \\leftarrow ")
+    .replace(/⇒/g, " \\Rightarrow ")
+    .replace(/∞/g, " \\infty ")
+    .replace(/Δ/g, " \\Delta ")
+    .replace(/θ/g, " \\theta ")
+    .replace(/α/g, " \\alpha ")
+    .replace(/β/g, " \\beta ")
+    .replace(/γ/g, " \\gamma ")
+    .replace(/∫/g, " \\int ")
+    .replace(/Σ/g, " \\sum ")
+    .replace(/∈/g, " \\in ")
     .replace(/π/g, " \\pi ")
     .replace(/°/g, "^{\\circ}")
     .replace(/✓/g, " \\checkmark ")
-    .replace(/(?<!\\)\b(log|ln|sin|cos|tan|lim)\b/g, "\\$1 ")
+    .replace(/(?<!\\)\b(arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|sin|cos|tan|sec|csc|cot|exp|lim)\b/g, "\\$1 ")
     .replace(/(?<!\\)%/g, "\\%")
     .replace(/\|/g, " \\;\\big|\\; ")
     .replace(/(?<=^|\s)_(?=\s|$)/g, "\\underline{\\phantom{0}}");
@@ -460,13 +471,18 @@ export function shouldRenderUnifiedMath(raw: string): boolean {
   const trimmed = (raw || "").trim();
   if (!trimmed || isPureArabicText(trimmed)) return false;
 
-  // Explicit LaTeX commands should always stay inside unified LaTeX/Canvas math parser
-  if (/\\(?:frac|sqrt|sin|cos|tan|text|cdot|times|div|theta|pi)\b/.test(trimmed)) {
+  // Explicit LaTeX commands or calculus arrows should always stay inside unified LaTeX/Canvas math parser
+  if (
+    /\\(?:frac|sqrt|lim|to|rightarrow|leftarrow|Rightarrow|infty|Delta|int|sum|prod|sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp|text|cdot|times|div|theta|alpha|beta|gamma|pi|approx|neq|le|ge|pm|left|right|in)\b/.test(
+      trimmed
+    ) ||
+    /(?:->|[∞∫Σ])/.test(trimmed)
+  ) {
     return true;
   }
 
   // Equations or formulas starting with Latin math, digits, radical, or grouping (e.g. "sin(θ) = المقابل / الوتر")
-  if (/^[A-Za-z0-9√(\[]/.test(trimmed) && /[=+\-×÷*/^<>≈≠≤≥]/.test(trimmed)) {
+  if (/^[A-Za-z0-9√(\[]/.test(trimmed) && /[=+\-×÷*/^<>≈≠≤≥']/.test(trimmed)) {
     return true;
   }
 

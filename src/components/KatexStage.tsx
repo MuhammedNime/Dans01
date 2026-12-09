@@ -2027,32 +2027,35 @@ export function KatexStage({
                           </div>
 
                           {/* Centered Writing Area with Progressive Clip & Moving Pen Nib */}
-                          <div
-                            style={{
-                              position: "absolute",
-                              left: "36px",
-                              right: "76px",
-                              top: `${relExprTop - 44}px`,
-                              height: "88px",
-                            }}
-                            className="flex items-center justify-center"
-                          >
-                            <div className="relative inline-flex items-center justify-center">
-                              <div style={{ clipPath }}>
-                                <KatexMath
-                                  expr={row.step.expr}
-                                  notationMode={notationMode}
-                                  accentPart={row.step.accentPart}
-                                  crossOutPart={row.step.crossOutPart}
-                                  accentColor={palette.accent}
-                                  crossActive={row.crossP > 0.35}
-                                  fontSizePx={row.exprFontSize}
-                                  maxWidthPx={680}
-                                  maxHeightPx={Math.round(row.height * 0.56)}
-                                  color={row.isFinalAnswer ? palette.accent : palette.ink}
-                                  displayMode={false}
-                                />
-                              </div>
+                          {(() => {
+                            const writeBoxH = Math.max(88, Math.round(row.height * 0.58));
+                            return (
+                              <div
+                                style={{
+                                  position: "absolute",
+                                  left: "36px",
+                                  right: "76px",
+                                  top: `${relExprTop - writeBoxH / 2}px`,
+                                  height: `${writeBoxH}px`,
+                                }}
+                                className="flex items-center justify-center"
+                              >
+                                <div className="relative inline-flex items-center justify-center">
+                                  <div style={{ clipPath }}>
+                                    <KatexMath
+                                      expr={row.step.expr}
+                                      notationMode={notationMode}
+                                      accentPart={row.step.accentPart}
+                                      crossOutPart={row.step.crossOutPart}
+                                      accentColor={palette.accent}
+                                      crossActive={row.crossP > 0.35}
+                                      fontSizePx={row.exprFontSize}
+                                      maxWidthPx={680}
+                                      maxHeightPx={writeBoxH - 4}
+                                      color={row.isFinalAnswer ? palette.accent : palette.ink}
+                                      displayMode={false}
+                                    />
+                                  </div>
 
                               {/* Animated Pen / Chalk Nib Following Live Stroke Front */}
                               {row.penActive && (
@@ -2093,6 +2096,8 @@ export function KatexStage({
                               )}
                             </div>
                           </div>
+                        );
+                      })()}
 
                           {/* Applied Mathematical Property / Rule Tag */}
                           {propText && row.propertyP > 0.02 && (
@@ -3343,12 +3348,16 @@ export function KatexStage({
 
           {slide.layout === "steps_list" && (() => {
             const stepCount = slide.steps?.length || 0;
-            const isCompact = stepCount >= 4;
-            const mainTop = isCompact ? 388 : stageCenterY - 405;
-            const startY = isCompact ? 534 : stageCenterY - 220;
-            const rowH = isCompact ? 114 : 134;
-            const rowGap = isCompact ? 130 : 158;
-            const pillTop = Math.min(1210, startY + Math.max(1, stepCount) * rowGap + 24);
+            const isDense = stepCount >= 5;
+            const isSix = stepCount >= 6;
+            const isCompact = stepCount === 4;
+            const mainTop = isDense ? 356 : isCompact ? 388 : stageCenterY - 405;
+            const startY = isSix ? 482 : isDense ? 492 : isCompact ? 534 : stageCenterY - 220;
+            const rowH = isSix ? 94 : isDense ? 104 : isCompact ? 114 : 134;
+            const rowGap = isSix ? 108 : isDense ? 118 : isCompact ? 130 : 158;
+            const exprFont = isSix ? 30 : isDense ? 33 : isCompact ? 36 : 40;
+            const noteFont = isSix ? "21px" : isDense ? "23px" : isCompact ? "25px" : "27px";
+            const pillTop = Math.min(1235, startY + Math.max(1, stepCount) * rowGap + 24);
 
             return (
               <>
@@ -3358,7 +3367,7 @@ export function KatexStage({
                     left: "80px",
                     right: "80px",
                     top: `${mainTop}px`,
-                    height: "126px",
+                    height: isDense ? "112px" : "126px",
                   }}
                   className="flex items-center justify-center"
                 >
@@ -3369,9 +3378,9 @@ export function KatexStage({
                     crossOutPart={slide.crossOutPart}
                     accentColor={palette.accent}
                     crossActive={crossActive}
-                    fontSizePx={isCompact ? 70 : 80}
+                    fontSizePx={isDense ? 62 : isCompact ? 70 : 80}
                     maxWidthPx={900}
-                    maxHeightPx={116}
+                    maxHeightPx={isDense ? 106 : 116}
                     color={palette.ink}
                   />
                 </div>
@@ -3395,15 +3404,15 @@ export function KatexStage({
                         height: `${rowH}px`,
                         backgroundColor: isSpokenActive ? palette.accentSoft : palette.cardBg,
                         border: `${isSpokenActive ? 3.5 : 2}px solid ${isSpokenActive ? palette.accent : palette.cardBorder}`,
-                        borderRadius: "26px",
+                        borderRadius: isDense ? "22px" : "26px",
                         opacity: stepEnter,
                         transform: `scale(${1 + 0.028 * stepPulse})`,
                         boxShadow: isSpokenActive
                           ? `0 12px 30px rgba(245, 158, 11, ${0.22 * stepPulse})`
                           : undefined,
-                        padding: "8px 26px",
+                        padding: isDense ? "6px 24px" : "8px 26px",
                       }}
-                      className="flex items-center justify-between gap-4 overflow-hidden"
+                      className="flex items-center justify-between gap-3 overflow-hidden"
                     >
                       <div
                         style={{
@@ -3420,9 +3429,9 @@ export function KatexStage({
                           expr={hideStepForQuiz ? "؟" : step.expr}
                           notationMode={notationMode}
                           accentColor={palette.accent}
-                          fontSizePx={isCompact ? 36 : 40}
-                          maxWidthPx={405}
-                          maxHeightPx={rowH - 18}
+                          fontSizePx={exprFont}
+                          maxWidthPx={440}
+                          maxHeightPx={rowH - 14}
                           color={isLast ? palette.accent : palette.ink}
                           displayMode={false}
                         />
@@ -3430,10 +3439,10 @@ export function KatexStage({
                       <div
                         dir="rtl"
                         style={{
-                          fontSize: isCompact ? "25px" : "27px",
+                          fontSize: noteFont,
                           color: palette.muted,
                           fontFamily: "var(--font-sans)",
-                          maxWidth: "330px",
+                          maxWidth: "310px",
                         }}
                         className="font-semibold text-right shrink-0 line-clamp-2 overflow-hidden"
                       >
@@ -3441,13 +3450,13 @@ export function KatexStage({
                       </div>
                       <div
                         style={{
-                          width: "44px",
-                          height: "44px",
+                          width: isDense ? "38px" : "44px",
+                          height: isDense ? "38px" : "44px",
                           borderRadius: "13px",
                           backgroundColor: isSpokenActive || isLast ? palette.accent : palette.accentSoft,
                           color: isSpokenActive || isLast ? "#FFFFFF" : palette.accent,
                           fontFamily: "var(--font-mono)",
-                          fontSize: "22px",
+                          fontSize: isDense ? "20px" : "22px",
                         }}
                         className="shrink-0 flex items-center justify-center font-extrabold"
                       >

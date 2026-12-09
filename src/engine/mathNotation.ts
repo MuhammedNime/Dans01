@@ -179,8 +179,8 @@ function readSimpleAtomBackward(
   }
 
   const val = last.value;
-  // Take trailing contiguous alphanumeric/Arabic/dot characters
-  const m = val.match(/^(.*?)([A-Za-z0-9\u0600-\u06FF.]+)\s*$/);
+  // Take trailing contiguous LaTeX command, primed symbol, or alphanumeric/Arabic/dot characters
+  const m = val.match(/^(.*?)(\\[A-Za-z]+|[A-Za-z0-9\u0600-\u06FF.]+'+|[A-Za-z0-9\u0600-\u06FF.]+)\s*$/);
   if (m && m[2]) {
     const prefix = m[1];
     const token = m[2];
@@ -199,7 +199,7 @@ function readSimpleAtomForward(str: string, start: number): { content: string; e
   if (str[start] === "(" || str[start] === "{") {
     return readBalanced(str, start);
   }
-  const m = str.slice(start).match(/^([A-Za-z0-9\u0600-\u06FF.]+|\?+)/);
+  const m = str.slice(start).match(/^([+-]?(?:\\[A-Za-z]+|[A-Za-z0-9\u0600-\u06FF.]+)|\?+)/);
   if (m) {
     return { content: m[1], end: start + m[1].length };
   }
@@ -232,12 +232,15 @@ function normalizeLatexForCanvas(expr: string): string {
     .replace(/\\theta/g, "θ")
     .replace(/\\alpha/g, "α")
     .replace(/\\beta/g, "β")
+    .replace(/\\gamma/g, "γ")
     .replace(/\\Delta/g, "Δ")
-    .replace(/\\rightarrow|\\to/g, "→")
+    .replace(/\\in\b/g, "∈")
+    .replace(/\\notin\b/g, "∉")
+    .replace(/\\rightarrow|\\to\b|->/g, "→")
     .replace(/\\leftarrow/g, "←")
     .replace(/\\Rightarrow/g, "⇒")
     .replace(/\\checkmark/g, "✓")
-    .replace(/\\(log|ln|sin|cos|tan)\b/g, "$1")
+    .replace(/\\(arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|sin|cos|tan|sec|csc|cot|exp)\b/g, "$1")
     .replace(/\\%/g, "%")
     .replace(/\s+/g, " ")
     .trim();
@@ -373,8 +376,8 @@ export function parseMathNodes(
       }
     }
 
-    // Handle big operators: \int, \sum, \prod, \lim (or unicode ∫, Σ) with optional _ / ^ limits
-    const bigOpMatch = rawExpr.slice(i).match(/^(\\(?:int|sum|prod|lim)\b|[∫Σ])/);
+    // Handle big operators: \int, \sum, \prod, \lim, bare lim_{...}, or unicode ∫, Σ
+    const bigOpMatch = rawExpr.slice(i).match(/^(\\(?:int|sum|prod|lim)\b|lim(?=\s*_)|[∫Σ])/);
     if (bigOpMatch) {
       const rawSym = bigOpMatch[1];
       const sym =
@@ -1058,10 +1061,14 @@ function getOffscreenMeasureCtx(): CanvasRenderingContext2D | null {
 export function hasRichMathTokens(raw: string): boolean {
   const trimmed = (raw || "").trim();
   if (!trimmed || isPureArabicText(trimmed)) return false;
-  if (/\\(?:frac|sqrt|vec|overline|hat|int|sum|prod|lim|begin|cdot|times|div|pi|theta|approx|neq|le|ge|pm)\b/.test(trimmed)) {
+  if (
+    /\\(?:frac|sqrt|vec|overline|hat|int|sum|prod|lim|to|rightarrow|leftarrow|Rightarrow|infty|Delta|alpha|beta|gamma|arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|ln|log|exp|begin|cdot|times|div|pi|theta|approx|neq|le|ge|pm)\b/.test(
+      trimmed
+    )
+  ) {
     return true;
   }
-  if (/[√^_∫Σ]/.test(trimmed)) return true;
+  if (/[√^_∫Σ→←∞Δθπαβ]|->/.test(trimmed)) return true;
   if (/(?:^|[^0-9A-Za-z])[\da-zA-Z\u0600-\u06FF()]+\s*\/\s*[\da-zA-Z\u0600-\u06FF()]+/.test(trimmed)) {
     return true;
   }

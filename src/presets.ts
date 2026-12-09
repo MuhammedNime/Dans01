@@ -63,6 +63,13 @@ export const PRESET_TOPICS: {
   prompt: string;
 }[] = [
   {
+    id: "calculus-full-derivatives",
+    label: "الاشتقاق من التعريف حتى قواعد كل الدوال",
+    format: "deep_mastery",
+    domain: "functions_calculus",
+    prompt: "شرح الاشتقاق من التعريف باستخدام النهاية lim_{h->0} (f(x+h)-f(x))/h مع المماس المتحرك على الرسم البياني ثم قواعد اشتقاق القوى والضرب والقسمة والسلسلة والدوال المثلثية والأسية واللوغاريتمية مع أمثلة تطبيقية",
+  },
+  {
     id: "calculus-tangent",
     label: "المماس والمشتقة على y = x² (حركة حيّة)",
     format: "visual_proof",

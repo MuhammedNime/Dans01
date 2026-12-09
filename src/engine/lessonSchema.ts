@@ -118,14 +118,15 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - إذا طُلب "صح أم خطأ (true_false)": افتح بادّعاء رياضي مرتبط بسؤال الدرس، ثم اختبره بالأرقام أو الرسم، ثم احسم (صح أم خطأ) مع التصحيح عبر find_mistake أو step_equation.
    - إذا طُلب "أسلوب العصي (sticks_visual)": اجعل تخطيط "sticks_math" هو محور الفيديو الرئيسي ولا تستبدله بالمعادلات الجبرية المجردة!
    - وإذا وُجدت «خطة فيديو معتمدة» من المستخدم، التزم بها مشهداً بمشهد!
-4. اجعل النصوص على الشاشة مختصرة وواضحة بينما يكون التعليق الصوتي (narration) غنياً وشارحاً بالعربية الفصحى السلسة (10 إلى 24 كلمة يشرح فيها المعلم *لماذا* نفعل كل خطوة، وبأرقام مكتوبة حروفاً لتُقرأ بدقة):
+4. اجعل النصوص على الشاشة مختصرة وواضحة بينما يكون التعليق الصوتي (narration) غنياً وشارحاً بالعربية الفصحى السلسة (14 إلى 36 كلمة يشرح فيها المعلم *لماذا* نفعل كل خطوة، وبأرقام ورموز منطوقة بالعربية مثل «مشتقة الدالة»، «نهاية عندما تقترب إتش من الصفر»، «جا إكس»، «جتا إكس»، بدون كتابة أوامر لاتكس مسبوقة بشرطة مائلة مثل \\frac أو \\lim داخل حقل narration):
    - kicker: 1-3 كلمات.
    - title: 2-4 كلمات واضحة.
-   - mainExpression: تعبير رياضي واضح يدعم الكسور (8/9 أو (a+b)/c) والأسس (x^2، 8^(x-4)) والجذور (√25، √(c^2)).
+   - mainExpression: تعبير رياضي واضح يدعم الكسور (\\frac{a}{b} أو (a+b)/c) والأسس (x^2، e^(3x)) والجذور (√25، √(c^2)) والنهايات (\\lim_{h \\to 0}) والمشتقات (f'(x)، d/dx).
 5. تفاصيل التخطيطات المتخصصة:
    - "hero_hook": مدخل مشوّق للسؤال نفسه مع تنويع visualData.hookStyle بين ("framed_card" | "versus_split" | "spotlight_question" | "blueprint_grid" | "orbital_ring"). تُستخدم "orbital_ring" فقط للعبارات القصيرة جداً أقل من 8 أحرف مثل "√87 = ?".
    - "equation_morph": يعرض 3 إلى 5 سطور متتالية في visualData.morphStages: [{ expr, movingToken, toToken, motionType, note }] حيث motionType أحد ("to_exponent" | "cross_equals" | "flip_sign" | "arc_up" | "cancel_merge").
    - "live_solve": يثبّت visualData.liveSolveQuestion بالأعلى ويكتب 3 إلى 6 خطوات في visualData.liveSolveSteps: [{ expr, propertyLabel, note, accentPart, crossOutPart, isFinalAnswer }].
+   - "steps_list": يعرض حتى 6 قواعد أو خطوات منظّمة في steps [{ expr, note }] (مثالي لجدول قواعد الاشتقاق أو ملخص القوانين).
    - "vertical_arithmetic": visualData.verticalArithmetic: { op: "add" | "sub" | "mul", operandA, operandB }.
    - "sticks_math": visualData.sticksMath: { mode: "japanese_multiply" | "counting_ops", op: "add" | "sub" | "mul", operandA, operandB, captionNote }.
    - "long_division": visualData.longDivision: { dividend, divisor }.
@@ -671,7 +672,7 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
       : {};
 
   let normalizedSteps = Array.isArray(s.steps)
-    ? s.steps.slice(0, 4).map((st: Record<string, unknown>) => ({
+    ? s.steps.slice(0, 6).map((st: Record<string, unknown>) => ({
         expr: String(st?.expr || ""),
         note: String(st?.note || ""),
       }))
@@ -1446,7 +1447,7 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
   const seqObj = cleanVisual?.sequencePattern as { terms?: unknown[] } | undefined;
   const seqCount = Array.isArray(seqObj?.terms) ? seqObj.terms.length : 0;
   const wordCount = String(s.narration || "").split(/\s+/).filter(Boolean).length;
-  const baseDur = Math.max(2.8, Math.min(11, wordCount * 0.45 + 1.0));
+  const baseDur = Math.max(2.8, Math.min(16, wordCount * 0.45 + 1.1));
   const durationSec =
     layout === "long_division" && longDivCount >= 1
       ? Math.min(20, Math.max(baseDur, longDivCount * 2.8 + 2.2))
@@ -1455,18 +1456,20 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         : layout === "sticks_math"
           ? Math.min(16, Math.max(baseDur, 8.4))
           : layout === "live_solve" && liveSolveCount >= 2
-            ? Math.min(18, Math.max(baseDur, liveSolveCount * 2.35 + 1.2))
+            ? Math.min(19, Math.max(baseDur, liveSolveCount * 2.4 + 1.2))
             : layout === "equation_morph" && morphCount >= 2
-              ? Math.min(15, Math.max(baseDur, morphCount * 2.25))
-              : layout === "sequence_pattern"
-                ? Math.max(baseDur, Math.min(11, 3.2 + seqCount * 0.85))
-                : layout === "geometry_angles" || layout === "venn_sets" || layout === "term_breakdown" || layout === "quadratic_cross"
-                  ? Math.max(baseDur, 5.6)
-                  : layout === "animated_diagram"
-                    ? Math.max(baseDur, 4.8)
-                    : layout === "challenge_outro" && cleanVisual?.challengeAnswer
-                      ? Math.max(baseDur, 5.2)
-                      : baseDur;
+              ? Math.min(16, Math.max(baseDur, morphCount * 2.25))
+              : layout === "steps_list" && normalizedSteps.length >= 2
+                ? Math.min(16, Math.max(baseDur, 2.4 + normalizedSteps.length * 1.45))
+                : layout === "sequence_pattern"
+                  ? Math.max(baseDur, Math.min(12, 3.2 + seqCount * 0.85))
+                  : layout === "geometry_angles" || layout === "venn_sets" || layout === "term_breakdown" || layout === "quadratic_cross"
+                    ? Math.max(baseDur, 5.6)
+                    : layout === "animated_diagram"
+                      ? Math.max(baseDur, 5.4)
+                      : layout === "challenge_outro" && cleanVisual?.challengeAnswer
+                        ? Math.max(baseDur, 5.2)
+                        : baseDur;
 
   return {
     id: existingId || `slide-${Date.now()}-${idx}`,
@@ -1547,12 +1550,24 @@ export function normalizeNarrationForTts(text: string): string {
     .replace(/\$/g, " ")
     .replace(/\\left|\\right/g, " ")
     .replace(/\\text\{([^{}]*)\}/g, " $1 ")
+    .replace(/\\lim_\{([^{}]+)\}|lim_\{([^{}]+)\}/g, (_, a, b) => ` نهاية عندما ${a || b} `)
+    .replace(/\\lim\b/g, " نهاية ")
+    .replace(/\\frac\{d\}\{d([a-zA-Z])\}/g, " مشتقة بالنسبة إلى $1 ")
+    .replace(/\\frac\{d([a-zA-Z])\}\{d([a-zA-Z])\}/g, " مشتقة $1 بالنسبة إلى $2 ")
+    .replace(/\bdy\s*\/\s*dx\b/gi, " دي واي على دي إكس ")
+    .replace(/\bd\s*\/\s*d([a-zA-Z])\b/g, " مشتقة بالنسبة إلى $1 ")
+    .replace(/\b([fghFGH])''\s*\(\s*([^)]+)\s*\)/g, " المشتقة الثانية للدالة $1 لـ $2 ")
+    .replace(/\b([fghFGH])'\s*\(\s*([^)]+)\s*\)/g, " مشتقة الدالة $1 لـ $2 ")
+    .replace(/\b([fghFGH])\s*\(\s*([^)]+)\s*\)/g, " الدالة $1 لـ $2 ")
+    .replace(/\b([a-zA-Z])''/g, " المشتقة الثانية لـ $1 ")
+    .replace(/\b([a-zA-Z])'/g, " مشتقة $1 ")
     .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "$1 على $2 ")
     .replace(/\\sqrt(?:\[([^\]]+)\])?\{([^{}]+)\}/g, (_, root, inner) =>
       root ? ` الجذر رقم ${root} لـ ${inner} ` : ` الجذر التربيعي لـ ${inner} `
     )
     .replace(/√\(([^)]+)\)/g, " الجذر التربيعي لـ $1 ")
     .replace(/√([0-9٠-٩A-Za-zسصع]+)/g, " الجذر التربيعي لـ $1 ")
+    .replace(/\be\^\{([^}]+)\}|\be\^\(([^)]+)\)|\be\^([a-zA-Z0-9]+)/g, (_, a, b, c) => ` الدالة الأسية إي أس ${a || b || c} `)
     .replace(/\(([^()]+)\)\^2|\(([^()]+)\)²/g, (_, a, b) => ` القوس ${a || b} الكل تربيع `)
     .replace(/\(([^()]+)\)\^3|\(([^()]+)\)³/g, (_, a, b) => ` القوس ${a || b} الكل تكعيب `)
     .replace(/\(([^()]+)\)\^\(([^)]+)\)/g, " القوس $1 الكل أس $2 ")
@@ -1567,6 +1582,7 @@ export function normalizeNarrationForTts(text: string): string {
     .replace(/([0-9٠-٩]+)[.٫]([0-9٠-٩]+)/g, "$1 فاصلة $2")
     .replace(/([0-9٠-٩]+)\s*°/g, "$1 درجة")
     .replace(/(?:^|\s)\b(\d+)\s*\/\s*(\d+)\b/g, " $1 على $2 ")
+    .replace(/->|\\to\b|→|\\rightarrow/g, " تقترب من ")
     .replace(/≠|\\neq/g, " لا يساوي ")
     .replace(/≈|\\approx/g, " يساوي تقريباً ")
     .replace(/≤|\\le/g, " أصغر من أو يساوي ")
@@ -1588,18 +1604,29 @@ export function normalizeNarrationForTts(text: string): string {
     // Binary minus vs unary negative
     .replace(/(?<=[0-9٠-٩A-Za-zسصعن)])\s*[−-]\s*(?=[0-9٠-٩A-Za-zسصعن(])/g, " ناقص ")
     .replace(/(?:^|(?<=[\s=(]))[−-]\s*([0-9٠-٩A-Za-zسصعن]+)/g, " سالب $1 ")
-    .replace(/\\(sin|cos|tan|log|ln|lim)\b/g, (_, fn) =>
-      fn === "sin"
-        ? " جا "
-        : fn === "cos"
-          ? " جتا "
-          : fn === "tan"
-            ? " ظا "
-            : fn === "log"
-              ? " لوغاريتم "
-              : fn === "ln"
-                ? " اللوغاريتم الطبيعي "
-                : " نهاية "
+    .replace(
+      /(?:\\|\b)(arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|log|ln|exp|lim)\b/g,
+      (_, fn) => {
+        const spokenMap: Record<string, string> = {
+          arcsin: " معكوس جا ",
+          arccos: " معكوس جتا ",
+          arctan: " معكوس ظا ",
+          sinh: " جا الزائدية ",
+          cosh: " جتا الزائدية ",
+          tanh: " ظا الزائدية ",
+          sin: " جا ",
+          cos: " جتا ",
+          tan: " ظا ",
+          sec: " قا ",
+          csc: " قتا ",
+          cot: " ظتا ",
+          log: " لوغاريتم ",
+          ln: " اللوغاريتم الطبيعي ",
+          exp: " الدالة الأسية ",
+          lim: " نهاية ",
+        };
+        return spokenMap[fn] || ` ${fn} `;
+      }
     )
     .replace(/[{}()\\]/g, " ");
 
@@ -1730,7 +1757,7 @@ export function buildLessonPrompt(params: {
   const selectedBlueprint = formatBlueprints[formatStyle] || formatBlueprints.live_solve;
   const gradeGuidance = gradeGuidanceMap[gradeLevel] || gradeGuidanceMap.general;
   const topicHasGraphingSubject =
-    /دال[هة]|منحن[ىي]|رسم\s*بيان|تمثيل\s*بيان|مماس|تكامل|مشتق|نهاي[هة]|ميل|متجه|إحداث|sin|cos|tan|f\(x\)|y\s*=|تربيع/i.test(
+    /دال[هة]|دوال|منحن[ىي]|رسم\s*بيان|تمثيل\s*بيان|مماس|تكامل|مشتق|اشتقاق|تفاضل|قواعد\s*الاشتقاق|نهاي[هة]|ميل|متجه|إحداث|لوغاريتم|أسي[هة]|مثلثي[هة]|sin|cos|tan|sec|csc|cot|ln|log|exp|lim|f\(x\)|y\s*=|تربيع/i.test(
       topic
     );
 
@@ -1754,6 +1781,33 @@ export function buildLessonPrompt(params: {
   const domainRules: string[] = [];
   if (resolvedDomain !== "auto" && domainSpec.promptDirective) {
     domainRules.push(domainSpec.promptDirective);
+  }
+  const isCalculusTopic =
+    resolvedDomain === "functions_calculus" ||
+    /اشتقاق|مشتق|تفاضل|تكامل|مماس|نهاي[هة]|تعريف\s*(?:ال)?مشتق|قواعد\s*الاشتقاق|derivative|calculus/i.test(
+      topic
+    );
+  const isComprehensiveLesson =
+    isAutoSlideCount ||
+    /من\s*(?:ال)?تعريف|من\s*الصفر|كل\s*(?:ال)?دوال|جميع\s*(?:ال)?قواعد|شامل|متكامل|حتى\s*الاحتراف|للاحتراف/i.test(
+      topic
+    );
+
+  if (isCalculusTopic) {
+    domainRules.push(
+      `خارطة درس التفاضل والاشتقاق الاحترافي:
+- إذا طلب الموضوع "من التعريف" أو "كل الدوال"، قسّم المشاهد بذكاء دون حشو ولا سطحية:
+  (1) "hero_hook": مدخل جذّاب حول معدل التغيّر اللحظي وميل المماس.
+  (2) "animated_diagram" (إن كانت الرسوم مفعّلة): ارسم دالة واضحة مثل x^2 مع trackDot: true و tangentDot: true لإظهار المماس المتحرك وميله بصرياً.
+  (3) تعريف المشتقة بالنهاية في "step_equation" أو "live_solve": f'(x) = \\lim_{h \\to 0} \\frac{f(x+h) - f(x)}{h} مع برهان كامل خطوة بخطوة على مثال x^2 (فك القوس -> اختصار x^2 -> القسمة على h -> التعويض h -> 0 للوصول إلى 2x) دون قفز أي خطوة جبرية!
+  (4) قواعد الجبر والضرب والقسمة والسلسلة منظّمة بوضوح في "steps_list" (حتى 6 بنود مرتبة) متبوعة بأمثلة تطبيقية واضحة في "live_solve".
+  (5) مشتقات الدوال المثلثية (\\sin, \\cos, \\tan, \\sec, \\csc, \\cot) والدوال الأسية واللوغاريتمية (e^x, a^x, \\ln x, \\log_a x) في شرائح "steps_list" مستقلة واضحة غير مكدّسة، ثم مثال مركّب يجمع قاعدة السلسلة مثل (\\sin(x^2))' أو (e^{3x})'.
+- اجعل التعليق الصوتي (narration) يشرح المعنى والفكرة بالعربية المنطوقة السلسة بدون رموز لاتكس خام، بينما تكون المعادلات على الشاشة بصياغة لاتكس دقيقة ونظيفة.`
+    );
+  } else if (isComprehensiveLesson) {
+    domainRules.push(
+      `توجيه الدروس الشاملة: يغطي طلب المستخدم رحلة متكاملة من الأساس للتطبيق المتقدم. لا تكرّر قالب خطوة واحدة مملّة، بل رتّب المشاهد منطقياً: مفهوم تمهيدي ← رسم بصري أو مثال أساسي ← تلخيص القواعد في steps_list (حتى 6 بنود) ← تطبيق متدرّج في live_solve ← تحدٍ ختامي ذكي.`
+    );
   }
   if (
     resolvedDomain === "division_long" ||

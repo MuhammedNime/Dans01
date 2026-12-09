@@ -75,7 +75,7 @@ function normalizeToEvalExpr(raw: string): string {
     .replace(/\\cdot|\\times/g, "*")
     .replace(/\\div/g, "/")
     .replace(/\\pi/g, "pi")
-    .replace(/\\(sin|cos|tan|ln|log|abs)\b/g, "$1");
+    .replace(/\\(arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|ln|log|exp|abs)\b/g, "$1");
 
   // Map common Arabic algebraic letters to x/y/z/a/b/c
   const varMap: Record<string, string> = {
@@ -105,7 +105,10 @@ function normalizeToEvalExpr(raw: string): string {
 }
 
 function extractUnknownVars(evalExpr: string): string[] {
-  const stripped = evalExpr.replace(/\b(sin|cos|tan|sqrt|abs|ln|log|exp|pi|e)\b/gi, "");
+  const stripped = evalExpr.replace(
+    /\b(arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|sqrt|abs|ln|log|exp|pi|e)\b/gi,
+    ""
+  );
   const matches = stripped.match(/[a-zA-Z]/g) || [];
   return Array.from(new Set(matches.map((m) => m.toLowerCase())));
 }
@@ -143,6 +146,12 @@ function hasBalancedDelimiters(expr: string): { balanced: boolean; reason?: stri
   return { balanced: true };
 }
 
+function isCalculusOrSymbolicEquation(raw: string): boolean {
+  return /['′]|\\lim|lim\s*_|\b(lim)\b|\\to\b|->|→|\\Delta|Δ|∞|\\infty|\\int|∫|\\sum|Σ|d\s*\/\s*dx|dy\s*\/\s*dx|\\frac\s*\{d\}|\b[fghFGH]\s*\(/.test(
+    raw
+  );
+}
+
 function validateEquationChain(exprs: string[]): SlideValidationIssue[] {
   const issues: SlideValidationIssue[] = [];
   let solvedVar: { name: string; val: number } | null = null;
@@ -151,6 +160,7 @@ function validateEquationChain(exprs: string[]): SlideValidationIssue[] {
   for (let i = exprs.length - 1; i >= 0; i--) {
     const raw = exprs[i] || "";
     if (/(≠|≈|≤|≥|<|>|→|\\neq|\\approx|\\le|\\ge|\\rightarrow|\\pm|±)/.test(raw)) continue;
+    if (isCalculusOrSymbolicEquation(raw)) continue;
     const parts = raw.split("=");
     if (parts.length !== 2) continue;
     const left = normalizeToEvalExpr(parts[0]);
@@ -172,6 +182,7 @@ function validateEquationChain(exprs: string[]): SlideValidationIssue[] {
 
   for (const raw of exprs) {
     if (!raw || /(≠|≈|≤|≥|<|>|→|\\neq|\\approx|\\le|\\ge|\\rightarrow|\\pm|±)/.test(raw)) continue;
+    if (isCalculusOrSymbolicEquation(raw)) continue;
     const parts = raw.split("=");
     if (parts.length !== 2) continue;
     let lhs = normalizeToEvalExpr(parts[0]);

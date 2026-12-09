@@ -2944,15 +2944,17 @@ export function renderSlideFrame(
     }
   } else if (slide.layout === "steps_list") {
     const steps = slide.steps && slide.steps.length > 0 ? slide.steps : [];
-    const isCompact = steps.length >= 4;
-    const mainCy = isCompact ? 452 : stageCenterY - 342;
+    const isDense = steps.length >= 5;
+    const isSix = steps.length >= 6;
+    const isCompact = steps.length === 4;
+    const mainCy = isDense ? 412 : isCompact ? 452 : stageCenterY - 342;
 
     drawRichMath(ctx, slide.mainExpression, {
       cx: centerX,
       cy: mainCy,
-      baseSize: isCompact ? 74 : 84,
+      baseSize: isDense ? 62 : isCompact ? 74 : 84,
       maxWidth: 900,
-      maxHeight: 118,
+      maxHeight: isDense ? 106 : 118,
       inkColor: palette.ink,
       accentColor: palette.accent,
       accentPart: slide.accentPart,
@@ -2962,9 +2964,12 @@ export function renderSlideFrame(
       notationMode,
     });
 
-    const rowH = isCompact ? 114 : 134;
-    const rowGap = isCompact ? 130 : 158;
-    const startY = (isCompact ? 534 : stageCenterY - 220) + rowH / 2;
+    const rowH = isSix ? 94 : isDense ? 104 : isCompact ? 114 : 134;
+    const rowGap = isSix ? 108 : isDense ? 118 : isCompact ? 130 : 158;
+    const startBaseY = isSix ? 482 : isDense ? 492 : isCompact ? 534 : stageCenterY - 220;
+    const startY = startBaseY + rowH / 2;
+    const exprBaseSz = isSix ? 30 : isDense ? 33 : isCompact ? 36 : 40;
+    const baseNoteSz = isSix ? 21 : isDense ? 23 : isCompact ? 25 : 27;
 
     steps.forEach((step, idx) => {
       const stepDelay = idx * 0.45;
@@ -2982,7 +2987,7 @@ export function renderSlideFrame(
         ctx.shadowColor = "rgba(245, 158, 11, 0.25)";
         ctx.shadowBlur = 24 * stepPulse;
       }
-      drawRoundedRect(ctx, 88, ry - rowH / 2, CANVAS_WIDTH - 176, rowH, 26);
+      drawRoundedRect(ctx, 88, ry - rowH / 2, CANVAS_WIDTH - 176, rowH, isDense ? 22 : 26);
       ctx.fillStyle = isSpokenActive ? palette.accentSoft : palette.cardBg;
       ctx.fill();
       ctx.shadowBlur = 0;
@@ -2992,7 +2997,7 @@ export function renderSlideFrame(
 
       // Left edge stripe clipped inside card
       ctx.save();
-      drawRoundedRect(ctx, 88, ry - rowH / 2, CANVAS_WIDTH - 176, rowH, 26);
+      drawRoundedRect(ctx, 88, ry - rowH / 2, CANVAS_WIDTH - 176, rowH, isDense ? 22 : 26);
       ctx.clip();
       ctx.fillStyle = idx === steps.length - 1 || isSpokenActive ? palette.accent : palette.cardBorder;
       ctx.fillRect(88, ry - rowH / 2, 8, rowH);
@@ -3003,11 +3008,11 @@ export function renderSlideFrame(
 
       // Rich math on left half
       drawRichMath(ctx, hideStepForQuiz ? "؟" : step.expr, {
-        cx: 315,
+        cx: 332,
         cy: ry,
-        baseSize: isCompact ? 36 : 40,
-        maxWidth: 395,
-        maxHeight: rowH - 18,
+        baseSize: exprBaseSz,
+        maxWidth: 430,
+        maxHeight: rowH - 14,
         inkColor: idx === steps.length - 1 ? palette.accent : palette.ink,
         accentColor: palette.accent,
         alpha: stepEnter,
@@ -3017,11 +3022,12 @@ export function renderSlideFrame(
       // Numbered Step Index Badge on far right
       const isHighlight = isSpokenActive || idx === steps.length - 1;
       const badgeX = CANVAS_WIDTH - 138;
-      drawRoundedRect(ctx, badgeX - 22, ry - 22, 44, 44, 13);
+      const badgeSz = isDense ? 38 : 44;
+      drawRoundedRect(ctx, badgeX - badgeSz / 2, ry - badgeSz / 2, badgeSz, badgeSz, 13);
       ctx.fillStyle = isHighlight ? palette.accent : palette.accentSoft;
       ctx.fill();
       ctx.fillStyle = isHighlight ? "#FFFFFF" : palette.accent;
-      ctx.font = `800 22px "IBM Plex Mono", monospace`;
+      ctx.font = `800 ${isDense ? 20 : 22}px "IBM Plex Mono", monospace`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.direction = "ltr";
@@ -3029,9 +3035,9 @@ export function renderSlideFrame(
 
       // Arabic Note beside badge (auto-fit width inside card)
       const displayNote = hideStepForQuiz ? "فكّر بالنتيجة النهائية..." : step.note;
-      let noteSz = isCompact ? 25 : 27;
+      let noteSz = baseNoteSz;
       ctx.font = `600 ${noteSz}px ${fontPair.canvasSans}`;
-      while (ctx.measureText(displayNote).width > 320 && noteSz > 18) {
+      while (ctx.measureText(displayNote).width > 305 && noteSz > 16) {
         noteSz -= 2;
         ctx.font = `600 ${noteSz}px ${fontPair.canvasSans}`;
       }
@@ -3039,7 +3045,7 @@ export function renderSlideFrame(
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.direction = "rtl";
-      ctx.fillText(displayNote, badgeX - 42, ry);
+      ctx.fillText(displayNote, badgeX - 38, ry);
       ctx.restore();
     });
 
@@ -3049,7 +3055,7 @@ export function renderSlideFrame(
         ctx,
         slide.badgeText,
         centerX,
-        Math.min(1240, lastRowBottom + 58),
+        Math.min(1255, lastRowBottom + 48),
         palette.badgeBg,
         palette.badgeText,
         undefined,

@@ -52,17 +52,17 @@ export function computeIdealSlideDuration(slide: MathSlide): number {
       break;
     case "live_solve": {
       const n = Math.max(2, vd?.liveSolveSteps?.length || 3);
-      layoutMin = Math.min(13.5, n * 2.1 + 1.2);
+      layoutMin = Math.min(16, n * 2.2 + 1.2);
       break;
     }
     case "equation_morph": {
       const n = Math.max(2, vd?.morphStages?.length || 3);
-      layoutMin = Math.min(12.5, n * 2.0 + 0.8);
+      layoutMin = Math.min(14, n * 2.0 + 0.8);
       break;
     }
     case "long_division": {
       const n = Math.max(2, vd?.longDivision?.steps?.length || 3);
-      layoutMin = Math.min(14, n * 2.6 + 2.0);
+      layoutMin = Math.min(16, n * 2.6 + 2.0);
       break;
     }
     case "vertical_arithmetic":
@@ -74,19 +74,19 @@ export function computeIdealSlideDuration(slide: MathSlide): number {
     case "steps_list":
     case "find_mistake": {
       const n = Math.max(2, slide.steps?.length || 3);
-      layoutMin = Math.min(10.5, 2.4 + n * 1.4);
+      layoutMin = Math.min(13.5, 2.4 + n * 1.45);
       break;
     }
     case "sequence_pattern": {
       const n = Math.max(3, vd?.sequencePattern?.terms?.length || 5);
-      layoutMin = Math.min(10.5, 3.0 + n * 0.9);
+      layoutMin = Math.min(11, 3.0 + n * 0.9);
       break;
     }
     case "geometry_angles":
     case "venn_sets":
     case "area_model":
     case "animated_diagram":
-      layoutMin = 5.4;
+      layoutMin = 5.6;
       break;
     case "challenge_outro":
       layoutMin = vd?.challengeAnswer ? 5.2 : 4.4;
@@ -96,7 +96,7 @@ export function computeIdealSlideDuration(slide: MathSlide): number {
   }
 
   const raw = Math.max(layoutMin, narrationTarget);
-  return Math.round(Math.max(2.8, Math.min(13.5, raw)) * 10) / 10;
+  return Math.round(Math.max(2.8, Math.min(16.5, raw)) * 10) / 10;
 }
 
 export function balanceLessonPacing(

@@ -18,15 +18,38 @@ type Token =
   | { type: "lparen" }
   | { type: "rparen" };
 
-function tokenizeMathExpr(input: string): Token[] {
-  const s = input
-    .replace(/×/g, "*")
-    .replace(/÷/g, "/")
+function normalizeDiagramMathInput(expr: string): string {
+  let s = (expr || "")
+    .replace(/×|\\times|\\cdot/g, "*")
+    .replace(/÷|\\div/g, "/")
     .replace(/−/g, "-")
-    .replace(/π/g, "pi")
+    .replace(/π|\\pi/g, "pi")
     .replace(/²/g, "^2")
     .replace(/³/g, "^3")
+    .replace(/\\left|\\right/g, "")
+    .replace(/\\(arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|abs|sqrt|ln|log|exp|floor|ceil)\b/g, "$1")
     .trim();
+
+  for (let pass = 0; pass < 3; pass++) {
+    const next = s.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "(($1)/($2))");
+    if (next === s) break;
+    s = next;
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    const next = s.replace(/\\sqrt(?:\[[^\]]*\])?\s*\{([^{}]+)\}/g, "sqrt($1)");
+    if (next === s) break;
+    s = next;
+  }
+
+  return s
+    .replace(/\{/g, "(")
+    .replace(/\}/g, ")")
+    .replace(/√/g, "sqrt")
+    .trim();
+}
+
+function tokenizeMathExpr(input: string): Token[] {
+  const s = normalizeDiagramMathInput(input);
 
   const tokens: Token[] = [];
   let i = 0;
@@ -75,7 +98,30 @@ function tokenizeMathExpr(input: string): Token[] {
 
   // Insert implicit multiplication tokens where appropriate:
   // e.g. 2 x -> 2 * x, 2 ( -> 2 * (, ) x -> ) * x, ) ( -> ) * (, x ( -> only if x is not a function
-  const FN_NAMES = new Set(["sin", "cos", "tan", "abs", "sqrt", "ln", "log", "exp", "floor", "ceil"]);
+  const FN_NAMES = new Set([
+    "sin",
+    "cos",
+    "tan",
+    "sec",
+    "csc",
+    "cot",
+    "arcsin",
+    "arccos",
+    "arctan",
+    "asin",
+    "acos",
+    "atan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "abs",
+    "sqrt",
+    "ln",
+    "log",
+    "exp",
+    "floor",
+    "ceil",
+  ]);
   const out: Token[] = [];
   for (let k = 0; k < tokens.length; k++) {
     const cur = tokens[k];
@@ -97,7 +143,12 @@ function tokenizeMathExpr(input: string): Token[] {
 }
 
 export function evaluateMathExpr(expr: string, xVal: number): number | null {
-  const cleaned = expr.replace(/^y\s*=\s*/i, "").replace(/^f\(x\)\s*=\s*/i, "").trim();
+  const cleaned = (expr || "")
+    .replace(
+      /^(?:dy\s*\/\s*dx|d\s*\/\s*dx\s*\([^)]*\)|[fghyFGH]'*\s*(?:\(\s*[xt]\s*\))?|[a-zA-Z]'+\s*\(\s*[xt]\s*\))\s*=\s*/i,
+      ""
+    )
+    .trim();
   if (!cleaned) return null;
   const tokens = tokenizeMathExpr(cleaned);
   if (tokens.length === 0) return null;
@@ -172,6 +223,16 @@ export function evaluateMathExpr(expr: string, xVal: number): number | null {
       if (tok.value === "pi") return Math.PI;
       if (tok.value === "e") return Math.E;
 
+      // Optional exponent directly on function name (e.g. sec^2(x), sin^2(x))
+      let fnExp: number | null = null;
+      if (peekOp("^") !== null) {
+        consume();
+        fnExp = parseUnary();
+        if (peekOp("*") !== null) {
+          consume();
+        }
+      }
+
       // Function call
       let arg = NaN;
       if (peek()?.type === "lparen") {
@@ -181,30 +242,61 @@ export function evaluateMathExpr(expr: string, xVal: number): number | null {
       } else {
         arg = parseUnary();
       }
-      switch (tok.value) {
-        case "sin":
-          return Math.sin(arg);
-        case "cos":
-          return Math.cos(arg);
-        case "tan":
-          return Math.tan(arg);
-        case "abs":
-          return Math.abs(arg);
-        case "sqrt":
-          return arg < 0 ? NaN : Math.sqrt(arg);
-        case "ln":
-          return arg <= 0 ? NaN : Math.log(arg);
-        case "log":
-          return arg <= 0 ? NaN : Math.log10(arg);
-        case "exp":
-          return Math.exp(arg);
-        case "floor":
-          return Math.floor(arg);
-        case "ceil":
-          return Math.ceil(arg);
-        default:
-          return NaN;
-      }
+      const applyFn = (): number => {
+        switch (tok.value) {
+          case "sin":
+            return Math.sin(arg);
+          case "cos":
+            return Math.cos(arg);
+          case "tan":
+            return Math.tan(arg);
+          case "sec": {
+            const c = Math.cos(arg);
+            return Math.abs(c) < 1e-6 ? NaN : 1 / c;
+          }
+          case "csc": {
+            const si = Math.sin(arg);
+            return Math.abs(si) < 1e-6 ? NaN : 1 / si;
+          }
+          case "cot": {
+            const t = Math.tan(arg);
+            return Math.abs(t) < 1e-6 ? NaN : 1 / t;
+          }
+          case "arcsin":
+          case "asin":
+            return Math.abs(arg) > 1 ? NaN : Math.asin(arg);
+          case "arccos":
+          case "acos":
+            return Math.abs(arg) > 1 ? NaN : Math.acos(arg);
+          case "arctan":
+          case "atan":
+            return Math.atan(arg);
+          case "sinh":
+            return Math.sinh(arg);
+          case "cosh":
+            return Math.cosh(arg);
+          case "tanh":
+            return Math.tanh(arg);
+          case "abs":
+            return Math.abs(arg);
+          case "sqrt":
+            return arg < 0 ? NaN : Math.sqrt(arg);
+          case "ln":
+            return arg <= 0 ? NaN : Math.log(arg);
+          case "log":
+            return arg <= 0 ? NaN : Math.log10(arg);
+          case "exp":
+            return Math.exp(arg);
+          case "floor":
+            return Math.floor(arg);
+          case "ceil":
+            return Math.ceil(arg);
+          default:
+            return NaN;
+        }
+      };
+      const fnVal = applyFn();
+      return fnExp !== null ? Math.pow(fnVal, fnExp) : fnVal;
     }
     return NaN;
   };
@@ -491,7 +583,7 @@ export function computeAnimatedDiagramFrame(
 
     let dot: ComputedCurveFrame["dot"];
     let tangent: ComputedCurveFrame["tangent"];
-    if (fn.trackDot && progress >= (fn.trackStart ?? 0.35)) {
+    if ((fn.trackDot || fn.tangentDot) && progress >= (fn.trackStart ?? 0.35)) {
       const tStart = clamp01(fn.trackStart ?? 0.35);
       const tEnd = Math.max(tStart + 0.05, clamp01(fn.trackEnd ?? 0.92));
       const tp = easeInOutCubic((progress - tStart) / (tEnd - tStart));
@@ -514,8 +606,11 @@ export function computeAnimatedDiagramFrame(
           const yMinus = evaluateMathExpr(fn.expr, mathX - h);
           if (yPlus !== null && yMinus !== null) {
             const slope = (yPlus - yMinus) / (2 * h);
-            if (Number.isFinite(slope)) {
-              const dx = spanX * 0.22;
+            if (Number.isFinite(slope) && Math.abs(slope) <= 1000) {
+              const dx = Math.min(
+                spanX * 0.24,
+                Math.max(spanX * 0.06, (spanY * 0.35) / Math.max(0.25, Math.abs(slope)))
+              );
               const x1 = mathX - dx;
               const y1 = mathY - slope * dx;
               const x2 = mathX + dx;
@@ -1279,10 +1374,10 @@ export function detectAnimatedDiagramContextMismatch(input: {
   const hasContent = rawFns.length > 0 || rawEls.length > 0;
 
   const hasGraphingIntent =
-    /y\s*=|f\s*\(\s*x\s*\)|g\s*\(\s*x\s*\)|\b(?:sin|cos|tan|log|ln|exp|lim)\b|∫|\\int|\\lim|منحن[ىي]|تمثيل\s*بيان|رسم\s*بيان|دال[هة]|مستو[ىي]\s*إحداث|إحداثي|ميل\s*(?:ال)?مستقيم|تقاطع\s*مع\s*المحور|مساح[هة]\s*تحت|نهاي[هة]|تقارب|مماس|مشتق|تكامل|متجه|دوران|انعكاس|انتقال|مثلث|دائر[هة]|زاوي[هة]|وتر|مقابل|مجاور|فيثاغورس|θ/i.test(
+    /y\s*=|y'|f'?\s*\(\s*x\s*\)|g'?\s*\(\s*x\s*\)|d\s*\/\s*dx|dy\s*\/\s*dx|\b(?:sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|exp|lim)\b|∫|\\int|\\lim|منحن[ىي]|تمثيل\s*بيان|رسم\s*بيان|دال[هة]|مستو[ىي]\s*إحداث|إحداثي|ميل\s*(?:ال)?مستقيم|تقاطع\s*مع\s*المحور|مساح[هة]\s*تحت|نهاي[هة]|تفاضل|اشتقاق|قواعد\s*الاشتقاق|تقارب|مماس|مشتق|تكامل|متجه|دوران|انعكاس|انتقال|مثلث|دائر[هة]|زاوي[هة]|وتر|مقابل|مجاور|فيثاغورس|θ/i.test(
       ctx
     ) ||
-    /(?:x\^2|x²|x\^3|x³|1\/x)/.test(exprCombined);
+    /(?:x\^2|x²|x\^3|x³|1\/x|e\^x)/.test(exprCombined);
 
   const isDivisionSlide =
     /[÷]|\\div|قسم[هة]|المقسوم|القاسم|الباقي|الكرسي|اقسم|اضرب|اطرح|أنزل\s*(?:ال)?رقم/i.test(ctx);

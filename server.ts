@@ -307,7 +307,7 @@ async function startServer() {
         ? String(req.body.aspectRatio)
         : "9:16";
       const styleMode = typeof req.body?.styleMode === "string" ? req.body.styleMode : "alternating";
-      const formatStyle = typeof req.body?.formatStyle === "string" ? req.body.formatStyle : "trick";
+      const formatStyle = typeof req.body?.formatStyle === "string" ? req.body.formatStyle : "live_solve";
       const mathDomain = resolveMathDomain(typeof req.body?.mathDomain === "string" ? req.body.mathDomain : "auto");
       const gradeLevel = typeof req.body?.gradeLevel === "string" ? req.body.gradeLevel : "general";
       const accuracyMode = req.body?.accuracyMode === "deep" ? "deep" : "standard";
@@ -356,8 +356,8 @@ async function startServer() {
 
       const isLargeLesson = isAutoSlideCount || slideCount > 15;
       const isDeep = accuracyMode === "deep";
-      const primaryTimeoutMs = isLargeLesson ? 52000 : isDeep ? 42000 : hasImage ? 36000 : 30000;
-      const fallbackTimeoutMs = isLargeLesson ? 55000 : 38000;
+      const primaryTimeoutMs = isLargeLesson ? 85000 : isDeep ? 68000 : hasImage ? 50000 : 45000;
+      const fallbackTimeoutMs = isLargeLesson ? 75000 : 48000;
 
       const lessonCategory: QuotaCategoryId = hasImage ? "visionLesson" : "videoLesson";
       const invokeLessonModel = async (
