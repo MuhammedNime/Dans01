@@ -3474,6 +3474,37 @@ export function SlideEditor({
                 ariaLabel="شطب متحرك"
               />
             </div>
+            <div className="sm:col-span-2 flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-slate-600">طراز التصميم البصري للبطاقة</label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {[
+                  { value: "clean", label: "كلاسيكي نظيف" },
+                  { value: "bold_accent", label: "تركيز أحمر جريء" },
+                  { value: "editorial", label: "تحريري فاخر" },
+                  { value: "tech_grid", label: "شبكة هندسية" },
+                ].map((tone) => {
+                  const selected = (slide.visualData?.cardTone || "clean") === tone.value;
+                  return (
+                    <button
+                      key={tone.value}
+                      type="button"
+                      onClick={() =>
+                        updateVisual({
+                          cardTone: tone.value as "clean" | "bold_accent" | "editorial" | "tech_grid",
+                        })
+                      }
+                      className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                        selected
+                          ? "bg-[#0F172A] text-white border-[#0F172A]"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {tone.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
       </div>

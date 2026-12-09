@@ -20,6 +20,7 @@ import type {
   ExportQuality,
   GradeLevel,
   MathAccuracyMode,
+  MathDomain,
   MathProject,
   MathSlide,
   SlideTheme,
@@ -33,6 +34,7 @@ export interface StudioPreferencesPayload {
   customSlideCount: number;
   styleMode: "alternating" | "light" | "dark" | "navy" | "chalkboard";
   formatStyle: VideoFormatStyle;
+  mathDomain?: MathDomain;
   gradeLevel: GradeLevel;
   accuracyMode: MathAccuracyMode;
   includeVisualDiagrams: boolean;

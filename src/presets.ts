@@ -1,4 +1,4 @@
-import type { ChannelBrand, LogoSettings, MathProject, VideoFormatStyle } from "./types";
+import type { ChannelBrand, LogoSettings, MathDomain, MathProject, VideoFormatStyle } from "./types";
 
 export const DEFAULT_LOGO_SETTINGS: LogoSettings = {
   showImage: true,
@@ -59,78 +59,133 @@ export const PRESET_TOPICS: {
   id: string;
   label: string;
   format: VideoFormatStyle;
+  domain: MathDomain;
   prompt: string;
 }[] = [
+  {
+    id: "calculus-tangent",
+    label: "المماس والمشتقة على y = x² (حركة حيّة)",
+    format: "visual_proof",
+    domain: "functions_calculus",
+    prompt: "شرح المعنى الهندسي للمشتقة والمماس المتحرك على منحنى y = x² وحساب ميل المماس عند x = 1 و x = 2 بالرسم البياني المتحرك",
+  },
+  {
+    id: "calculus-area-between",
+    label: "المساحة بين منحنيين بالتكامل ∫",
+    format: "visual_proof",
+    domain: "functions_calculus",
+    prompt: "إيجاد المساحة المحصورة بين المنحنيين y = x و y = x² باستخدام التكامل المحدود من 0 إلى 1 مع تظليل المساحة على الرسم المتحرك",
+  },
+  {
+    id: "trig-unit-circle",
+    label: "sin و cos على دائرة الوحدة والمثلث",
+    format: "visual_proof",
+    domain: "geometry_trig",
+    prompt: "فهم دوال sin و cos بصرياً على دائرة الوحدة والمثلث القائم بالرسم المتحرك مع مثال زاوية 30 درجة و 45 درجة",
+  },
+  {
+    id: "geometry-parallel-angles",
+    label: "المستقيمات المتوازية والزوايا المتبادلة",
+    format: "live_solve",
+    domain: "geometry_trig",
+    prompt: "شرح زوايا المستقيمات المتوازية والقاطع (المتناظرة والمتبادلة والمتحالفة) وإيجاد قيمة الزاوية المجهولة x خطوة بخطوة",
+  },
+  {
+    id: "venn-intersection",
+    label: "أشكال فن (Venn): التقاطع والاتحاد",
+    format: "visual_proof",
+    domain: "sets_sequences",
+    prompt: "حل مسألة أشكال فن: في فصل يدرس 17 طالباً الرياضيات و 13 الفيزياء و 5 يدرسون المادتين معاً، كم طالباً في الاتحاد وخارج المجموعتين؟",
+  },
+  {
+    id: "sequence-pattern-pro",
+    label: "اكتشف نمط المتتالية: 3، 7، 13، 21...",
+    format: "challenge",
+    domain: "sets_sequences",
+    prompt: "لغز المتتاليات العددية: ما الحد التالي في المتتالية 3، 7، 13، 21، 31، ؟ مع كشف الفرق المتزايد خطوة بخطوة",
+  },
   {
     id: "sticks-japanese",
     label: "الضرب بالعصي اليابانية (21 × 13)",
     format: "sticks_visual",
+    domain: "sticks_mental",
     prompt: "تعليم الضرب بالعصي اليابانية خطوة بخطوة على مثال 21 × 13 ومثال 32 × 12 مع تقاطع الخطوط وحساب المناطق والجمع",
   },
   {
     id: "vertical-borrow",
     label: "الجمع والطرح العمودي (بالحمل والاستلاف)",
     format: "live_solve",
+    domain: "arithmetic_vertical",
     prompt: "شرح الجمع العمودي مع الحمل 487 + 365 والطرح العمودي بالاستلاف عبر الصفر 502 - 187 والضرب العمودي 34 × 26 خطوة بخطوة",
   },
   {
     id: "qa-quiz-rapid",
     label: "سؤال وجواب سريع: اختبر ذكاءك!",
     format: "qa_quiz",
+    domain: "auto",
     prompt: "فيديو سؤال وجواب سريع: 5 ألغاز حسابية وجبرية متدرجة مع مؤقت التفكير 3 ثوانٍ وكشف الإجابة مع التعليل الفوري",
   },
   {
     id: "true-false-myths",
     label: "صح أم خطأ؟ أفخاخ الرياضيات الشائعة",
     format: "true_false",
+    domain: "algebra_equations",
     prompt: "هل √(a² + b²) = a + b؟ وهل (x + 3)² = x² + 9؟ بأسلوب صح أم خطأ مع التحقق بالأرقام وتصحيح الخطأ",
   },
   {
     id: "live-long-division",
     label: "القسمة الطويلة (الكرسي) رقم برقم",
     format: "live_solve",
+    domain: "division_long",
     prompt: "تعليم القسمة الطويلة (خوارزمية الكرسي) من الصفر مع حل أمثلة حقيقية مثل 852 ÷ 4 و 816 ÷ 4 و 743 ÷ 5 خطوة بخطوة على الكرسي",
   },
   {
     id: "live-proportion",
     label: "كتابة وحل مباشر: تناسب ومعادلات",
     format: "live_solve",
+    domain: "fractions_ratios",
     prompt: "حل مسائل التناسب والمعادلات الكسرية مثل (x + 2)/6 = 5/3 خطوة بخطوة بالكتابة المباشرة وتطبيق الخواص والاختصار",
   },
   {
     id: "elementary-sticks",
     label: "الجمع والطرح البسيط بالعصي الملونة",
     format: "sticks_visual",
+    domain: "sticks_mental",
     prompt: "تعليم الجمع والطرح البسيط للأطفال بالعصي الملونة خطوة بخطوة: 5 + 3 و 9 - 4 و 3 × 4 بأسلوب بصري ممتع",
   },
   {
     id: "pythagoras",
     label: "فيثاغورس من الصفر للاحتراف",
     format: "deep_mastery",
+    domain: "geometry_trig",
     prompt: "شرح نظرية فيثاغورس من الصفر للاحتراف: تعريف الوتر والقائمة ثم حل 3 و 4 و 5 وحل 6 و 8 و 10 خطوة بخطوة مع أخذ الجذر التربيعي للطرفين واختصار الجذر مع التربيع داخل نفس الشريحة ثم إيجاد ضلع مجهول بالطرح",
   },
   {
     id: "mistake",
     label: "أين الخطأ في (x + 3)²؟",
     format: "find_mistake",
+    domain: "algebra_equations",
     prompt: "فخ رياضيات مشهور: أين الخطأ في فك القوس (x + 3)² = x² + 9 مع نموذج المساحة",
   },
   {
     id: "compare",
     label: "ضرب 12 × 14 بالمساحة",
     format: "compare",
+    domain: "sticks_mental",
     prompt: "مقارنة ضرب 12 × 14 بالطريقة التقليدية مقابل طريقة نموذج المساحة الذهنية",
   },
   {
     id: "mul11",
     label: "الضرب في 11 ذهنياً",
     format: "trick",
+    domain: "sticks_mental",
     prompt: "حيلة ضرب أي عدد مكون من رقمين في 11 في ثانيتين مثل 45 × 11 و 78 × 11",
   },
   {
     id: "butterfly",
     label: "جمع الكسور بطريقة الفراشة",
     format: "trick",
+    domain: "fractions_ratios",
     prompt: "جمع وطرح الكسور المختلفة المقام مثل 2/3 + 3/5 بأسهل طريقة بصرية",
   },
 ];

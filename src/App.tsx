@@ -53,6 +53,7 @@ import {
   planLessonChatDirect,
 } from "./engine/geminiDirect";
 import { detectAnimatedDiagramContextMismatch } from "./engine/animatedDiagram";
+import { getMathDomainSpec, MATH_DOMAIN_OPTIONS, resolveMathDomain } from "./engine/mathDomains";
 import { autoFixAllSlides, autoFixSlide } from "./engine/mathValidator";
 import { saveOrDownloadBlob, saveOrDownloadDataUrl } from "./engine/nativeExport";
 import {
@@ -80,6 +81,7 @@ import type {
   ExportQuality,
   GradeLevel,
   MathAccuracyMode,
+  MathDomain,
   MathProject,
   MathSlide,
   MusicPreset,
@@ -148,6 +150,9 @@ export default function App() {
       }
       if (typeof localPrefs.styleMode === "string") setStyleMode(localPrefs.styleMode);
       if (typeof localPrefs.formatStyle === "string") setFormatStyle(localPrefs.formatStyle);
+      if (typeof localPrefs.mathDomain === "string") {
+        setMathDomain(resolveMathDomain(localPrefs.mathDomain));
+      }
       if (typeof localPrefs.gradeLevel === "string") setGradeLevel(localPrefs.gradeLevel);
       if (typeof localPrefs.accuracyMode === "string") setAccuracyMode(localPrefs.accuracyMode);
       if (typeof localPrefs.includeVisualDiagrams === "boolean") {
@@ -284,6 +289,7 @@ export default function App() {
   const [customSlideCount, setCustomSlideCount] = useState<number>(35);
   const [styleMode, setStyleMode] = useState<StyleMode>("alternating");
   const [formatStyle, setFormatStyle] = useState<VideoFormatStyle>("live_solve");
+  const [mathDomain, setMathDomain] = useState<MathDomain>("auto");
   const [gradeLevel, setGradeLevel] = useState<GradeLevel>("general");
   const [accuracyMode, setAccuracyMode] = useState<MathAccuracyMode>("deep");
   const [includeVisualDiagrams, setIncludeVisualDiagrams] = useState(true);
@@ -383,6 +389,7 @@ export default function App() {
       customSlideCount,
       styleMode,
       formatStyle,
+      mathDomain,
       gradeLevel,
       accuracyMode,
       includeVisualDiagrams,
@@ -414,6 +421,7 @@ export default function App() {
     customSlideCount,
     styleMode,
     formatStyle,
+    mathDomain,
     gradeLevel,
     accuracyMode,
     includeVisualDiagrams,
@@ -532,6 +540,9 @@ export default function App() {
           }
           if (typeof cp.styleMode === "string") setStyleMode(cp.styleMode);
           if (typeof cp.formatStyle === "string") setFormatStyle(cp.formatStyle);
+          if (typeof cp.mathDomain === "string") {
+            setMathDomain(resolveMathDomain(cp.mathDomain));
+          }
           if (typeof cp.gradeLevel === "string") setGradeLevel(cp.gradeLevel);
           if (typeof cp.accuracyMode === "string") setAccuracyMode(cp.accuracyMode);
           if (typeof cp.includeVisualDiagrams === "boolean") {
@@ -697,8 +708,10 @@ export default function App() {
     chosenFormat: VideoFormatStyle,
     requestedSlideCount: number | "auto",
     attachedImage?: ProblemImagePayload | null,
-    approvedPlanText?: string
+    approvedPlanText?: string,
+    chosenDomain?: MathDomain
   ): Promise<{ slides: MathSlide[]; title: string; hashtags: string; description: string }> => {
+    const activeDomain = resolveMathDomain(chosenDomain ?? mathDomain);
     if (isStandaloneClientAiMode()) {
       return await generateLessonDirect({
         topic: query,
@@ -712,6 +725,7 @@ export default function App() {
         aspectRatio: activeAspectRatio,
         styleMode,
         formatStyle: chosenFormat,
+        mathDomain: activeDomain,
         gradeLevel,
         accuracyMode,
         includeVisualDiagrams,
@@ -735,6 +749,7 @@ export default function App() {
         aspectRatio: activeAspectRatio,
         styleMode,
         formatStyle: chosenFormat,
+        mathDomain: activeDomain,
         gradeLevel,
         accuracyMode,
         includeVisualDiagrams,
@@ -764,10 +779,12 @@ export default function App() {
     customTopic?: string,
     customFormat?: VideoFormatStyle,
     customApprovedPlan?: string,
-    overrideSlideCount?: number | "auto"
+    overrideSlideCount?: number | "auto",
+    customDomain?: MathDomain
   ) => {
     const query = (customTopic ?? topicInput).trim();
     const chosenFormat = customFormat ?? formatStyle;
+    const chosenDomain = customDomain ?? mathDomain;
     const hasAttachedImg = Boolean((!customTopic || customApprovedPlan) && problemImage?.base64);
     if (!query && !hasAttachedImg) {
       setErrorMsg("اكتب مسألة رياضيات أو ارفع صورة المسألة أولاً.");
@@ -791,7 +808,8 @@ export default function App() {
         chosenFormat,
         requestedSlideCount,
         hasAttachedImg ? problemImage : null,
-        customApprovedPlan
+        customApprovedPlan,
+        chosenDomain
       );
 
       if (payload.slides.length === 0) {
@@ -857,6 +875,7 @@ export default function App() {
           messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
           formatStyle,
           gradeLevel,
+          mathDomain,
           ...(problemImage?.base64
             ? { imageBase64: problemImage.base64, imageMimeType: problemImage.mimeType }
             : {}),
@@ -869,6 +888,7 @@ export default function App() {
             messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
             formatStyle,
             gradeLevel,
+            mathDomain,
             ...(problemImage?.base64
               ? { imageBase64: problemImage.base64, imageMimeType: problemImage.mimeType }
               : {}),
@@ -1069,6 +1089,7 @@ export default function App() {
       slideIndex: idx,
       totalSlides: project.slides.length,
       projectDescription: project.description || "",
+      mathDomain,
       neighborOutline: project.slides.map(
         (s, sIdx) =>
           `مشهد ${sIdx + 1} [${s.layout}]: ${s.title || ""}${s.mainExpression ? ` (${s.mainExpression})` : ""}`
@@ -1706,7 +1727,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col overflow-x-clip">
       {/* Sticky Top App Bar (48px mobile / 56px desktop) */}
       <header className="sticky top-0 z-30 h-12 lg:h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3 sm:px-6 shrink-0">
         <div className="max-w-[1440px] mx-auto h-full flex items-center justify-between gap-3 lg:gap-8">
@@ -1909,10 +1930,10 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-4 pb-20 lg:py-6 flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
+      <main className="flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-4 pb-20 lg:py-6 flex flex-col gap-4 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="font-semibold text-slate-800 truncate max-w-[200px] sm:max-w-md">
+            <span className="font-semibold text-slate-800 truncate max-w-[190px] sm:max-w-md">
               {project.title}
             </span>
             <span aria-hidden="true">·</span>
@@ -1956,15 +1977,15 @@ export default function App() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start min-w-0">
           <div
             className={`${
               activeScreen === "preview" ? "lg:col-span-12" : "lg:col-span-7"
-            } flex flex-col gap-4`}
+            } flex flex-col gap-4 min-w-0`}
           >
             {/* SCREEN 1: AI GENERATOR */}
             {activeScreen === "generate" && (
-              <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 flex flex-col gap-4">
+              <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 flex flex-col gap-4 min-w-0">
                 <div className="flex flex-col gap-1">
                   <h1 className="text-lg sm:text-xl font-display font-bold text-[#0F172A]">
                     أنشئ درس رياضيات متكامل بالذكاء الاصطناعي
@@ -2013,21 +2034,49 @@ export default function App() {
                   }}
                 />
 
+                {/* Strict Math Branch Partitioning Bar */}
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col gap-2 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Layers className="w-3.5 h-3.5 text-[#0F172A] shrink-0" />
+                      <span className="text-xs font-bold text-slate-800">
+                        تحديد قسم الرياضيات (لمنع خلط الدروس والرسوم)
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 whitespace-nowrap">
+                      {getMathDomainSpec(mathDomain).badge}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center min-w-0">
+                    <select
+                      value={mathDomain}
+                      onChange={(e) => setMathDomain(resolveMathDomain(e.target.value))}
+                      aria-label="اختيار قسم الرياضيات"
+                      className="sm:col-span-6 w-full min-w-0 min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-xl border border-slate-300 bg-white text-slate-900"
+                    >
+                      {MATH_DOMAIN_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="sm:col-span-6 text-[11px] text-slate-600 leading-relaxed">
+                      {getMathDomainSpec(mathDomain).shortDesc}
+                    </p>
+                  </div>
+                </div>
+
                 {generateTab === "discuss" && (
                   <div className="flex flex-col gap-3">
                     {/* Starter Prompt Ideas */}
                     {planMessages.length === 0 && (
                       <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col gap-2.5">
                         <span className="text-xs font-bold text-slate-800">
-                          ناقش فكرتك قبل التوليد — اقترح أسلوباً أو عدّل الأمثلة ثم اعتمد الخطة:
+                          ناقش فكرتك ضمن ({getMathDomainSpec(mathDomain).badge}) قبل التوليد — ثم اعتمد الخطة:
                         </span>
                         <div className="flex flex-wrap gap-1.5">
-                          {[
-                            "اقترح لي فكرة فيديو بالضرب بالعصي اليابانية بأسلوب ممتع",
-                            "أريد خطة لفيديو سؤال وجواب سريع في الكسور أو النسبة المئوية",
-                            "ناقش معي فكرة صح أم خطأ تكسر خطأً شائعاً عند الطلاب",
-                            "ساعدني بخطة شرح الطرح بالاستلاف مع الأصفار مثل 502 - 187",
-                          ].map((starter) => (
+                          {getMathDomainSpec(mathDomain).starterIdeas.map((starter) => (
                             <button
                               key={starter}
                               type="button"
@@ -2072,13 +2121,13 @@ export default function App() {
                     )}
 
                     {/* Plan Composer */}
-                    <div className="flex flex-col gap-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                    <div className="flex flex-col gap-2 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
                           <button
                             type="button"
                             onClick={() => problemImageInputRef.current?.click()}
-                            className="min-h-[32px] flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                            className="min-h-[34px] flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
                           >
                             <Camera className="w-3.5 h-3.5 text-[#0284C7]" />
                             <span>{problemImage ? "تغيير صورة المسألة" : "إرفاق صورة مسألة للنقاش"}</span>
@@ -2087,7 +2136,7 @@ export default function App() {
                             value={formatStyle}
                             onChange={(e) => setFormatStyle(e.target.value as VideoFormatStyle)}
                             aria-label="تفضيل أسلوب الفيديو"
-                            className="min-h-[32px] px-2 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-700"
+                            className="w-full sm:w-auto max-w-full min-w-0 min-h-[34px] px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-700"
                           >
                             {FORMAT_STYLE_OPTIONS.map((f) => (
                               <option key={f.value} value={f.value}>
@@ -2133,7 +2182,7 @@ export default function App() {
                         </div>
                       )}
 
-                      <div className="flex gap-2 items-end">
+                      <div className="flex gap-2 items-end min-w-0">
                         <textarea
                           rows={2}
                           value={planInput}
@@ -2145,7 +2194,7 @@ export default function App() {
                             }
                           }}
                           placeholder="اكتب فكرتك، مثلاً: نريد فيديو صح أم خطأ عن جمع الكسور، أو اجعل المثال أصعب..."
-                          className="flex-1 px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                          className="flex-1 min-w-0 px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
                         />
                         <button
                           type="button"
@@ -2310,13 +2359,13 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div className="flex flex-col gap-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 min-w-0">
+                    <div className="flex flex-col gap-1 min-w-0">
                       <label className="text-xs font-semibold text-slate-600">أسلوب الفيديو</label>
                       <select
                         value={formatStyle}
                         onChange={(e) => setFormatStyle(e.target.value as VideoFormatStyle)}
-                        className="w-full min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
+                        className="w-full min-w-0 min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
                       >
                         {FORMAT_STYLE_OPTIONS.map((f) => (
                           <option key={f.value} value={f.value}>
@@ -2326,12 +2375,12 @@ export default function App() {
                       </select>
                     </div>
 
-                    <div className="flex flex-col gap-1">
+                    <div className="flex flex-col gap-1 min-w-0">
                       <label className="text-xs font-semibold text-slate-600">الألوان</label>
                       <select
                         value={styleMode}
                         onChange={(e) => setStyleMode(e.target.value as StyleMode)}
-                        className="w-full min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
+                        className="w-full min-w-0 min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
                       >
                         <option value="alternating">متناوب (فاتح + داكن)</option>
                         <option value="light">فاتح بالكامل</option>
@@ -2341,7 +2390,7 @@ export default function App() {
                       </select>
                     </div>
 
-                    <div className="flex flex-col gap-1">
+                    <div className="flex flex-col gap-1 min-w-0">
                       <label className="text-xs font-semibold text-slate-600">عدد المشاهد</label>
                       <select
                         value={slideCountMode}
@@ -2437,15 +2486,15 @@ export default function App() {
                     </label>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2 min-w-0">
                     <button
                       type="button"
                       onClick={() => handleGenerateLesson()}
                       disabled={isGeneratingLesson}
-                      className="flex-1 min-h-[48px] flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#DC2626] text-white text-sm font-bold hover:bg-red-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+                      className="flex-1 min-w-0 min-h-[48px] flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#DC2626] text-white text-sm font-bold hover:bg-red-700 disabled:opacity-50 transition-colors whitespace-nowrap"
                     >
-                      <Sparkles className="w-4 h-4" />
-                      <span>
+                      <Sparkles className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
                         {isGeneratingLesson && !seriesProgress
                           ? slideCountMode === "auto"
                             ? "جارٍ شرح المفهوم وبناء كل المشاهد..."
@@ -2454,13 +2503,13 @@ export default function App() {
                       </span>
                     </button>
 
-                    <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1 shrink-0">
+                    <div className="flex items-center justify-between sm:justify-start gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1 shrink-0 max-w-full">
                       <select
                         value={seriesCount}
                         onChange={(e) => setSeriesCount(Number(e.target.value))}
                         disabled={isGeneratingLesson}
                         aria-label="عدد حلقات السلسلة"
-                        className="min-h-[38px] px-2 text-xs font-bold rounded-lg bg-white border border-slate-200 font-mono-num"
+                        className="min-h-[38px] px-2 text-xs font-bold rounded-lg bg-white border border-slate-200 font-mono-num min-w-0"
                       >
                         <option value={2}>حلقتان</option>
                         <option value={3}>3 حلقات</option>
@@ -2485,16 +2534,40 @@ export default function App() {
                 )}
 
                 <div className="border-t border-slate-100 pt-4 flex flex-col gap-2.5">
-                  <span className="text-xs font-semibold text-slate-500">أفكار جاهزة بضغطة واحدة:</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-500">
+                      أفكار جاهزة بضغطة واحدة
+                      {mathDomain !== "auto" ? ` (${getMathDomainSpec(mathDomain).badge})` : ""}:
+                    </span>
+                    {mathDomain !== "auto" && (
+                      <button
+                        type="button"
+                        onClick={() => setMathDomain("auto")}
+                        className="text-[11px] font-semibold text-[#0284C7] hover:underline"
+                      >
+                        عرض كل الأقسام
+                      </button>
+                    )}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {PRESET_TOPICS.map((preset) => (
+                    {(mathDomain === "auto"
+                      ? PRESET_TOPICS
+                      : PRESET_TOPICS.filter((p) => p.domain === mathDomain || p.domain === "auto")
+                    ).map((preset) => (
                       <button
                         key={preset.id}
                         type="button"
                         onClick={() => {
                           setTopicInput(preset.prompt);
                           setFormatStyle(preset.format);
-                          handleGenerateLesson(preset.prompt, preset.format);
+                          setMathDomain(preset.domain);
+                          handleGenerateLesson(
+                            preset.prompt,
+                            preset.format,
+                            undefined,
+                            undefined,
+                            preset.domain
+                          );
                         }}
                         disabled={isGeneratingLesson}
                         className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-right text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors truncate"
@@ -3186,7 +3259,7 @@ export default function App() {
 
           {/* Desktop Right Live Preview Column */}
           {activeScreen !== "preview" && (
-            <div className="hidden lg:block lg:col-span-5 lg:sticky lg:top-20">
+            <div className="hidden lg:block lg:col-span-5 lg:sticky lg:top-20 min-w-0">
               <StagePreview
                 slides={project.slides}
                 brand={project.brand}

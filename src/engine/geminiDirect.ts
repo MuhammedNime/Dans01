@@ -18,6 +18,7 @@ import {
   splitTextForTtsChunks,
 } from "./lessonSchema";
 import { autoFixAllSlides, autoFixSlide } from "./mathValidator";
+import { enforceLessonDomainGuardrails, resolveMathDomain } from "./mathDomains";
 
 export type ApiKeyRole = "ai" | "vision" | "tts";
 
@@ -316,12 +317,14 @@ export async function generateLessonDirect(params: {
   gradeLevel?: string;
   accuracyMode?: string;
   approvedPlan?: string;
+  mathDomain?: string;
 }): Promise<{ title: string; hashtags: string; description: string; slides: MathSlide[] }> {
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
   const role: ApiKeyRole = hasImage ? "vision" : "ai";
   const isAutoSlideCount = params.slideCount === "auto" || params.slideCount === 0;
   const numericCount = isAutoSlideCount ? 0 : Math.min(120, Math.max(3, Number(params.slideCount) || 10));
   const isDeep = params.accuracyMode === "deep";
+  const mathDomain = resolveMathDomain(params.mathDomain);
 
   const prompt = buildLessonPrompt({
     topic: params.topic,
@@ -336,6 +339,7 @@ export async function generateLessonDirect(params: {
     gradeLevel: params.gradeLevel,
     accuracyMode: params.accuracyMode,
     approvedPlan: params.approvedPlan,
+    mathDomain,
   });
 
   const parts = hasImage
@@ -409,7 +413,8 @@ export async function generateLessonDirect(params: {
     const normalizedSlides = generated.rawSlides
       .map((s, idx) => normalizeSlidePayload(s, idx))
       .filter((s) => Boolean(s.title || s.mainExpression || s.narration || s.steps.length > 0));
-    const slides = autoFixAllSlides(normalizedSlides as unknown as MathSlide[]);
+    const fixedSlides = autoFixAllSlides(normalizedSlides as unknown as MathSlide[]);
+    const slides = enforceLessonDomainGuardrails(fixedSlides, mathDomain);
 
     return {
       title: String(generated.parsed.title || params.topic || "درس رياضيات"),
@@ -500,6 +505,7 @@ export async function planLessonChatDirect(params: {
   messages: { role: "user" | "assistant"; text: string }[];
   formatStyle: string;
   gradeLevel: string;
+  mathDomain?: string;
   imageBase64?: string;
   imageMimeType?: string;
 }): Promise<{ reply: string; proposedPlan: VideoPlanProposal | null }> {
@@ -517,6 +523,7 @@ export async function planLessonChatDirect(params: {
     selectedFormatStyle: params.formatStyle,
     gradeLevel: params.gradeLevel,
     hasImage,
+    mathDomain: resolveMathDomain(params.mathDomain),
   });
 
   const parts = hasImage

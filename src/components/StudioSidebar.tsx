@@ -68,6 +68,36 @@ const VOICE_OPTIONS: { value: VoiceName; label: string; desc: string }[] = [
   { value: "Zephyr", label: "Zephyr — هادئ", desc: "مناسب للمراحل التمهيدية" },
 ];
 
+const INLINE_MATH_SEGMENT_RE =
+  /(\((?:[^()\u0600-\u06FF]|\([^()\u0600-\u06FF]*\))*\)(?:\s*[²³^+\-−×÷*/=<>0-9A-Za-z√()](?:[0-9A-Za-z√²³^+\-−×÷*/=.<>\s()]*[0-9A-Za-z²³)])?)?|[A-Za-z0-9√][A-Za-z0-9√²³^+\-−×÷*/=.<>,%\s]*[+\-−×÷*/=^²³√][A-Za-z0-9√²³^+\-−×÷*/=.<>,%\s]*[0-9A-Za-z²³]|√\d+(?:\.\d+)?)/g;
+
+function renderBidiText(text: string) {
+  const parts: Array<{ text: string; isMath: boolean }> = [];
+  let lastIndex = 0;
+  for (const match of text.matchAll(INLINE_MATH_SEGMENT_RE)) {
+    const idx = match.index ?? 0;
+    const raw = match[0];
+    if (idx > lastIndex) {
+      parts.push({ text: text.slice(lastIndex, idx), isMath: false });
+    }
+    parts.push({ text: raw, isMath: true });
+    lastIndex = idx + raw.length;
+  }
+  if (lastIndex < text.length) {
+    parts.push({ text: text.slice(lastIndex), isMath: false });
+  }
+  if (parts.length === 0) return text;
+  return parts.map((part, i) =>
+    part.isMath ? (
+      <bdi key={i} dir="ltr" className="inline-block">
+        {part.text}
+      </bdi>
+    ) : (
+      <span key={i}>{part.text}</span>
+    )
+  );
+}
+
 export function StudioSidebar({
   isOpen,
   onClose,
@@ -276,10 +306,10 @@ export function StudioSidebar({
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3">
         {section === "presets" && (
           <>
-            <div className="flex items-center gap-1 overflow-x-auto pb-1">
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0 pb-1">
               {CATEGORY_TABS.map((cat) => (
                 <button
                   key={cat.value}
@@ -307,11 +337,15 @@ export function StudioSidebar({
                   }}
                   className="py-3 px-2 text-right hover:bg-slate-50 rounded-lg transition-colors flex flex-col gap-1"
                 >
-                  <div className="text-xs font-bold text-slate-900 leading-snug">{preset.title}</div>
-                  <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                    <span className="font-mono-num">{preset.slides.length} مشاهد</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="line-clamp-1">{preset.description}</span>
+                  <div className="text-xs font-bold text-slate-900 leading-snug">
+                    {renderBidiText(preset.title)}
+                  </div>
+                  <div className="text-[11px] text-slate-500 flex items-center gap-1.5 min-w-0">
+                    <span className="font-mono-num whitespace-nowrap shrink-0">
+                      {preset.slides.length} مشاهد
+                    </span>
+                    <span aria-hidden="true" className="shrink-0">·</span>
+                    <span className="line-clamp-1 min-w-0">{preset.description}</span>
                   </div>
                 </button>
               ))}
@@ -369,8 +403,10 @@ export function StudioSidebar({
                       }}
                       className="flex-1 text-right min-h-[44px] flex flex-col justify-center gap-0.5 hover:opacity-80"
                     >
-                      <span className="text-xs font-bold text-slate-900 line-clamp-1">{sp.title}</span>
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-xs font-bold text-slate-900 line-clamp-1">
+                        {renderBidiText(sp.title)}
+                      </span>
+                      <span className="text-[11px] text-slate-500 whitespace-nowrap">
                         {sp.slides.length} مشاهد · {new Date(sp.createdAt).toLocaleDateString("ar")}
                       </span>
                     </button>

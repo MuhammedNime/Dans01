@@ -7,10 +7,19 @@
     --font-mono: "IBM Plex Mono", monospace;
   }
 
+  html, body {
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #f8fafc;
     color: #0f172a;
+  }
+
+  select, input, textarea {
+    max-width: 100%;
   }
 
   h1, h2, h3, .font-display {

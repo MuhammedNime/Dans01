@@ -23,6 +23,7 @@ import {
   splitTextForTtsChunks,
 } from "./src/engine/lessonSchema.ts";
 import { autoFixAllSlides, autoFixSlide } from "./src/engine/mathValidator.ts";
+import { enforceLessonDomainGuardrails, resolveMathDomain } from "./src/engine/mathDomains.ts";
 import type { MathSlide } from "./src/types.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -258,6 +259,7 @@ async function startServer() {
         : "9:16";
       const styleMode = typeof req.body?.styleMode === "string" ? req.body.styleMode : "alternating";
       const formatStyle = typeof req.body?.formatStyle === "string" ? req.body.formatStyle : "trick";
+      const mathDomain = resolveMathDomain(typeof req.body?.mathDomain === "string" ? req.body.mathDomain : "auto");
       const gradeLevel = typeof req.body?.gradeLevel === "string" ? req.body.gradeLevel : "general";
       const accuracyMode = req.body?.accuracyMode === "deep" ? "deep" : "standard";
       const includeVisualDiagrams = req.body?.includeVisualDiagrams !== false;
@@ -291,6 +293,7 @@ async function startServer() {
         gradeLevel,
         accuracyMode,
         approvedPlan,
+        mathDomain,
       });
 
       const contentsPayload = hasImage
@@ -399,7 +402,8 @@ async function startServer() {
       const normalizedSlides = rawSlides
         .map((s: Record<string, unknown>, idx: number) => normalizeSlidePayload(s, idx))
         .filter((s) => Boolean(s.title || s.mainExpression || s.narration || s.steps.length > 0));
-      const slides = autoFixAllSlides(normalizedSlides as unknown as MathSlide[]);
+      const fixedSlides = autoFixAllSlides(normalizedSlides as unknown as MathSlide[]);
+      const slides = enforceLessonDomainGuardrails(fixedSlides, mathDomain);
 
       if (slides.length === 0) {
         return res.status(502).json({ error: "لم يُرجع النموذج أي مشاهد صالحة. يرجى المحاولة مجدداً." });
@@ -436,6 +440,10 @@ async function startServer() {
             neighborOutline: Array.isArray(rawCtx.neighborOutline)
               ? rawCtx.neighborOutline.slice(0, 25).map((x) => String(x || "").slice(0, 180))
               : undefined,
+            mathDomain:
+              typeof rawCtx.mathDomain === "string"
+                ? resolveMathDomain(rawCtx.mathDomain)
+                : undefined,
           }
         : undefined;
 
@@ -542,6 +550,9 @@ async function startServer() {
 
       const formatStyle =
         typeof req.body?.formatStyle === "string" ? req.body.formatStyle : "live_solve";
+      const mathDomain = resolveMathDomain(
+        typeof req.body?.mathDomain === "string" ? req.body.mathDomain : "auto"
+      );
       const gradeLevel =
         typeof req.body?.gradeLevel === "string" ? req.body.gradeLevel : "general";
       const role: KeyRole = hasImage ? "vision" : "ai";
@@ -557,6 +568,7 @@ async function startServer() {
         selectedFormatStyle: formatStyle,
         gradeLevel,
         hasImage,
+        mathDomain,
       });
 
       const contentsPayload = hasImage

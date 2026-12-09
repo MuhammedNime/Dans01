@@ -44,6 +44,17 @@ export type VideoFormatStyle =
 
 export type TemplateCategory = "tricks" | "geometry" | "algebra" | "mistakes_compare";
 
+export type MathDomain =
+  | "auto"
+  | "arithmetic_vertical"
+  | "division_long"
+  | "sticks_mental"
+  | "algebra_equations"
+  | "fractions_ratios"
+  | "geometry_trig"
+  | "functions_calculus"
+  | "sets_sequences";
+
 export type MorphMotionType =
   | "to_exponent"
   | "cross_equals"

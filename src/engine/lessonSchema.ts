@@ -17,6 +17,8 @@ import {
   buildVerticalArithmeticDataObject,
   extractVerticalOperands,
 } from "./verticalArithmeticTimeline.ts";
+import { getMathDomainSpec, resolveMathDomain } from "./mathDomains.ts";
+import type { MathDomain } from "../types.ts";
 
 export const ALLOWED_VOICES = new Set(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]);
 
@@ -1424,6 +1426,7 @@ export function buildLessonPrompt(params: {
   gradeLevel?: string;
   accuracyMode?: string;
   approvedPlan?: string;
+  mathDomain?: MathDomain | string;
 }): string {
   const {
     topic,
@@ -1438,6 +1441,7 @@ export function buildLessonPrompt(params: {
     gradeLevel = "general",
     accuracyMode = "standard",
     approvedPlan = "",
+    mathDomain = "auto",
   } = params;
 
   const themeGuidance =
@@ -1546,23 +1550,39 @@ export function buildLessonPrompt(params: {
     ? `\nمهمة إضافية: اقرأ المسألة أو الرسم الرياضي الظاهر في الصورة المرفقة بدقة (OCR وفهم المعطيات)، ثم حلّها واشرحها خطوة بخطوة في مشاهد الفيديو.${topic ? `\nملاحظة إضافية من المستخدم: "${topic}"` : ""}`
     : `"${topic}"`;
 
-  // Automatic Math Sub-domain Routing Rules
+  const resolvedDomain = resolveMathDomain(mathDomain);
+  const domainSpec = getMathDomainSpec(resolvedDomain);
+
+  // Automatic Math Sub-domain Routing Rules (when auto, or reinforced when locked)
   const domainRules: string[] = [];
-  if (/قسم[هة]|long\s*division|المقسوم|القاسم|خوارزمي[هة]\s*(?:ال)?كرسي/i.test(topic)) {
+  if (resolvedDomain !== "auto" && domainSpec.promptDirective) {
+    domainRules.push(domainSpec.promptDirective);
+  }
+  if (
+    resolvedDomain === "division_long" ||
+    (resolvedDomain === "auto" &&
+      /قسم[هة]|long\s*division|المقسوم|القاسم|خوارزمي[هة]\s*(?:ال)?كرسي/i.test(topic))
+  ) {
     domainRules.push(
       `تنبيه إلزامي للقسمة والقسمة الطويلة: استخدم تخطيط "long_division" مع visualData.longDivision ({ dividend, divisor }) لحل أمثلة رقمية حقيقية رقم برقم على الكرسي المتحرك. وإذا أردت شريحة تشرح القاعدة الأربع (اقسم ÷، اضرب ×، اطرح −، أنزل ↓) فاستخدم "steps_list" فقط. يُمنع منعاً باتاً استخدام تخطيط "animated_diagram" (المحاور والمنحنيات مثل y=x+1) في أي مشهد من فيديو القسمة!`
     );
   }
-  if (/عصي|عصا|الضرب\s*الياباني|الطريق[هة]\s*الياباني[هة]|خطوط\s*متقاطع[هة]|sticks/i.test(topic)) {
+  if (
+    resolvedDomain === "sticks_mental" ||
+    (resolvedDomain === "auto" &&
+      /عصي|عصا|الضرب\s*الياباني|الطريق[هة]\s*الياباني[هة]|خطوط\s*متقاطع[هة]|sticks/i.test(topic))
+  ) {
     domainRules.push(
       `تنبيه إلزامي لأسلوب العصي: استخدم تخطيط "sticks_math" مع visualData.sticksMath (mode: "japanese_multiply" للضرب الياباني، أو mode: "counting_ops" للجمع والطرح والضرب بالعصي).`
     );
   }
   if (
-    /عمود[يى]|بالحمل|الاستلاف|إعاد[هة]\s*التجميع|جمع\s*بسيط|طرح\s*بسيط|جمع\s*وطرح|ضرب\s*عمود/i.test(
-      topic
-    ) &&
-    !/عصي/i.test(topic)
+    resolvedDomain === "arithmetic_vertical" ||
+    (resolvedDomain === "auto" &&
+      /عمود[يى]|بالحمل|الاستلاف|إعاد[هة]\s*التجميع|جمع\s*بسيط|طرح\s*بسيط|جمع\s*وطرح|ضرب\s*عمود/i.test(
+        topic
+      ) &&
+      !/عصي/i.test(topic))
   ) {
     domainRules.push(
       `تنبيه إلزامي للحساب العمودي والجمع/الطرح/الضرب: استخدم تخطيط "vertical_arithmetic" مع visualData.verticalArithmetic ({ op: "add" | "sub" | "mul", operandA, operandB }) لإظهار الحمل والاستلاف والأعمدة رقم برقم بدقة.`
@@ -1577,7 +1597,7 @@ export function buildLessonPrompt(params: {
 1. اقرأ المسألة أو الصورة التالية بتأنٍ، وحُلّها بالكامل في questionAnalysis وتحقّق من صحة كل عملية حسابية ومن الجواب النهائي.
 2. قفّل نطاق الشرائح على السؤال نفسه فقط — يُمنع إضافة أي درس جانبي أو قانون غير مرتبط أو مثال بأرقام مفبركة لا علاقة لها بالسؤال.
 3. تأكد أن كل تخطيط بصري تختاره يحتوي بيانات حقيقية مطابقة للسؤال داخل visualData.
-
+${resolvedDomain !== "auto" ? `4. القسم المختار من المستخدم: [${domainSpec.label}] — التزم بتخطيطاته المسموحة (${domainSpec.preferredLayouts.join("، ")}) وتجنّب التخطيطات الممنوعة (${domainSpec.forbiddenLayouts.join("، ")}).\n` : ""}
 ${slideCountInstruction}
 ${imagePromptPart}
 ${approvedPlanSection}
@@ -1597,6 +1617,7 @@ export interface ImproveSlideLessonContext {
   totalSlides?: number;
   projectDescription?: string;
   neighborOutline?: string[];
+  mathDomain?: MathDomain | string;
 }
 
 export function buildImproveSlidePrompt(
@@ -1622,8 +1643,14 @@ export function buildImproveSlidePrompt(
                   ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الحفاظ على نفس مسألة وأرقام الدرس تماماً، وتوضيح السبب في التعليق الصوتي."
                   : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ التام على المعادلات وأرقام المسألة.";
 
+  const improvementDomain = resolveMathDomain(lessonContext?.mathDomain);
+  const improvementDomainSpec = getMathDomainSpec(improvementDomain);
+
   const ctxLines: string[] = [
     `عنوان الدرس: "${projectTitle || "درس رياضيات"}"`,
+    ...(improvementDomain !== "auto"
+      ? [`القسم الرياضي المقفل: ${improvementDomainSpec.label} (ممنوع: ${improvementDomainSpec.forbiddenLayouts.join("، ")})`]
+      : []),
     ...(lessonContext?.projectDescription
       ? [`ملخص الدرس: ${lessonContext.projectDescription}`]
       : []),
@@ -1727,17 +1754,25 @@ export function buildPlanChatPrompt(params: {
   selectedFormatStyle: string;
   gradeLevel: string;
   hasImage: boolean;
+  mathDomain?: MathDomain | string;
 }): string {
   const historyLines = params.messages
     .slice(-12)
     .map((m) => `${m.role === "user" ? "المستخدم" : "المستشار"}: ${m.text}`)
     .join("\n\n");
 
+  const resolvedDomain = resolveMathDomain(params.mathDomain);
+  const domainSpec = getMathDomainSpec(resolvedDomain);
+  const domainLine =
+    resolvedDomain !== "auto"
+      ? `- القسم الرياضي المحدّد من المستخدم: ${domainSpec.label}\n${domainSpec.promptDirective}\n`
+      : "";
+
   return `🧠 ادرس المسألة من آخر رسالة ومن السجل/الصورة وحُلّها بدقة في questionStudy قبل اقتراح أي مشهد، ولا تخرج عن موضوع السؤال أبداً.
 إعدادات المستخدم الحالية:
 - الأسلوب المختار حالياً في القائمة: ${params.selectedFormatStyle}
 - المرحلة الدراسية: ${params.gradeLevel}
-${params.hasImage ? "- أرفق المستخدم صورة مسألة رياضيات يرجى قراءتها ومناقشة خطة شرحها بدقة.\n" : ""}
+${domainLine}${params.hasImage ? "- أرفق المستخدم صورة مسألة رياضيات يرجى قراءتها ومناقشة خطة شرحها بدقة.\n" : ""}
 سجل الحوار حتى الآن:
 ${historyLines}`;
 }
