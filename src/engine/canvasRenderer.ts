@@ -4,6 +4,9 @@ import { type AspectRatioSpec, getAspectRatioSpec } from "./aspectRatio";
 import { computeLogoPlacement } from "./brandLogoLayout";
 import { drawRichMath, localizeMathString, measureRichMathBox, measureRichMathTokenX } from "./mathNotation";
 import { computeLiveSolveFrame } from "./liveSolveTimeline";
+import { computeLongDivisionFrame } from "./longDivisionTimeline";
+import { computeSticksMathFrame } from "./sticksMathTimeline";
+import { computeVerticalArithmeticFrame } from "./verticalArithmeticTimeline";
 import { computeMorphFrame } from "./morphTimeline";
 import {
   computeNarrationCueState,
@@ -1631,11 +1634,830 @@ export function renderSlideFrame(
         enter
       );
     }
+  } else if (slide.layout === "long_division") {
+    const m = computeLongDivisionFrame(slide, slideElapsedSec, duration);
+    const fmtDigits = (raw: string) =>
+      notationMode === "arabic"
+        ? raw.replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)] ?? d)
+        : raw;
+    const isLightBoard = slide.theme === "light";
+    const sheetSurface = isLightBoard ? "rgba(255,255,255,0.94)" : palette.cardBg;
+    const digitFontSize = m.cellW >= 86 ? 60 : m.cellW >= 80 ? 54 : 48;
+    const activeCyc = m.cycles[m.activeCycleIndex]?.cycle;
+    const bracketX = m.dividendStartX - 16;
+    const bracketTopY = m.dividendY - m.rowStepY * 0.48;
+    const bracketBottomY = m.dividendY + m.rowStepY * 0.56;
+    const bracketRightX = m.dividendStartX + m.data.dividend.length * m.cellW + 16;
+
+    // 1. Board Surface
+    ctx.save();
+    ctx.globalAlpha = enter;
+    drawRoundedRect(ctx, m.boardLeft, m.boardTop, m.boardWidth, m.boardHeight, 28);
+    ctx.fillStyle = sheetSurface;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.stroke();
+
+    // Header separator line
+    ctx.beginPath();
+    ctx.moveTo(m.boardLeft, m.boardTop + 126);
+    ctx.lineTo(m.boardLeft + m.boardWidth, m.boardTop + 126);
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // 4-phase operation tabs inside top bar
+    const opTabs: { id: typeof m.activeOpPhase; label: string }[] = [
+      { id: "divide", label: "١. اقسم ÷" },
+      { id: "multiply", label: "٢. اضرب ×" },
+      { id: "subtract", label: "٣. اطرح −" },
+      { id: "bring_down", label: "٤. أنزل ↓" },
+    ];
+    ctx.font = `800 22px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+    const tabGap = 14;
+    const tabMetrics = opTabs.map((t) => ({
+      ...t,
+      w: ctx.measureText(t.label).width + 34,
+    }));
+    const totalTabW = tabMetrics.reduce((a, b) => a + b.w, 0) + tabGap * (tabMetrics.length - 1);
+    let rightTabCursor = centerX + totalTabW / 2;
+    for (const tm of tabMetrics) {
+      const tx = rightTabCursor - tm.w;
+      const ty = m.boardTop + 20;
+      const isOpActive = m.activeOpPhase === tm.id;
+      drawRoundedRect(ctx, tx, ty, tm.w, 40, 20);
+      if (isOpActive) {
+        ctx.fillStyle = palette.accent;
+        ctx.fill();
+      }
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = isOpActive ? palette.accent : palette.cardBorder;
+      ctx.stroke();
+      ctx.fillStyle = isOpActive ? "#FFFFFF" : palette.muted;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.direction = "rtl";
+      ctx.fillText(tm.label, tx + tm.w / 2, ty + 21);
+      rightTabCursor = tx - tabGap;
+    }
+
+    // Problem header line
+    const headerProblem =
+      `${fmtDigits(m.data.dividend)} ÷ ${fmtDigits(m.data.divisor)}` +
+      (m.finalAnswerP > 0.1 ? ` = ${fmtDigits(m.data.quotient)}` : "");
+    ctx.fillStyle = palette.ink;
+    ctx.font = `800 30px "IBM Plex Mono", monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = "ltr";
+    ctx.fillText(headerProblem, centerX, m.boardTop + 94);
+
+    // 2. Clipped Scrolling Tableau Region
+    ctx.save();
+    drawRoundedRect(ctx, m.boardLeft, m.boardTop + 126, m.boardWidth, m.boardHeight - 126, 28);
+    ctx.clip();
+    ctx.translate(0, -m.scrollOffsetY);
+
+    // Classic Bracket
+    ctx.strokeStyle = palette.ink;
+    ctx.lineWidth = 5.5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(bracketX, bracketTopY);
+    ctx.lineTo(bracketX, bracketTopY + (bracketBottomY - bracketTopY) * m.bracketRevealP);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(bracketX, bracketTopY);
+    ctx.lineTo(bracketX + (bracketRightX - bracketX) * m.bracketRevealP, bracketTopY);
+    ctx.stroke();
+
+    // Active highlight behind initial partial dividend
+    if (activeCyc && activeCyc.index === 0 && m.activeOpPhase === "divide") {
+      drawRoundedRect(
+        ctx,
+        m.dividendStartX + activeCyc.startCol * m.cellW + 4,
+        m.dividendY - m.rowStepY * 0.4,
+        (activeCyc.endCol - activeCyc.startCol + 1) * m.cellW - 8,
+        m.rowStepY * 0.8,
+        14
+      );
+      ctx.fillStyle = palette.accentSoft;
+      ctx.fill();
+    }
+
+    // Divisor
+    const isDivHighlight = m.activeOpPhase === "divide" || m.activeOpPhase === "multiply";
+    ctx.save();
+    const divCx = m.tableauStartX + m.divisorAreaWidth / 2;
+    ctx.translate(divCx, m.dividendY);
+    if (isDivHighlight) ctx.scale(1.08, 1.08);
+    ctx.fillStyle = isDivHighlight ? palette.accent : palette.ink;
+    ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = "ltr";
+    ctx.fillText(fmtDigits(m.data.divisor), 0, 2);
+    ctx.restore();
+
+    // Dividend Digits
+    m.data.dividend.split("").forEach((digit, dIdx) => {
+      const cx = m.dividendStartX + dIdx * m.cellW + m.cellW / 2;
+      const isBringTarget =
+        m.activeOpPhase === "bring_down" && activeCyc?.bringDownCol === dIdx;
+      ctx.fillStyle = isBringTarget ? palette.accent : palette.ink;
+      ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.direction = "ltr";
+      ctx.fillText(fmtDigits(digit), cx, m.dividendY + 2);
+    });
+
+    // Final Quotient Box Highlight
+    if (m.finalAnswerP > 0.05 && m.cycles.length > 0) {
+      const qBoxX = m.dividendStartX + m.cycles[0].cycle.endCol * m.cellW - 4;
+      const qBoxY = m.quotientY - m.rowStepY * 0.44;
+      const qBoxW =
+        (m.cycles[m.cycles.length - 1].cycle.endCol - m.cycles[0].cycle.endCol + 1) * m.cellW + 8;
+      const qBoxH = m.rowStepY * 0.84;
+      ctx.save();
+      ctx.globalAlpha = enter * m.finalAnswerP;
+      drawRoundedRect(ctx, qBoxX, qBoxY, qBoxW, qBoxH, 16);
+      ctx.fillStyle = palette.accentSoft;
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = palette.accent;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Cycles: Quotient, Subtracted Product, Bar, Remainder & Bring-Down Arrow
+    for (const cycF of m.cycles) {
+      if (!cycF.started) continue;
+      const c = cycF.cycle;
+      const prodY = m.dividendY + (c.index * 2 + 1) * m.rowStepY;
+      const lineY = prodY + m.rowStepY * 0.48;
+      const remY = prodY + m.rowStepY;
+      const pDigits = c.product.split("");
+      const rDigits = c.remainder.split("");
+      const isLastCycle = c.index === m.cycles.length - 1;
+      const remHighlight = isLastCycle && c.bringDownCol === null && cycF.subtractP > 0.7;
+
+      // Quotient digit
+      if (cycF.divideP > 0.02) {
+        const qCx = m.dividendStartX + c.endCol * m.cellW + m.cellW / 2;
+        ctx.save();
+        ctx.globalAlpha = enter * cycF.divideP;
+        ctx.translate(qCx, m.quotientY);
+        const s = 0.72 + 0.28 * cycF.divideP;
+        ctx.scale(s, s);
+        ctx.fillStyle =
+          (cycF.isActive && m.activeOpPhase === "divide") || m.finalAnswerP > 0.1
+            ? palette.accent
+            : palette.ink;
+        ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "ltr";
+        ctx.fillText(fmtDigits(c.quotientDigit), 0, 2);
+        ctx.restore();
+      }
+
+      // Minus + Product digits
+      if (cycF.multiplyP > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = enter * cycF.multiplyP;
+        const firstProdCol = c.endCol - pDigits.length + 1;
+        const minusCx = m.dividendStartX + firstProdCol * m.cellW - m.cellW * 0.26;
+        ctx.fillStyle = palette.accent;
+        ctx.font = `800 ${Math.round(digitFontSize * 0.85)}px "IBM Plex Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "ltr";
+        ctx.fillText("−", minusCx, prodY + 2);
+
+        pDigits.forEach((pd, pIdx) => {
+          const col = firstProdCol + pIdx;
+          const cx = m.dividendStartX + col * m.cellW + m.cellW / 2;
+          ctx.fillStyle =
+            cycF.isActive && m.activeOpPhase === "multiply" ? palette.accent : palette.muted;
+          ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+          ctx.fillText(fmtDigits(pd), cx, prodY + 2);
+        });
+        ctx.restore();
+      }
+
+      // Horizontal subtraction bar
+      if (cycF.subtractP > 0.02) {
+        const leftMostCol = Math.min(c.startCol, c.endCol - pDigits.length + 1);
+        const lineX1 = m.dividendStartX + leftMostCol * m.cellW - 14;
+        const lineX2 = m.dividendStartX + (c.endCol + 1) * m.cellW + 10;
+        ctx.save();
+        ctx.strokeStyle = palette.ink;
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(lineX1, lineY);
+        ctx.lineTo(lineX1 + (lineX2 - lineX1) * cycF.subtractP, lineY);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Remainder digits
+      if (cycF.subtractP > 0.2) {
+        ctx.save();
+        ctx.globalAlpha = enter * Math.min(1, (cycF.subtractP - 0.2) * 1.4);
+        ctx.fillStyle = remHighlight ? palette.accent : palette.ink;
+        ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "ltr";
+        rDigits.forEach((rd, rIdx) => {
+          const col = c.endCol - rDigits.length + 1 + rIdx;
+          const cx = m.dividendStartX + col * m.cellW + m.cellW / 2;
+          ctx.fillText(fmtDigits(rd), cx, remY + 2);
+        });
+        ctx.restore();
+      }
+
+      // Bring-down arrow & falling digit
+      if (c.bringDownCol !== null && c.bringDownDigit !== undefined && cycF.bringDownP > 0.02) {
+        const arrowX = m.dividendStartX + c.bringDownCol * m.cellW + m.cellW / 2;
+        const arrowStartY = m.dividendY + m.rowStepY * 0.44;
+        const arrowEndY = remY - m.rowStepY * 0.44;
+        const curArrowY = arrowStartY + (arrowEndY - arrowStartY) * cycF.bringDownP;
+
+        ctx.save();
+        ctx.strokeStyle = palette.accent;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.moveTo(arrowX, arrowStartY);
+        ctx.lineTo(arrowX, curArrowY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (cycF.bringDownP > 0.5) {
+          ctx.globalAlpha = enter * Math.min(1, (cycF.bringDownP - 0.5) * 2);
+          ctx.fillStyle = palette.accent;
+          ctx.beginPath();
+          ctx.moveTo(arrowX - 8, arrowEndY - 12);
+          ctx.lineTo(arrowX + 8, arrowEndY - 12);
+          ctx.lineTo(arrowX, arrowEndY + 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        const fallY = m.dividendY + (remY - m.dividendY) * cycF.bringDownP;
+        ctx.save();
+        ctx.globalAlpha = enter * Math.min(1, cycF.bringDownP * 2);
+        ctx.fillStyle = cycF.bringDownP < 0.96 ? palette.accent : palette.ink;
+        ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "ltr";
+        ctx.fillText(fmtDigits(c.bringDownDigit), arrowX, fallY + 2);
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+    ctx.restore();
+
+    if (m.statusBannerText) {
+      drawPill(
+        ctx,
+        m.statusBannerText,
+        centerX,
+        m.boardBottom + 48,
+        m.activeOpPhase === "done" ? palette.badgeBg : palette.accentSoft,
+        m.activeOpPhase === "done" ? palette.badgeText : palette.accent,
+        palette.accent,
+        29,
+        enter
+      );
+    }
+  } else if (slide.layout === "vertical_arithmetic") {
+    const v = computeVerticalArithmeticFrame(slide, slideElapsedSec, duration);
+    const fmtDigits = (txt: string) => localizeMathString(txt, notationMode);
+    const digitFontSize = v.data.totalCols >= 5 ? 60 : v.data.totalCols === 4 ? 68 : 76;
+    const smallFontSize = Math.round(digitFontSize * 0.56);
+    const isMulMulti = v.data.op === "mul" && v.data.mulPartialRows.length > 1;
+
+    ctx.save();
+    ctx.globalAlpha = enter;
+
+    // Board Card
+    ctx.save();
+    drawRoundedRect(ctx, v.boardLeft, v.boardTop, v.boardWidth, v.boardHeight, 36);
+    ctx.fillStyle = palette.cardBg;
+    ctx.shadowColor = "rgba(15, 23, 42, 0.12)";
+    ctx.shadowBlur = 34;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.stroke();
+    ctx.clip();
+
+    // Subtle notebook horizontal guide lines
+    ctx.save();
+    ctx.globalAlpha = enter * 0.35;
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.lineWidth = 1;
+    for (let lIdx = 0; lIdx < 11; lIdx++) {
+      const ly = v.boardTop + 128 + lIdx * 72;
+      ctx.beginPath();
+      ctx.moveTo(v.boardLeft + 28, ly);
+      ctx.lineTo(v.boardLeft + v.boardWidth - 28, ly);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Top Header Strip
+    drawRoundedRect(ctx, v.boardLeft + 32, v.boardTop + 24, v.boardWidth - 64, 88, 22);
+    ctx.fillStyle = palette.accentSoft;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = palette.accent;
+    ctx.stroke();
+
+    const opTitleAr =
+      v.data.op === "add" ? "الجمع العمودي" : v.data.op === "sub" ? "الطرح العمودي" : "الضرب العمودي";
+    ctx.fillStyle = palette.accent;
+    ctx.font = `700 24px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.direction = "rtl";
+    ctx.fillText(opTitleAr, v.boardLeft + v.boardWidth - 56, v.boardTop + 68);
+
+    ctx.fillStyle = palette.ink;
+    ctx.font = `800 40px "IBM Plex Mono", monospace`;
+    ctx.textAlign = "left";
+    ctx.direction = "ltr";
+    ctx.fillText(
+      fmtDigits(
+        `${v.data.operandA} ${v.data.opSymbol} ${v.data.operandB}${v.allDone ? ` = ${v.data.result}` : ""}`
+      ),
+      v.boardLeft + 56,
+      v.boardTop + 70
+    );
+
+    // Active Column Spotlight
+    if (v.activeAddSubCol !== null) {
+      ctx.save();
+      ctx.globalAlpha = enter * 0.85;
+      drawRoundedRect(
+        ctx,
+        v.gridStartX + v.activeAddSubCol * v.cellW + 6,
+        v.topCarryY - 38,
+        v.cellW - 12,
+        v.firstResultY - v.topCarryY + v.rowStepY * 0.92,
+        20
+      );
+      ctx.fillStyle = palette.accentSoft;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      ctx.strokeStyle = palette.accent;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Main Horizontal Bar
+    if (v.lineRevealP > 0.02) {
+      const lx1 = v.opColX - 10;
+      const lx2 = lx1 + ((v.data.totalCols + 1) * v.cellW + 24) * v.lineRevealP;
+      ctx.save();
+      ctx.strokeStyle = palette.ink;
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(lx1, v.rule1Y);
+      ctx.lineTo(lx2, v.rule1Y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Second Sum Bar for Multi-Digit Multiplication
+    if (v.rule2Y !== null && v.finalSumRevealP > 0.02) {
+      const lx1 = v.opColX - 10;
+      const lx2 = lx1 + ((v.data.totalCols + 1) * v.cellW + 24) * Math.min(1, v.finalSumRevealP * 1.6);
+      ctx.save();
+      ctx.strokeStyle = palette.ink;
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(lx1, v.rule2Y);
+      ctx.lineTo(lx2, v.rule2Y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Carry Badges (Addition)
+    for (const [col, info] of v.activeCarries.entries()) {
+      const cx = v.gridStartX + col * v.cellW + v.cellW / 2;
+      const cy = v.topCarryY;
+      ctx.save();
+      ctx.globalAlpha = enter * info.alpha;
+      ctx.translate(cx, cy);
+      const sc = 0.75 + 0.25 * info.alpha;
+      ctx.scale(sc, sc);
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.fillStyle = palette.accent;
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = `800 ${smallFontSize}px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.direction = "ltr";
+      ctx.fillText(`+${fmtDigits(info.value)}`, 0, 1);
+      ctx.restore();
+    }
+
+    // Borrowed Top Values (Subtraction)
+    for (const [col, info] of v.borrowedTopOverrides.entries()) {
+      const cx = v.gridStartX + col * v.cellW + v.cellW / 2;
+      ctx.save();
+      ctx.globalAlpha = enter * info.alpha;
+      ctx.fillStyle = palette.accent;
+      ctx.font = `800 ${Math.round(smallFontSize * 1.15)}px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.direction = "ltr";
+      ctx.fillText(fmtDigits(info.value), cx, v.topCarryY);
+      ctx.restore();
+    }
+
+    // Operand A Digits + Borrow Slashes
+    v.data.paddedA.forEach((digit, col) => {
+      if (!digit) return;
+      const cx = v.gridStartX + col * v.cellW + v.cellW / 2;
+      const isCrossed = v.crossedTopCols.has(col);
+      ctx.save();
+      ctx.globalAlpha = enter * (isCrossed ? 0.52 : 1);
+      ctx.fillStyle = isCrossed ? palette.muted : palette.ink;
+      ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.direction = "ltr";
+      ctx.fillText(fmtDigits(digit), cx, v.rowAY + 2);
+      ctx.restore();
+
+      if (isCrossed) {
+        ctx.save();
+        ctx.strokeStyle = palette.accent;
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx - 26, v.rowAY + 24);
+        ctx.lineTo(cx + 26, v.rowAY - 24);
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+
+    // Operator Symbol
+    ctx.fillStyle = palette.accent;
+    ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = "ltr";
+    ctx.fillText(v.data.opSymbol, v.opColX + v.cellW / 2, v.rowBY + 2);
+
+    // Operand B Digits
+    v.data.paddedB.forEach((digit, col) => {
+      if (!digit) return;
+      const cx = v.gridStartX + col * v.cellW + v.cellW / 2;
+      ctx.fillStyle = palette.ink;
+      ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.direction = "ltr";
+      ctx.fillText(fmtDigits(digit), cx, v.rowBY + 2);
+    });
+
+    // Final Box Highlight
+    if (v.finalBoxP > 0.05) {
+      const fx = v.gridStartX + (v.data.totalCols - v.data.result.length) * v.cellW - 12;
+      const fy = (v.finalSumY ?? v.firstResultY) - v.rowStepY * 0.45;
+      const fw = v.data.result.length * v.cellW + 24;
+      const fh = v.rowStepY * 0.9;
+      ctx.save();
+      ctx.globalAlpha = enter * v.finalBoxP;
+      drawRoundedRect(ctx, fx, fy, fw, fh, 20);
+      ctx.fillStyle = palette.accentSoft;
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = palette.accent;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Add/Sub Result Digits
+    if (v.data.op === "add" || v.data.op === "sub") {
+      v.data.finalSumCols.forEach((digit, col) => {
+        if (!digit || !v.revealedResultCols.has(col)) return;
+        const alpha = v.resultColAlphas.get(col) ?? 1;
+        const cx = v.gridStartX + col * v.cellW + v.cellW / 2;
+        ctx.save();
+        ctx.globalAlpha = enter * alpha;
+        ctx.translate(cx, v.firstResultY);
+        const sc = 0.76 + 0.24 * alpha;
+        ctx.scale(sc, sc);
+        ctx.fillStyle = v.activeAddSubCol === col || v.finalBoxP > 0.2 ? palette.accent : palette.ink;
+        ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "ltr";
+        ctx.fillText(fmtDigits(digit), 0, 2);
+        ctx.restore();
+      });
+    } else {
+      // Multiplication Partial Rows & Final Sum
+      v.data.mulPartialRows.forEach((pRow, rIdx) => {
+        const p = v.partialRowProgress[rIdx] || 0;
+        if (p <= 0.02) return;
+        const ry = v.firstResultY + rIdx * v.rowStepY;
+        ctx.save();
+        ctx.globalAlpha = enter * p;
+        if (isMulMulti && rIdx === 1) {
+          ctx.fillStyle = palette.accent;
+          ctx.font = `800 ${Math.round(digitFontSize * 0.85)}px "IBM Plex Mono", monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.direction = "ltr";
+          ctx.fillText("+", v.opColX + v.cellW / 2, ry + 2);
+        }
+        pRow.colsRightAligned.forEach((pd, col) => {
+          if (!pd) return;
+          const cx = v.gridStartX + col * v.cellW + v.cellW / 2;
+          ctx.fillStyle =
+            v.activePartialRowIdx === rIdx
+              ? palette.accent
+              : !isMulMulti && v.finalBoxP > 0.2
+                ? palette.accent
+                : palette.ink;
+          ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.direction = "ltr";
+          ctx.fillText(fmtDigits(pd), cx, ry + 2);
+        });
+        ctx.restore();
+      });
+
+      if (isMulMulti && v.finalSumY !== null && v.finalSumRevealP > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = enter * v.finalSumRevealP;
+        v.data.finalSumCols.forEach((digit, col) => {
+          if (!digit) return;
+          const cx = v.gridStartX + col * v.cellW + v.cellW / 2;
+          ctx.fillStyle = v.finalBoxP > 0.2 ? palette.accent : palette.ink;
+          ctx.font = `800 ${digitFontSize}px "IBM Plex Mono", monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.direction = "ltr";
+          ctx.fillText(fmtDigits(digit), cx, v.finalSumY! + 2);
+        });
+        ctx.restore();
+      }
+    }
+
+    ctx.restore(); // end clip
+    ctx.restore();
+
+    if (v.statusBannerText) {
+      drawPill(
+        ctx,
+        v.statusBannerText,
+        centerX,
+        v.boardBottom + 48,
+        v.allDone ? palette.badgeBg : palette.accentSoft,
+        v.allDone ? palette.badgeText : palette.accent,
+        palette.accent,
+        28,
+        enter
+      );
+    }
+  } else if (slide.layout === "sticks_math") {
+    const sm = computeSticksMathFrame(slide, slideElapsedSec, duration);
+    const fmtDigits = (txt: string) => localizeMathString(txt, notationMode);
+
+    ctx.save();
+    ctx.globalAlpha = enter;
+
+    ctx.save();
+    drawRoundedRect(ctx, sm.boardLeft, sm.boardTop, sm.boardWidth, sm.boardHeight, 36);
+    ctx.fillStyle = palette.cardBg;
+    ctx.shadowColor = "rgba(15, 23, 42, 0.12)";
+    ctx.shadowBlur = 34;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.stroke();
+    ctx.clip();
+
+    // Header Strip
+    drawRoundedRect(ctx, sm.boardLeft + 32, sm.boardTop + 24, sm.boardWidth - 64, 86, 22);
+    ctx.fillStyle = palette.accentSoft;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = palette.accent;
+    ctx.stroke();
+
+    ctx.fillStyle = palette.accent;
+    ctx.font = `700 24px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.direction = "rtl";
+    ctx.fillText(
+      sm.mode === "japanese_multiply" ? "الضرب بالعصي اليابانية" : "الحساب بالعصي",
+      sm.boardLeft + sm.boardWidth - 56,
+      sm.boardTop + 67
+    );
+
+    ctx.fillStyle = palette.ink;
+    ctx.font = `800 40px "IBM Plex Mono", monospace`;
+    ctx.textAlign = "left";
+    ctx.direction = "ltr";
+    ctx.fillText(
+      fmtDigits(`${sm.equationHeader}${sm.finalBoxP > 0.2 ? ` = ${sm.result}` : " = ?"}`),
+      sm.boardLeft + 56,
+      sm.boardTop + 69
+    );
+
+    if (sm.mode === "japanese_multiply") {
+      // Dashed vertical zone dividers
+      if (sm.zones.length >= 2) {
+        ctx.save();
+        ctx.globalAlpha = enter * 0.8;
+        ctx.strokeStyle = palette.cardBorder;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 10]);
+        for (let idx = 0; idx < sm.zones.length - 1; idx++) {
+          const midX = (sm.zones[idx].cx + sm.zones[idx + 1].cx) / 2;
+          ctx.beginPath();
+          ctx.moveTo(midX, sm.boardTop + 145);
+          ctx.lineTo(midX, sm.boardTop + sm.boardHeight - 175);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Intersecting diagonal stick lines
+      for (const ln of sm.lines) {
+        if (ln.revealP <= 0.01) continue;
+        const x2 = ln.x1 + (ln.x2 - ln.x1) * ln.revealP;
+        const y2 = ln.y1 + (ln.y2 - ln.y1) * ln.revealP;
+        ctx.save();
+        ctx.globalAlpha = enter * (ln.dashedZero ? 0.55 : 0.92);
+        ctx.strokeStyle = ln.dashedZero
+          ? palette.muted
+          : ln.group === "A"
+            ? palette.accent
+            : palette.secondaryAccent;
+        ctx.lineWidth = ln.dashedZero ? 3.5 : 7;
+        ctx.lineCap = "round";
+        if (ln.dashedZero) ctx.setLineDash([9, 8]);
+        ctx.beginPath();
+        ctx.moveTo(ln.x1, ln.y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Intersection dots
+      for (const dot of sm.dots) {
+        if (dot.revealP <= 0.02) continue;
+        const r = 10 * (0.4 + 0.6 * dot.revealP);
+        ctx.save();
+        ctx.globalAlpha = enter * dot.revealP;
+        ctx.beginPath();
+        ctx.arc(dot.x, dot.y, r + 3, 0, Math.PI * 2);
+        ctx.fillStyle = palette.cardBg;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(dot.x, dot.y, r, 0, Math.PI * 2);
+        ctx.fillStyle =
+          dot.zone === "right"
+            ? palette.accent
+            : dot.zone === "middle"
+              ? palette.secondaryAccent
+              : palette.ink;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Zone digit summary badges
+      for (const z of sm.zones) {
+        if (z.countRevealP <= 0.05) continue;
+        const bx = z.cx - 90;
+        const by = z.countY - 22;
+        const activeZone = z.isActive || sm.finalBoxP > 0.2;
+        ctx.save();
+        ctx.globalAlpha = enter * z.countRevealP;
+        drawRoundedRect(ctx, bx, by, 180, 92, 18);
+        ctx.fillStyle = activeZone ? palette.accentSoft : palette.bg;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = activeZone ? palette.accent : palette.cardBorder;
+        ctx.stroke();
+
+        ctx.fillStyle = palette.muted;
+        ctx.font = `700 19px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "rtl";
+        ctx.fillText(`${z.labelAr} (${fmtDigits(String(z.rawCount))})`, z.cx, by + 26);
+
+        ctx.fillStyle = palette.ink;
+        ctx.font = `800 42px "IBM Plex Mono", monospace`;
+        ctx.direction = "ltr";
+        ctx.fillText(fmtDigits(z.writtenDigit), z.cx, by + 64);
+        ctx.restore();
+      }
+    } else {
+      // Counting Sticks Mode
+      for (const st of sm.countingSticks) {
+        if (st.revealP <= 0.02) continue;
+        const sy2 = st.y1 + (st.y2 - st.y1) * st.revealP;
+        const col =
+          st.group === "B"
+            ? palette.secondaryAccent
+            : st.group === "bundle"
+              ? (st.bundleIndex || 0) % 2 === 0
+                ? palette.accent
+                : palette.secondaryAccent
+              : palette.accent;
+        ctx.save();
+        ctx.globalAlpha = enter * (st.crossedP > 0.3 ? 0.38 : 1);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 14;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(st.x, st.y1);
+        ctx.lineTo(st.x, sy2);
+        ctx.stroke();
+
+        if (st.crossedP > 0.05) {
+          const midY = (st.y1 + st.y2) / 2;
+          ctx.globalAlpha = enter;
+          ctx.strokeStyle = "#DC2626";
+          ctx.lineWidth = 5.5;
+          ctx.beginPath();
+          ctx.moveTo(st.x - 16, midY + 28);
+          ctx.lineTo(st.x - 16 + 32 * st.crossedP, midY + 28 - 56 * st.crossedP);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      if (sm.countingGroupSummary) {
+        ctx.save();
+        ctx.globalAlpha = enter;
+        ctx.fillStyle = palette.ink;
+        ctx.font = `800 34px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "rtl";
+        ctx.fillText(fmtDigits(sm.countingGroupSummary), centerX, sm.boardBottom - 54);
+        ctx.restore();
+      }
+    }
+
+    ctx.restore(); // end clip
+    ctx.restore();
+
+    if (sm.statusBannerText) {
+      drawPill(
+        ctx,
+        sm.statusBannerText,
+        centerX,
+        sm.boardBottom + 48,
+        sm.finalBoxP > 0.2 ? palette.badgeBg : palette.accentSoft,
+        sm.finalBoxP > 0.2 ? palette.badgeText : palette.accent,
+        palette.accent,
+        28,
+        enter
+      );
+    }
   } else if (slide.layout === "steps_list") {
+    const steps = slide.steps && slide.steps.length > 0 ? slide.steps : [];
+    const isCompact = steps.length >= 4;
+    const mainCy = isCompact ? 452 : stageCenterY - 342;
+
     drawRichMath(ctx, slide.mainExpression, {
       cx: centerX,
-      cy: stageCenterY - 315,
-      baseSize: 86,
+      cy: mainCy,
+      baseSize: isCompact ? 74 : 84,
+      maxWidth: 900,
+      maxHeight: 118,
       inkColor: palette.ink,
       accentColor: palette.accent,
       accentPart: slide.accentPart,
@@ -1645,9 +2467,9 @@ export function renderSlideFrame(
       notationMode,
     });
 
-    const steps = slide.steps && slide.steps.length > 0 ? slide.steps : [];
-    const startY = stageCenterY - 115;
-    const rowGap = 165;
+    const rowH = isCompact ? 114 : 134;
+    const rowGap = isCompact ? 130 : 158;
+    const startY = (isCompact ? 534 : stageCenterY - 220) + rowH / 2;
 
     steps.forEach((step, idx) => {
       const stepDelay = idx * 0.45;
@@ -1665,7 +2487,7 @@ export function renderSlideFrame(
         ctx.shadowColor = "rgba(245, 158, 11, 0.25)";
         ctx.shadowBlur = 24 * stepPulse;
       }
-      drawRoundedRect(ctx, 88, ry - 68, CANVAS_WIDTH - 176, 136, 28);
+      drawRoundedRect(ctx, 88, ry - rowH / 2, CANVAS_WIDTH - 176, rowH, 26);
       ctx.fillStyle = isSpokenActive ? palette.accentSoft : palette.cardBg;
       ctx.fill();
       ctx.shadowBlur = 0;
@@ -1675,10 +2497,10 @@ export function renderSlideFrame(
 
       // Left edge stripe clipped inside card
       ctx.save();
-      drawRoundedRect(ctx, 88, ry - 68, CANVAS_WIDTH - 176, 136, 28);
+      drawRoundedRect(ctx, 88, ry - rowH / 2, CANVAS_WIDTH - 176, rowH, 26);
       ctx.clip();
       ctx.fillStyle = idx === steps.length - 1 || isSpokenActive ? palette.accent : palette.cardBorder;
-      ctx.fillRect(88, ry - 68, 8, 136);
+      ctx.fillRect(88, ry - rowH / 2, 8, rowH);
       ctx.restore();
 
       const hideStepForQuiz =
@@ -1688,9 +2510,9 @@ export function renderSlideFrame(
       drawRichMath(ctx, hideStepForQuiz ? "؟" : step.expr, {
         cx: 315,
         cy: ry,
-        baseSize: 40,
+        baseSize: isCompact ? 36 : 40,
         maxWidth: 395,
-        maxHeight: 112,
+        maxHeight: rowH - 18,
         inkColor: idx === steps.length - 1 ? palette.accent : palette.ink,
         accentColor: palette.accent,
         alpha: stepEnter,
@@ -1700,11 +2522,11 @@ export function renderSlideFrame(
       // Numbered Step Index Badge on far right
       const isHighlight = isSpokenActive || idx === steps.length - 1;
       const badgeX = CANVAS_WIDTH - 138;
-      drawRoundedRect(ctx, badgeX - 24, ry - 24, 48, 48, 14);
+      drawRoundedRect(ctx, badgeX - 22, ry - 22, 44, 44, 13);
       ctx.fillStyle = isHighlight ? palette.accent : palette.accentSoft;
       ctx.fill();
       ctx.fillStyle = isHighlight ? "#FFFFFF" : palette.accent;
-      ctx.font = `800 24px "IBM Plex Mono", monospace`;
+      ctx.font = `800 22px "IBM Plex Mono", monospace`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.direction = "ltr";
@@ -1712,9 +2534,9 @@ export function renderSlideFrame(
 
       // Arabic Note beside badge (auto-fit width inside card)
       const displayNote = hideStepForQuiz ? "فكّر بالنتيجة النهائية..." : step.note;
-      let noteSz = 28;
+      let noteSz = isCompact ? 25 : 27;
       ctx.font = `600 ${noteSz}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
-      while (ctx.measureText(displayNote).width > 320 && noteSz > 19) {
+      while (ctx.measureText(displayNote).width > 320 && noteSz > 18) {
         noteSz -= 2;
         ctx.font = `600 ${noteSz}px "IBM Plex Sans Arabic", "Cairo", sans-serif`;
       }
@@ -1727,15 +2549,16 @@ export function renderSlideFrame(
     });
 
     if (slide.badgeText) {
+      const lastRowBottom = startY + Math.max(0, steps.length - 1) * rowGap + rowH / 2;
       drawPill(
         ctx,
         slide.badgeText,
         centerX,
-        startY + Math.max(1, steps.length) * rowGap + 25,
+        Math.min(1240, lastRowBottom + 58),
         palette.badgeBg,
         palette.badgeText,
         undefined,
-        34,
+        32,
         enter
       );
     }

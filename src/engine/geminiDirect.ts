@@ -1,8 +1,9 @@
-import type { MathSlide } from "../types";
+import type { MathSlide, VideoPlanProposal } from "../types";
 import {
   ALLOWED_VOICES,
   buildImproveSlidePrompt,
   buildLessonPrompt,
+  buildPlanChatPrompt,
   isRotatableKeyErrorText,
   isTransientErrorText,
   LESSON_SYSTEM_INSTRUCTION,
@@ -10,6 +11,8 @@ import {
   normalizeNarrationForTts,
   normalizeSlidePayload,
   parseApiKeyList,
+  PLAN_CHAT_SYSTEM_INSTRUCTION,
+  planChatResponseSchema,
   slideItemSchema,
   splitTextForTtsChunks,
 } from "./lessonSchema";
@@ -310,6 +313,7 @@ export async function generateLessonDirect(params: {
   includeChallengeOutro: boolean;
   gradeLevel?: string;
   accuracyMode?: string;
+  approvedPlan?: string;
 }): Promise<{ title: string; hashtags: string; description: string; slides: MathSlide[] }> {
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
   const role: ApiKeyRole = hasImage ? "vision" : "ai";
@@ -329,6 +333,7 @@ export async function generateLessonDirect(params: {
     includeChallengeOutro: params.includeChallengeOutro,
     gradeLevel: params.gradeLevel,
     accuracyMode: params.accuracyMode,
+    approvedPlan: params.approvedPlan,
   });
 
   const parts = hasImage
@@ -476,6 +481,90 @@ export async function improveSlideDirect(params: {
       improvedRaw = await invoke("gemini-3.1-flash-lite", false, 35000);
     }
     return normalizeSlidePayload(improvedRaw, 0, params.slide.id) as unknown as MathSlide;
+  } catch (err) {
+    throw formatUserError(err);
+  }
+}
+
+export async function planLessonChatDirect(params: {
+  messages: { role: "user" | "assistant"; text: string }[];
+  formatStyle: string;
+  gradeLevel: string;
+  imageBase64?: string;
+  imageMimeType?: string;
+}): Promise<{ reply: string; proposedPlan: VideoPlanProposal | null }> {
+  const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
+  const role: ApiKeyRole = hasImage ? "vision" : "ai";
+  const cleanMessages = params.messages
+    .map((m) => ({
+      role: m.role,
+      text: String(m.text || "").trim().slice(0, 1500),
+    }))
+    .filter((m) => m.text.length > 0);
+
+  const prompt = buildPlanChatPrompt({
+    messages: cleanMessages,
+    selectedFormatStyle: params.formatStyle,
+    gradeLevel: params.gradeLevel,
+    hasImage,
+  });
+
+  const parts = hasImage
+    ? [
+        { inlineData: { mimeType: params.imageMimeType!, data: params.imageBase64! } },
+        { text: prompt },
+      ]
+    : [{ text: prompt }];
+
+  const invoke = async (model: string, useLowThinking: boolean, timeoutMs: number) =>
+    runWithKeyRotation(role, async (apiKey) => {
+      const execute = async (withSchema: boolean) =>
+        callGeminiRest(
+          apiKey,
+          model,
+          {
+            systemInstruction: { parts: [{ text: PLAN_CHAT_SYSTEM_INSTRUCTION }] },
+            contents: [{ role: "user", parts }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              ...(withSchema ? { responseSchema: planChatResponseSchema } : {}),
+              ...(useLowThinking ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
+            },
+          },
+          timeoutMs
+        );
+
+      let resp;
+      try {
+        resp = await execute(true);
+      } catch (schemaErr) {
+        const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+        if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+          resp = await execute(false);
+        } else {
+          throw schemaErr;
+        }
+      }
+      const rawText = extractRestText(resp);
+      if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
+      return JSON.parse(rawText) as Record<string, unknown>;
+    });
+
+  try {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = await invoke("gemini-4-hydrogen", true, 24000);
+    } catch (primaryErr) {
+      const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      if (!isTransientErrorText(msg) && !msg.includes("EMPTY_MODEL_RESPONSE") && !msg.includes("429")) {
+        throw primaryErr;
+      }
+      parsed = await invoke("gemini-3.1-flash-lite", false, 35000);
+    }
+    return {
+      reply: String(parsed.reply || "إليك مقترح الخطة بناءً على نقاشنا:"),
+      proposedPlan: (parsed.proposedPlan as VideoPlanProposal | undefined) || null,
+    };
   } catch (err) {
     throw formatUserError(err);
   }

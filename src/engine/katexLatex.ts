@@ -403,7 +403,21 @@ export interface ExprToLatexOptions {
 export function isPureArabicText(raw: string): boolean {
   const trimmed = (raw || "").trim();
   if (!trimmed) return false;
-  return /[\u0600-\u06FF]/.test(trimmed) && !/[0-9٠-٩=+\-×÷√^/\\<>≈≠≤≥±()%]/.test(trimmed);
+  if (!/[\u0600-\u06FF]/.test(trimmed)) return false;
+  if (!/[0-9٠-٩=+\-×÷√^/\\<>≈≠≤≥±()%]/.test(trimmed)) return true;
+
+  // Numbered Arabic instruction labels like "1. اقسم (÷)" or "اقسم (÷) أولاً" without algebraic equations
+  if (!/[=^\\/<>≈≠≤≥]/.test(trimmed) && !/[A-Za-z]/.test(trimmed)) {
+    const stripped = trimmed
+      .replace(/^\d+[.)\-:]\s*/, "")
+      .replace(/\([+\-×÷↓↑→←=?]+\)/g, "")
+      .trim();
+    if (stripped && !/[0-9٠-٩=+\-×÷√^/\\<>≈≠≤≥±()%]/.test(stripped)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export interface MixedSegment {

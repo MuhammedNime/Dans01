@@ -14,6 +14,9 @@ export type SlideLayout =
   | "split_compare"
   | "animated_diagram"
   | "live_solve"
+  | "long_division"
+  | "vertical_arithmetic"
+  | "sticks_math"
   | "challenge_outro";
 
 export type SlideTheme = "light" | "dark" | "navy" | "chalkboard";
@@ -25,12 +28,16 @@ export type VoiceName = "Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr";
 export type NotationMode = "latin" | "arabic";
 
 export type VideoFormatStyle =
+  | "live_solve"
+  | "qa_quiz"
+  | "true_false"
   | "trick"
   | "find_mistake"
   | "compare"
   | "visual_proof"
-  | "live_solve"
-  | "challenge";
+  | "sticks_visual"
+  | "challenge"
+  | "deep_mastery";
 
 export type TemplateCategory = "tricks" | "geometry" | "algebra" | "mistakes_compare";
 
@@ -56,6 +63,66 @@ export interface LiveSolveStep {
   accentPart?: string;
   crossOutPart?: string;
   isFinalAnswer?: boolean;
+}
+
+export interface LongDivisionStep {
+  partialDividend: string;
+  quotientDigit: string;
+  product: string;
+  remainder: string;
+  bringDownDigit?: string;
+  note?: string;
+}
+
+export interface LongDivisionData {
+  dividend: string;
+  divisor: string;
+  quotient?: string;
+  finalRemainder?: string;
+  steps?: LongDivisionStep[];
+}
+
+export type VerticalArithmeticOp = "add" | "sub" | "mul";
+
+export interface VerticalArithmeticData {
+  op: VerticalArithmeticOp;
+  operandA: string;
+  operandB: string;
+  result?: string;
+  note?: string;
+}
+
+export type SticksMathMode = "japanese_multiply" | "counting_ops";
+
+export interface SticksMathData {
+  mode: SticksMathMode;
+  op?: VerticalArithmeticOp;
+  operandA: string;
+  operandB: string;
+  captionNote?: string;
+}
+
+export interface VideoPlanSlideHint {
+  index: number;
+  title: string;
+  layoutHint: string;
+  mathExample?: string;
+  goal: string;
+}
+
+export interface VideoPlanProposal {
+  title: string;
+  formatStyle: VideoFormatStyle;
+  estimatedSlides: number;
+  summary: string;
+  slides: VideoPlanSlideHint[];
+}
+
+export interface PlanChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  plan?: VideoPlanProposal | null;
 }
 
 export interface SlideStep {
@@ -115,6 +182,9 @@ export interface SlideVisualData {
   morphStages?: MorphStage[];
   liveSolveQuestion?: string;
   liveSolveSteps?: LiveSolveStep[];
+  longDivision?: LongDivisionData;
+  verticalArithmetic?: VerticalArithmeticData;
+  sticksMath?: SticksMathData;
   animatedDiagram?: AnimatedDiagramData;
 }
 

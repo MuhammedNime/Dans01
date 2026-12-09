@@ -27,7 +27,23 @@ import {
   isOrbitalRingCompatible,
   resolveHookStyle,
 } from "../engine/hookVariants";
-import { autoFixSlide, validateSlide } from "../engine/mathValidator";
+import {
+  buildLongDivisionDataObject,
+  computeExactLongDivision,
+  extractDivisionOperandsFromExpr,
+} from "../engine/longDivisionTimeline";
+import { validateSlide, autoFixSlide } from "../engine/mathValidator";
+import {
+  buildSticksMathDataObject,
+  extractSticksOperandsFromExpr,
+  resolveSticksMathInput,
+} from "../engine/sticksMathTimeline";
+import {
+  buildVerticalArithmeticDataObject,
+  computeExactVerticalArithmetic,
+  extractVerticalOperands,
+  resolveVerticalArithmeticData,
+} from "../engine/verticalArithmeticTimeline";
 import type {
   AnimatedDiagramData,
   AnimatedFunctionCurve,
@@ -44,6 +60,8 @@ import type {
   SlideLayout,
   SlideTheme,
   SlideVisualData,
+  SticksMathMode,
+  VerticalArithmeticOp,
 } from "../types";
 import { MathLiveInput } from "./MathLiveInput";
 
@@ -51,6 +69,9 @@ export type SlideImproveMode =
   | "expand_steps"
   | "animate_diagram"
   | "live_solve"
+  | "long_division"
+  | "vertical_arithmetic"
+  | "sticks_math"
   | "simplify"
   | "rewrite_narration";
 
@@ -83,6 +104,9 @@ interface SlideEditorProps {
 const LAYOUT_OPTIONS: { value: SlideLayout; label: string }[] = [
   { value: "hero_hook", label: "بداية مشوّقة (Hook)" },
   { value: "live_solve", label: "كتابة وحل مباشر بالقلم (Live Solve)" },
+  { value: "long_division", label: "القسمة الطويلة على الكرسي (خطوة بخطوة)" },
+  { value: "vertical_arithmetic", label: "حساب عمودي: جمع بالحمل / طرح بالاستلاف / ضرب" },
+  { value: "sticks_math", label: "أسلوب العصي (الضرب الياباني / عدّ وشطب)" },
   { value: "equation_morph", label: "حل متتابع داخل نفس الشريحة (Morph)" },
   { value: "step_equation", label: "معادلة ونتيجة + شطب" },
   { value: "steps_list", label: "خطوات متتالية (List)" },
@@ -465,6 +489,30 @@ export function SlideEditor({
           <button
             type="button"
             disabled={isImprovingSlide}
+            onClick={() => onImproveSlide(activeSlideIndex, "long_division")}
+            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            تحويل لقسمة طويلة بالكرسي
+          </button>
+          <button
+            type="button"
+            disabled={isImprovingSlide}
+            onClick={() => onImproveSlide(activeSlideIndex, "vertical_arithmetic")}
+            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            تحويل لحساب عمودي
+          </button>
+          <button
+            type="button"
+            disabled={isImprovingSlide}
+            onClick={() => onImproveSlide(activeSlideIndex, "sticks_math")}
+            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            تحويل لأسلوب العصي
+          </button>
+          <button
+            type="button"
+            disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "animate_diagram")}
             className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 disabled:opacity-50 whitespace-nowrap"
           >
@@ -606,6 +654,67 @@ export function SlideEditor({
                   },
                 });
               } else if (
+                nextLayout === "long_division" &&
+                !slide.visualData?.longDivision
+              ) {
+                const parsedDiv = extractDivisionOperandsFromExpr(slide.mainExpression);
+                const ldObj = buildLongDivisionDataObject(
+                  parsedDiv?.dividend || "852",
+                  parsedDiv?.divisor || "4"
+                );
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  mainExpression: `${ldObj.dividend} ÷ ${ldObj.divisor}`,
+                  durationSec: Math.max(slide.durationSec, (ldObj.steps?.length || 3) * 2.8 + 2.2),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    longDivision: ldObj,
+                  },
+                });
+              } else if (
+                nextLayout === "vertical_arithmetic" &&
+                !slide.visualData?.verticalArithmetic
+              ) {
+                const parsedVa = extractVerticalOperands(slide.mainExpression);
+                const vaObj = buildVerticalArithmeticDataObject(
+                  parsedVa?.op || "sub",
+                  parsedVa?.operandA || "502",
+                  parsedVa?.operandB || "187"
+                );
+                const sym = vaObj.op === "add" ? "+" : vaObj.op === "sub" ? "−" : "×";
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  mainExpression: `${vaObj.operandA} ${sym} ${vaObj.operandB}`,
+                  durationSec: Math.max(slide.durationSec, 8.8),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    verticalArithmetic: vaObj,
+                  },
+                });
+              } else if (
+                nextLayout === "sticks_math" &&
+                !slide.visualData?.sticksMath
+              ) {
+                const parsedSm = extractSticksOperandsFromExpr(slide.mainExpression);
+                const mode: SticksMathMode =
+                  parsedSm?.op === "add" || parsedSm?.op === "sub" ? "counting_ops" : "japanese_multiply";
+                const smObj = buildSticksMathDataObject(
+                  mode,
+                  parsedSm?.operandA || (mode === "counting_ops" ? "5" : "21"),
+                  parsedSm?.operandB || (mode === "counting_ops" ? "3" : "13"),
+                  parsedSm?.op || "mul"
+                );
+                const sym = smObj.op === "add" ? "+" : smObj.op === "sub" ? "−" : "×";
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  mainExpression: `${smObj.operandA} ${sym} ${smObj.operandB}`,
+                  durationSec: Math.max(slide.durationSec, 8.4),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    sticksMath: smObj,
+                  },
+                });
+              } else if (
                 nextLayout === "animated_diagram" &&
                 !slide.visualData?.animatedDiagram
               ) {
@@ -664,7 +773,11 @@ export function SlideEditor({
           />
         </div>
 
-        {slide.layout !== "equation_morph" && slide.layout !== "live_solve" && (
+        {slide.layout !== "equation_morph" &&
+          slide.layout !== "live_solve" &&
+          slide.layout !== "long_division" &&
+          slide.layout !== "vertical_arithmetic" &&
+          slide.layout !== "sticks_math" && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-semibold text-slate-600">
@@ -1077,6 +1190,414 @@ export function SlideEditor({
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "long_division" && (() => {
+        const curLd = slide.visualData?.longDivision;
+        const computed = computeExactLongDivision(
+          curLd?.dividend || "852",
+          curLd?.divisor || "4"
+        );
+
+        const applyOperands = (nextDividend: string, nextDivisor: string) => {
+          const built = buildLongDivisionDataObject(nextDividend, nextDivisor);
+          onUpdateSlide(activeSlideIndex, {
+            mainExpression: `${built.dividend} ÷ ${built.divisor}`,
+            visualData: {
+              ...(slide.visualData || {}),
+              longDivision: built,
+            },
+          });
+        };
+
+        return (
+          <div className="border-t border-slate-100 pt-3 flex flex-col gap-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-slate-700">المقسوم (Dividend)</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={curLd?.dividend ?? computed.dividend}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[^0-9٠-٩]/g, "").slice(0, 5);
+                    updateVisual({
+                      longDivision: {
+                        ...(curLd || {}),
+                        dividend: clean,
+                        divisor: curLd?.divisor ?? computed.divisor,
+                      },
+                    });
+                  }}
+                  onBlur={() =>
+                    applyOperands(
+                      curLd?.dividend || computed.dividend,
+                      curLd?.divisor || computed.divisor
+                    )
+                  }
+                  placeholder="مثال: 852"
+                  className="min-h-[42px] px-3 py-2 text-sm font-mono-num font-bold rounded-xl border border-slate-200 bg-white"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-slate-700">المقسوم عليه (Divisor)</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={curLd?.divisor ?? computed.divisor}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[^0-9٠-٩]/g, "").slice(0, 3);
+                    updateVisual({
+                      longDivision: {
+                        ...(curLd || {}),
+                        dividend: curLd?.dividend ?? computed.dividend,
+                        divisor: clean,
+                      },
+                    });
+                  }}
+                  onBlur={() =>
+                    applyOperands(
+                      curLd?.dividend || computed.dividend,
+                      curLd?.divisor || computed.divisor
+                    )
+                  }
+                  placeholder="مثال: 4"
+                  className="min-h-[42px] px-3 py-2 text-sm font-mono-num font-bold rounded-xl border border-slate-200 bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs">
+              <span className="font-bold text-slate-800 font-mono-num">
+                الناتج المحسوب تلقائياً: {computed.dividend} ÷ {computed.divisor} = {computed.quotient}
+                {Number(computed.finalRemainder) > 0 ? ` (الباقي ${computed.finalRemainder})` : ""}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  applyOperands(
+                    curLd?.dividend || computed.dividend,
+                    curLd?.divisor || computed.divisor
+                  )
+                }
+                className="min-h-[30px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 whitespace-nowrap"
+              >
+                تحديث الخطوات
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-bold text-slate-700">
+                دورات الحل على الكرسي ({computed.cycles.length} دورات)
+              </span>
+              {computed.cycles.map((cyc, cycIdx) => (
+                <div
+                  key={cyc.index}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                >
+                  <span className="text-slate-700 font-semibold truncate">{cyc.note}</span>
+                  <button
+                    type="button"
+                    onClick={() => onSeekMorphRow(cycIdx, computed.cycles.length)}
+                    className="min-h-[28px] px-2 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  >
+                    معاينة
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "vertical_arithmetic" && (() => {
+        const curVa = slide.visualData?.verticalArithmetic;
+        const computed = resolveVerticalArithmeticData(slide);
+        const curOp: VerticalArithmeticOp = curVa?.op || computed.op;
+        const curA = curVa?.operandA ?? computed.operandA;
+        const curB = curVa?.operandB ?? computed.operandB;
+
+        const applyVa = (nextOp: VerticalArithmeticOp, nextA: string, nextB: string) => {
+          const built = buildVerticalArithmeticDataObject(nextOp, nextA, nextB);
+          const sym = built.op === "add" ? "+" : built.op === "sub" ? "−" : "×";
+          onUpdateSlide(activeSlideIndex, {
+            mainExpression: `${built.operandA} ${sym} ${built.operandB}`,
+            visualData: {
+              ...(slide.visualData || {}),
+              verticalArithmetic: built,
+            },
+          });
+        };
+
+        const stepsList =
+          computed.op === "mul"
+            ? computed.mulPartialRows.map((r) => r.note)
+            : computed.addSubSteps.map((s) => s.note);
+
+        return (
+          <div className="border-t border-slate-100 pt-3 flex flex-col gap-3">
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
+              {(
+                [
+                  { id: "add", label: "جمع بالحمل (+)" },
+                  { id: "sub", label: "طرح بالاستلاف (−)" },
+                  { id: "mul", label: "ضرب عمودي (×)" },
+                ] as { id: VerticalArithmeticOp; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => applyVa(opt.id, curA, curB)}
+                  className={`min-h-[36px] px-2 text-xs font-bold rounded-lg transition-colors ${
+                    curOp === opt.id
+                      ? "bg-[#0F172A] text-white shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-slate-700">العدد العلوي</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={curA}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[^0-9٠-٩]/g, "").slice(0, 5);
+                    updateVisual({
+                      verticalArithmetic: {
+                        op: curOp,
+                        operandA: clean,
+                        operandB: curB,
+                      },
+                    });
+                  }}
+                  onBlur={() => applyVa(curOp, curA, curB)}
+                  className="min-h-[42px] px-3 py-2 text-sm font-mono-num font-bold rounded-xl border border-slate-200 bg-white"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-slate-700">العدد السفلي</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={curB}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[^0-9٠-٩]/g, "").slice(0, 5);
+                    updateVisual({
+                      verticalArithmetic: {
+                        op: curOp,
+                        operandA: curA,
+                        operandB: clean,
+                      },
+                    });
+                  }}
+                  onBlur={() => applyVa(curOp, curA, curB)}
+                  className="min-h-[42px] px-3 py-2 text-sm font-mono-num font-bold rounded-xl border border-slate-200 bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs">
+              <span className="font-bold text-slate-800 font-mono-num">
+                الناتج المحسوب: {computed.operandA} {computed.opSymbol} {computed.operandB} = {computed.result}
+              </span>
+              <button
+                type="button"
+                onClick={() => applyVa(curOp, curA, curB)}
+                className="min-h-[30px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50"
+              >
+                تحديث الخانات
+              </button>
+            </div>
+
+            {stepsList.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-bold text-slate-700">خطوات الأعمدة ({stepsList.length})</span>
+                {stepsList.map((noteText, stIdx) => (
+                  <div
+                    key={stIdx}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                  >
+                    <span className="text-slate-700 font-semibold truncate">{noteText}</span>
+                    <button
+                      type="button"
+                      onClick={() => onSeekMorphRow(stIdx, stepsList.length)}
+                      className="min-h-[28px] px-2 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      معاينة
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {slide.layout === "sticks_math" && (() => {
+        const resolved = resolveSticksMathInput(slide);
+        const curSm = slide.visualData?.sticksMath;
+        const curMode: SticksMathMode = curSm?.mode || resolved.mode;
+        const curOp: VerticalArithmeticOp = curSm?.op || resolved.op;
+        const curA = curSm?.operandA ?? String(resolved.a);
+        const curB = curSm?.operandB ?? String(resolved.b);
+
+        const applySm = (
+          nextMode: SticksMathMode,
+          nextA: string,
+          nextB: string,
+          nextOp: VerticalArithmeticOp
+        ) => {
+          const built = buildSticksMathDataObject(nextMode, nextA, nextB, nextOp);
+          const sym = built.op === "add" ? "+" : built.op === "sub" ? "−" : "×";
+          onUpdateSlide(activeSlideIndex, {
+            mainExpression: `${built.operandA} ${sym} ${built.operandB}`,
+            visualData: {
+              ...(slide.visualData || {}),
+              sticksMath: built,
+            },
+          });
+        };
+
+        const previewResult =
+          resolved.op === "add"
+            ? resolved.a + resolved.b
+            : resolved.op === "sub"
+              ? resolved.a - resolved.b
+              : resolved.a * resolved.b;
+        const opSym = resolved.op === "add" ? "+" : resolved.op === "sub" ? "−" : "×";
+
+        return (
+          <div className="border-t border-slate-100 pt-3 flex flex-col gap-3">
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
+              <button
+                type="button"
+                onClick={() => applySm("japanese_multiply", curA, curB, "mul")}
+                className={`min-h-[36px] px-2 text-xs font-bold rounded-lg transition-colors ${
+                  curMode === "japanese_multiply"
+                    ? "bg-[#0F172A] text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                الضرب بالخطوط اليابانية
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  applySm("counting_ops", curA, curB, curOp === "mul" ? "add" : curOp)
+                }
+                className={`min-h-[36px] px-2 text-xs font-bold rounded-lg transition-colors ${
+                  curMode === "counting_ops"
+                    ? "bg-[#0F172A] text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                عدّ وشطب بالعصي الملوّنة
+              </button>
+            </div>
+
+            {curMode === "counting_ops" && (
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-50 border border-slate-200 rounded-xl">
+                {(
+                  [
+                    { id: "add", label: "جمع (+)" },
+                    { id: "sub", label: "طرح بالشطب (−)" },
+                    { id: "mul", label: "حزم ضرب (×)" },
+                  ] as { id: VerticalArithmeticOp; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => applySm("counting_ops", curA, curB, opt.id)}
+                    className={`min-h-[34px] px-2 text-xs font-bold rounded-lg transition-colors ${
+                      curOp === opt.id
+                        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-slate-700">
+                  {curMode === "japanese_multiply" ? "العدد الأول (1–99)" : "عدد العصي الأولى"}
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={curA}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[^0-9٠-٩]/g, "").slice(0, 2);
+                    updateVisual({
+                      sticksMath: {
+                        mode: curMode,
+                        op: curMode === "japanese_multiply" ? "mul" : curOp,
+                        operandA: clean,
+                        operandB: curB,
+                      },
+                    });
+                  }}
+                  onBlur={() => applySm(curMode, curA, curB, curOp)}
+                  className="min-h-[42px] px-3 py-2 text-sm font-mono-num font-bold rounded-xl border border-slate-200 bg-white"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-slate-700">
+                  {curMode === "japanese_multiply" ? "العدد الثاني (1–99)" : "عدد العصي الثانية"}
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={curB}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[^0-9٠-٩]/g, "").slice(0, 2);
+                    updateVisual({
+                      sticksMath: {
+                        mode: curMode,
+                        op: curMode === "japanese_multiply" ? "mul" : curOp,
+                        operandA: curA,
+                        operandB: clean,
+                      },
+                    });
+                  }}
+                  onBlur={() => applySm(curMode, curA, curB, curOp)}
+                  className="min-h-[42px] px-3 py-2 text-sm font-mono-num font-bold rounded-xl border border-slate-200 bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs">
+              <span className="font-bold text-slate-800 font-mono-num">
+                المعاينة المحسوبة: {resolved.a} {opSym} {resolved.b} = {previewResult}
+              </span>
+              <button
+                type="button"
+                onClick={() => applySm(curMode, curA, curB, curOp)}
+                className="min-h-[30px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50"
+              >
+                تحديث العصي
+              </button>
             </div>
           </div>
         );

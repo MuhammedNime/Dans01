@@ -455,7 +455,11 @@ export function StagePreview({
   const timeToRender =
     isPlaying || localTime > 0
       ? localTime
-      : currentSlide?.layout === "equation_morph" || currentSlide?.layout === "live_solve"
+      : currentSlide?.layout === "equation_morph" ||
+          currentSlide?.layout === "live_solve" ||
+          currentSlide?.layout === "long_division" ||
+          currentSlide?.layout === "vertical_arithmetic" ||
+          currentSlide?.layout === "sticks_math"
         ? Math.max(0.5, slideDuration * 0.88)
         : Math.min(slideDuration * 0.72, 1.8);
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Camera,
+  CheckCircle2,
   Copy,
   Download,
   Eye,
@@ -9,8 +10,10 @@ import {
   ImagePlus,
   Layers,
   Menu,
+  MessageSquare,
   Music,
   Play,
+  Send,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -30,6 +33,7 @@ import {
   generateTtsDirect,
   improveSlideDirect,
   isStandaloneClientAiMode,
+  planLessonChatDirect,
 } from "./engine/geminiDirect";
 import { saveOrDownloadBlob, saveOrDownloadDataUrl } from "./engine/nativeExport";
 import {
@@ -58,10 +62,12 @@ import type {
   MusicPreset,
   NotationMode,
   OverlaySettings,
+  PlanChatMessage,
   SlideHeaderAlign,
   SlideTransitionType,
   VideoAspectRatio,
   VideoFormatStyle,
+  VideoPlanProposal,
 } from "./types";
 
 type ActiveScreen = "generate" | "editor" | "preview" | "export";
@@ -146,7 +152,7 @@ export default function App() {
   const [slideCountMode, setSlideCountMode] = useState<string>("10");
   const [customSlideCount, setCustomSlideCount] = useState<number>(35);
   const [styleMode, setStyleMode] = useState<StyleMode>("alternating");
-  const [formatStyle, setFormatStyle] = useState<VideoFormatStyle>("visual_proof");
+  const [formatStyle, setFormatStyle] = useState<VideoFormatStyle>("live_solve");
   const [gradeLevel, setGradeLevel] = useState<GradeLevel>("general");
   const [accuracyMode, setAccuracyMode] = useState<MathAccuracyMode>("standard");
   const [includeVisualDiagrams, setIncludeVisualDiagrams] = useState(true);
@@ -154,6 +160,12 @@ export default function App() {
   const [isGeneratingLesson, setIsGeneratingLesson] = useState(false);
   const [seriesCount, setSeriesCount] = useState<number>(3);
   const [seriesProgress, setSeriesProgress] = useState<{ current: number; total: number } | null>(null);
+
+  const [generateTab, setGenerateTab] = useState<"quick" | "discuss">("quick");
+  const [planMessages, setPlanMessages] = useState<PlanChatMessage[]>([]);
+  const [planInput, setPlanInput] = useState("");
+  const [isPlanningChat, setIsPlanningChat] = useState(false);
+  const [activeProposedPlan, setActiveProposedPlan] = useState<VideoPlanProposal | null>(null);
 
   const activeAspectRatio = resolveAspectRatio(project.aspectRatio);
   const activeExportQuality: ExportQuality = project.exportQuality === "720p" ? "720p" : "1080p";
@@ -272,7 +284,8 @@ export default function App() {
     query: string,
     chosenFormat: VideoFormatStyle,
     requestedSlideCount: number | "auto",
-    attachedImage?: ProblemImagePayload | null
+    attachedImage?: ProblemImagePayload | null,
+    approvedPlanText?: string
   ): Promise<{ slides: MathSlide[]; title: string; hashtags: string; description: string }> => {
     if (isStandaloneClientAiMode()) {
       return await generateLessonDirect({
@@ -291,6 +304,7 @@ export default function App() {
         accuracyMode,
         includeVisualDiagrams,
         includeChallengeOutro,
+        ...(approvedPlanText ? { approvedPlan: approvedPlanText } : {}),
       });
     }
 
@@ -313,6 +327,7 @@ export default function App() {
         accuracyMode,
         includeVisualDiagrams,
         includeChallengeOutro,
+        ...(approvedPlanText ? { approvedPlan: approvedPlanText } : {}),
       }),
     });
     const rawText = await res.text();
@@ -333,10 +348,15 @@ export default function App() {
     };
   };
 
-  const handleGenerateLesson = async (customTopic?: string, customFormat?: VideoFormatStyle) => {
+  const handleGenerateLesson = async (
+    customTopic?: string,
+    customFormat?: VideoFormatStyle,
+    customApprovedPlan?: string,
+    overrideSlideCount?: number | "auto"
+  ) => {
     const query = (customTopic ?? topicInput).trim();
     const chosenFormat = customFormat ?? formatStyle;
-    const hasAttachedImg = Boolean(!customTopic && problemImage?.base64);
+    const hasAttachedImg = Boolean((!customTopic || customApprovedPlan) && problemImage?.base64);
     if (!query && !hasAttachedImg) {
       setErrorMsg("اكتب مسألة رياضيات أو ارفع صورة المسألة أولاً.");
       return;
@@ -346,18 +366,20 @@ export default function App() {
     setNoticeMsg(null);
     setIsGeneratingLesson(true);
     const requestedSlideCount =
-      slideCountMode === "auto"
+      overrideSlideCount ??
+      (slideCountMode === "auto"
         ? "auto"
         : slideCountMode === "custom"
           ? Math.max(3, Math.min(80, Number(customSlideCount) || 30))
-          : Number(slideCountMode) || 10;
+          : Number(slideCountMode) || 10);
 
     try {
       const payload = await requestLessonGeneration(
         query,
         chosenFormat,
         requestedSlideCount,
-        hasAttachedImg ? problemImage : null
+        hasAttachedImg ? problemImage : null,
+        customApprovedPlan
       );
 
       if (payload.slides.length === 0) {
@@ -389,6 +411,113 @@ export default function App() {
     } finally {
       setIsGeneratingLesson(false);
     }
+  };
+
+  const handleSendPlanMessage = async (overrideText?: string) => {
+    const trimmed = (overrideText ?? planInput).trim();
+    if (!trimmed && !problemImage?.base64) {
+      setErrorMsg("اكتب فكرتك أو سؤالك لمناقشة الخطة مع الذكاء.");
+      return;
+    }
+
+    const userMsg: PlanChatMessage = {
+      id: `pm-u-${Date.now()}`,
+      role: "user",
+      text: trimmed || "اقترح لي أفضل فكرة وخطة لشرح المسألة الظاهرة في الصورة.",
+    };
+    const nextHistory = [...planMessages, userMsg];
+    setPlanMessages(nextHistory);
+    if (!overrideText) setPlanInput("");
+    setErrorMsg(null);
+    setIsPlanningChat(true);
+
+    try {
+      let resPayload: { reply: string; proposedPlan: VideoPlanProposal | null };
+      if (isStandaloneClientAiMode()) {
+        resPayload = await planLessonChatDirect({
+          messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
+          formatStyle,
+          gradeLevel,
+          ...(problemImage?.base64
+            ? { imageBase64: problemImage.base64, imageMimeType: problemImage.mimeType }
+            : {}),
+        });
+      } else {
+        const res = await fetch("/api/plan-chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
+            formatStyle,
+            gradeLevel,
+            ...(problemImage?.base64
+              ? { imageBase64: problemImage.base64, imageMimeType: problemImage.mimeType }
+              : {}),
+          }),
+        });
+        const rawText = await res.text();
+        let data: Record<string, unknown> = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          throw new Error("استجابة غير صالحة من خدمة تخطيط الفيديو.");
+        }
+        if (!res.ok) {
+          throw new Error(typeof data.error === "string" ? data.error : "تعذّرت مناقشة الخطة.");
+        }
+        resPayload = {
+          reply: String(data.reply || ""),
+          proposedPlan: (data.proposedPlan as VideoPlanProposal | undefined) || null,
+        };
+      }
+
+      const assistantMsg: PlanChatMessage = {
+        id: `pm-a-${Date.now()}`,
+        role: "assistant",
+        text: resPayload.reply || "إليك الخطة المقترحة بناءً على طلبك:",
+        plan: resPayload.proposedPlan,
+      };
+      setPlanMessages((prev) => [...prev, assistantMsg]);
+      if (resPayload.proposedPlan) {
+        setActiveProposedPlan(resPayload.proposedPlan);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "حدث خطأ أثناء مناقشة الخطة.");
+    } finally {
+      setIsPlanningChat(false);
+    }
+  };
+
+  const handleApproveAndGeneratePlan = async (plan: VideoPlanProposal) => {
+    const validFormats = new Set(FORMAT_STYLE_OPTIONS.map((f) => f.value));
+    const chosenFormat: VideoFormatStyle = validFormats.has(plan.formatStyle)
+      ? plan.formatStyle
+      : formatStyle;
+    setFormatStyle(chosenFormat);
+
+    const effectiveTopic = topicInput.trim() || plan.title;
+    if (!topicInput.trim()) {
+      setTopicInput(plan.title);
+    }
+
+    const planLines = [
+      `العنوان المتفق عليه: ${plan.title}`,
+      `أسلوب الفيديو: ${chosenFormat}`,
+      `الملخص: ${plan.summary}`,
+      ...(Array.isArray(plan.slides)
+        ? plan.slides.map(
+            (s, i) =>
+              `مشهد ${s.index || i + 1}: [${s.layoutHint}] ${s.title}${s.mathExample ? ` | المثال: ${s.mathExample}` : ""} — الهدف: ${s.goal}`
+          )
+        : []),
+    ].join("\n");
+
+    const requestedCount =
+      plan.estimatedSlides && plan.estimatedSlides >= 3 && plan.estimatedSlides <= 20
+        ? plan.estimatedSlides
+        : undefined;
+
+    await handleGenerateLesson(effectiveTopic, chosenFormat, planLines, requestedCount);
   };
 
   const handleGenerateSeries = async () => {
@@ -746,9 +875,9 @@ export default function App() {
     if (!activeSlide) return;
     const duration = Math.max(1.5, activeSlide.audioDurationSec || activeSlide.durationSec || 4);
     let targetProgress = 0.5;
-    if (activeSlide.layout === "live_solve") {
+    if (activeSlide.layout === "live_solve" || activeSlide.layout === "long_division") {
       const count = Math.max(1, totalStages);
-      targetProgress = Math.min(0.95, 0.08 + ((stageIndex + 0.78) / count) * 0.84);
+      targetProgress = Math.min(0.92, 0.08 + ((stageIndex + 0.82) / count) * 0.82);
     } else {
       const transitions = Math.max(1, totalStages - 1);
       targetProgress =
@@ -1175,10 +1304,263 @@ export default function App() {
                     أنشئ درس رياضيات متكامل بالذكاء الاصطناعي
                   </h1>
                   <p className="text-xs text-slate-500">
-                    شرح متدرّج من الصفر للاحتراف سطراً تلو الآخر مع تحكم كامل بكل شريحة
+                    اختر توليداً مباشراً أو ناقش الفكرة مع الذكاء لبناء خطة دقيقة قبل إنتاج الفيديو
                   </p>
                 </div>
 
+                {/* Mode Switcher: Quick Generate vs Discuss & Plan */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setGenerateTab("quick")}
+                    className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                      generateTab === "quick"
+                        ? "bg-white text-[#0F172A] shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#DC2626]" />
+                    <span>توليد سريع مباشر</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGenerateTab("discuss")}
+                    className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                      generateTab === "discuss"
+                        ? "bg-white text-[#0F172A] shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 text-[#0284C7]" />
+                    <span>مناقشة وبناء الخطة مع الذكاء</span>
+                  </button>
+                </div>
+
+                <input
+                  ref={problemImageInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleProblemImageUpload(e.target.files?.[0]);
+                    e.currentTarget.value = "";
+                  }}
+                />
+
+                {generateTab === "discuss" && (
+                  <div className="flex flex-col gap-3">
+                    {/* Starter Prompt Ideas */}
+                    {planMessages.length === 0 && (
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col gap-2.5">
+                        <span className="text-xs font-bold text-slate-800">
+                          ناقش فكرتك قبل التوليد — اقترح أسلوباً أو عدّل الأمثلة ثم اعتمد الخطة:
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            "اقترح لي فكرة فيديو بالضرب بالعصي اليابانية بأسلوب ممتع",
+                            "أريد خطة لفيديو سؤال وجواب سريع في الكسور أو النسبة المئوية",
+                            "ناقش معي فكرة صح أم خطأ تكسر خطأً شائعاً عند الطلاب",
+                            "ساعدني بخطة شرح الطرح بالاستلاف مع الأصفار مثل 502 - 187",
+                          ].map((starter) => (
+                            <button
+                              key={starter}
+                              type="button"
+                              disabled={isPlanningChat}
+                              onClick={() => handleSendPlanMessage(starter)}
+                              className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-sky-50 hover:border-sky-200 text-right transition-colors"
+                            >
+                              {starter}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Conversation Transcript */}
+                    {planMessages.length > 0 && (
+                      <div className="max-h-[320px] overflow-y-auto flex flex-col gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        {planMessages.map((msg) => (
+                          <div
+                            key={msg.id}
+                            className={`flex ${msg.role === "user" ? "justify-start" : "justify-end"}`}
+                          >
+                            <div
+                              className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                                msg.role === "user"
+                                  ? "bg-[#0F172A] text-white"
+                                  : "bg-white border border-slate-200 text-slate-800"
+                              }`}
+                            >
+                              {msg.text}
+                            </div>
+                          </div>
+                        ))}
+                        {isPlanningChat && (
+                          <div className="flex justify-end">
+                            <div className="rounded-xl px-3.5 py-2 bg-white border border-slate-200 text-xs text-slate-500">
+                              جارٍ التفكير وصياغة الخطة...
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Plan Composer */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => problemImageInputRef.current?.click()}
+                            className="min-h-[32px] flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                          >
+                            <Camera className="w-3.5 h-3.5 text-[#0284C7]" />
+                            <span>{problemImage ? "تغيير صورة المسألة" : "إرفاق صورة مسألة للنقاش"}</span>
+                          </button>
+                          <select
+                            value={formatStyle}
+                            onChange={(e) => setFormatStyle(e.target.value as VideoFormatStyle)}
+                            aria-label="تفضيل أسلوب الفيديو"
+                            className="min-h-[32px] px-2 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-700"
+                          >
+                            {FORMAT_STYLE_OPTIONS.map((f) => (
+                              <option key={f.value} value={f.value}>
+                                {f.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {planMessages.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={isPlanningChat || isGeneratingLesson}
+                            onClick={() => {
+                              setPlanMessages([]);
+                              setActiveProposedPlan(null);
+                            }}
+                            className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-red-600 hover:bg-red-50"
+                          >
+                            بدء نقاش جديد
+                          </button>
+                        )}
+                      </div>
+
+                      {problemImage && (
+                        <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-sky-50 border border-sky-200">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <img
+                              src={problemImage.previewUrl}
+                              alt="صورة المسألة"
+                              className="w-9 h-9 rounded-lg object-cover border border-sky-200 shrink-0 bg-white"
+                            />
+                            <span className="text-[11px] font-bold text-sky-900 truncate">
+                              {problemImage.name}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setProblemImage(null)}
+                            className="p-1 text-sky-700 hover:bg-sky-100 rounded-lg"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex gap-2 items-end">
+                        <textarea
+                          rows={2}
+                          value={planInput}
+                          onChange={(e) => setPlanInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              handleSendPlanMessage();
+                            }
+                          }}
+                          placeholder="اكتب فكرتك، مثلاً: نريد فيديو صح أم خطأ عن جمع الكسور، أو اجعل المثال أصعب..."
+                          className="flex-1 px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                        />
+                        <button
+                          type="button"
+                          disabled={isPlanningChat || isGeneratingLesson}
+                          onClick={() => handleSendPlanMessage()}
+                          className="min-h-[44px] px-4 rounded-xl bg-[#0284C7] text-white text-xs font-bold hover:bg-sky-700 disabled:opacity-50 flex items-center gap-1.5 shrink-0"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>إرسال</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Interactive Proposed Plan Card */}
+                    {activeProposedPlan && (
+                      <div className="rounded-2xl border-2 border-emerald-200 bg-emerald-50/50 p-4 flex flex-col gap-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-[11px] font-bold text-emerald-700">
+                              خطة الفيديو المقترحة ({activeProposedPlan.estimatedSlides} مشاهد ·{" "}
+                              {FORMAT_STYLE_OPTIONS.find((f) => f.value === activeProposedPlan.formatStyle)
+                                ?.label || activeProposedPlan.formatStyle}
+                              )
+                            </span>
+                            <h3 className="text-sm font-display font-bold text-slate-900">
+                              {activeProposedPlan.title}
+                            </h3>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isGeneratingLesson}
+                            onClick={() => handleApproveAndGeneratePlan(activeProposedPlan)}
+                            className="min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-bold hover:bg-red-700 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>
+                              {isGeneratingLesson
+                                ? "جارٍ إنتاج الفيديو من الخطة..."
+                                : "اعتمد الخطة وأنشئ الفيديو الآن"}
+                            </span>
+                          </button>
+                        </div>
+
+                        <p className="text-xs text-slate-700 leading-relaxed">
+                          {activeProposedPlan.summary}
+                        </p>
+
+                        {Array.isArray(activeProposedPlan.slides) && activeProposedPlan.slides.length > 0 && (
+                          <div className="flex flex-col gap-1.5">
+                            {activeProposedPlan.slides.map((s, idx) => (
+                              <div
+                                key={idx}
+                                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-emerald-100 text-xs"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="font-mono-num font-bold text-emerald-700 shrink-0">
+                                    {String(s.index || idx + 1).padStart(2, "0")}
+                                  </span>
+                                  <span className="font-bold text-slate-800 truncate">{s.title}</span>
+                                  {s.mathExample && (
+                                    <span
+                                      dir="ltr"
+                                      className="font-mono-num text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700"
+                                    >
+                                      {s.mathExample}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[11px] text-slate-500">
+                                  [{s.layoutHint}] — {s.goal}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {generateTab === "quick" && (
                 <div className="flex flex-col gap-3">
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between gap-2">
@@ -1191,16 +1573,6 @@ export default function App() {
                         <Camera className="w-3.5 h-3.5 text-[#0284C7]" />
                         <span>{problemImage ? "تغيير صورة المسألة" : "حل من صورة مسألة"}</span>
                       </button>
-                      <input
-                        ref={problemImageInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        className="hidden"
-                        onChange={(e) => {
-                          handleProblemImageUpload(e.target.files?.[0]);
-                          e.currentTarget.value = "";
-                        }}
-                      />
                     </div>
                     <textarea
                       rows={2}
@@ -1440,6 +1812,7 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+                )}
 
                 <div className="border-t border-slate-100 pt-4 flex flex-col gap-2.5">
                   <span className="text-xs font-semibold text-slate-500">أفكار جاهزة بضغطة واحدة:</span>

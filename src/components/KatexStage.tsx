@@ -5,6 +5,9 @@ import { computeLogoPlacement } from "../engine/brandLogoLayout";
 import { localizeMathString, measureRichMathTokenX } from "../engine/mathNotation";
 import { isPureArabicText } from "../engine/katexLatex";
 import { computeLiveSolveFrame } from "../engine/liveSolveTimeline";
+import { computeLongDivisionFrame } from "../engine/longDivisionTimeline";
+import { computeSticksMathFrame } from "../engine/sticksMathTimeline";
+import { computeVerticalArithmeticFrame } from "../engine/verticalArithmeticTimeline";
 import { computeMorphFrame } from "../engine/morphTimeline";
 import {
   computeNarrationCueState,
@@ -1746,134 +1749,1327 @@ export function KatexStage({
             );
           })()}
 
-          {slide.layout === "steps_list" && (
-            <>
-              <div
-                style={{
-                  position: "absolute",
-                  left: "80px",
-                  right: "80px",
-                  top: `${stageCenterY - 395}px`,
-                  height: "160px",
-                }}
-                className="flex items-center justify-center"
-              >
-                <KatexMath
-                  expr={slide.mainExpression}
-                  notationMode={notationMode}
-                  accentPart={slide.accentPart}
-                  crossOutPart={slide.crossOutPart}
-                  accentColor={palette.accent}
-                  crossActive={crossActive}
-                  fontSizePx={80}
-                  maxWidthPx={900}
-                  color={palette.ink}
-                />
-              </div>
+          {slide.layout === "long_division" && (() => {
+            const m = computeLongDivisionFrame(slide, slideElapsedSec, duration);
+            const fmtDigits = (raw: string) =>
+              notationMode === "arabic"
+                ? raw.replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)] ?? d)
+                : raw;
+            const isLightBoard = slide.theme === "light";
+            const sheetSurface = isLightBoard ? "rgba(255,255,255,0.94)" : palette.cardBg;
+            const opTabs: { id: typeof m.activeOpPhase; label: string }[] = [
+              { id: "divide", label: "١. اقسم ÷" },
+              { id: "multiply", label: "٢. اضرب ×" },
+              { id: "subtract", label: "٣. اطرح −" },
+              { id: "bring_down", label: "٤. أنزل ↓" },
+            ];
+            const activeCyc = m.cycles[m.activeCycleIndex]?.cycle;
+            const digitFontSize = m.cellW >= 86 ? 60 : m.cellW >= 80 ? 54 : 48;
+            const headerProblem = `${fmtDigits(m.data.dividend)} ÷ ${fmtDigits(m.data.divisor)}`;
+            const bracketX = m.dividendStartX - 16;
+            const bracketTopY = m.dividendY - m.rowStepY * 0.48;
+            const bracketBottomY = m.dividendY + m.rowStepY * 0.56;
+            const bracketRightX = m.dividendStartX + m.data.dividend.length * m.cellW + 16;
 
-              {(slide.steps || []).map((step, idx) => {
-                const stepDelay = idx * 0.45;
-                const stepEnter = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - stepDelay) / 0.45)));
-                const ry = stageCenterY - 183 + idx * 165 + (1 - stepEnter) * 24;
-                const isLast = idx === (slide.steps?.length || 1) - 1;
-                const hideStepForQuiz = Boolean(slide.visualData?.stepQuizMode) && isLast && progress < 0.7;
-                const stepPulse = matchStepCue(step.note, step.expr, cueState);
-                const isSpokenActive = stepPulse > 0.16;
-                return (
-                  <div
-                    key={idx}
-                    style={{
-                      position: "absolute",
-                      left: "88px",
-                      right: "88px",
-                      top: `${ry}px`,
-                      height: "136px",
-                      backgroundColor: isSpokenActive ? palette.accentSoft : palette.cardBg,
-                      border: `${isSpokenActive ? 3.5 : 2}px solid ${isSpokenActive ? palette.accent : palette.cardBorder}`,
-                      borderRadius: "28px",
-                      opacity: stepEnter,
-                      transform: `scale(${1 + 0.028 * stepPulse})`,
-                      boxShadow: isSpokenActive
-                        ? `0 12px 30px rgba(245, 158, 11, ${0.22 * stepPulse})`
-                        : undefined,
-                      padding: "10px 28px",
-                    }}
-                    className="flex items-center justify-between gap-4 overflow-hidden"
-                  >
-                    <div
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        bottom: 0,
-                        left: 0,
-                        width: "8px",
-                        backgroundColor: isLast || isSpokenActive ? palette.accent : palette.cardBorder,
-                      }}
-                    />
-                    <div className="flex-1 flex items-center justify-center overflow-hidden pl-2">
-                      <KatexMath
-                        expr={hideStepForQuiz ? "؟" : step.expr}
-                        notationMode={notationMode}
-                        accentColor={palette.accent}
-                        fontSizePx={40}
-                        maxWidthPx={405}
-                        maxHeightPx={112}
-                        color={isLast ? palette.accent : palette.ink}
-                        displayMode={false}
-                      />
-                    </div>
-                    <div
-                      dir="rtl"
-                      style={{
-                        fontSize: "27px",
-                        color: palette.muted,
-                        fontFamily: "var(--font-sans)",
-                        maxWidth: "330px",
-                      }}
-                      className="font-semibold text-right shrink-0 line-clamp-2 overflow-hidden"
-                    >
-                      {hideStepForQuiz ? "فكّر بالنتيجة النهائية..." : step.note}
-                    </div>
-                    <div
-                      style={{
-                        width: "48px",
-                        height: "48px",
-                        borderRadius: "14px",
-                        backgroundColor: isSpokenActive || isLast ? palette.accent : palette.accentSoft,
-                        color: isSpokenActive || isLast ? "#FFFFFF" : palette.accent,
-                        fontFamily: "var(--font-mono)",
-                        fontSize: "24px",
-                      }}
-                      className="shrink-0 flex items-center justify-center font-extrabold"
-                    >
-                      {idx + 1}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {slide.badgeText && (
+            return (
+              <>
                 <div
                   style={{
                     position: "absolute",
-                    left: 0,
-                    right: 0,
-                    top: `${stageCenterY - 90 + Math.max(1, slide.steps?.length || 0) * 165}px`,
+                    left: `${m.boardLeft}px`,
+                    top: `${m.boardTop}px`,
+                    width: `${m.boardWidth}px`,
+                    height: `${m.boardHeight}px`,
+                    backgroundColor: sheetSurface,
+                    border: `2px solid ${palette.cardBorder}`,
+                    borderRadius: "28px",
+                    overflow: "hidden",
                   }}
-                  className="flex justify-center"
                 >
-                  <StagePill
-                    text={slide.badgeText}
-                    bgColor={palette.badgeBg}
-                    textColor={palette.badgeText}
-                    fontSize={34}
+                  {/* Top Operation Tracker + Problem Header */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: "126px",
+                      borderBottom: `1.5px solid ${palette.cardBorder}`,
+                      padding: "16px 26px 10px",
+                    }}
+                    className="flex flex-col items-center justify-between"
+                  >
+                    <div dir="rtl" className="w-full flex items-center justify-center gap-2.5">
+                      {opTabs.map((tab) => {
+                        const isOpActive = m.activeOpPhase === tab.id;
+                        return (
+                          <div
+                            key={tab.id}
+                            style={{
+                              fontSize: "23px",
+                              fontFamily: "var(--font-sans)",
+                              backgroundColor: isOpActive ? palette.accent : "transparent",
+                              color: isOpActive ? "#FFFFFF" : palette.muted,
+                              border: `1.5px solid ${isOpActive ? palette.accent : palette.cardBorder}`,
+                              borderRadius: "9999px",
+                              padding: "5px 18px",
+                            }}
+                            className="font-extrabold whitespace-nowrap transition-colors"
+                          >
+                            {tab.label}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div
+                      dir="ltr"
+                      style={{
+                        fontSize: "30px",
+                        color: palette.ink,
+                        fontFamily: "var(--font-mono)",
+                      }}
+                      className="font-extrabold tracking-wide"
+                    >
+                      {headerProblem}
+                      {m.finalAnswerP > 0.1 ? ` = ${fmtDigits(m.data.quotient)}` : ""}
+                    </div>
+                  </div>
+
+                  {/* Clipped Scrolling Long-Division Tableau */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      top: "126px",
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        position: "relative",
+                        width: "100%",
+                        height: "100%",
+                        transform: `translateY(${-(m.boardTop + 126) - m.scrollOffsetY}px)`,
+                      }}
+                    >
+                      {/* SVG Vector Layer: Bracket + Subtraction Lines + Bring-down Arrows */}
+                      <svg
+                        width="1080"
+                        height="2200"
+                        className="absolute left-0 top-0 pointer-events-none"
+                      >
+                        {/* Classic Long Division Bracket (Vertical + Horizontal Top Bar) */}
+                        <line
+                          x1={bracketX}
+                          y1={bracketTopY}
+                          x2={bracketX}
+                          y2={bracketTopY + (bracketBottomY - bracketTopY) * m.bracketRevealP}
+                          stroke={palette.ink}
+                          strokeWidth="5.5"
+                          strokeLinecap="round"
+                        />
+                        <line
+                          x1={bracketX}
+                          y1={bracketTopY}
+                          x2={bracketX + (bracketRightX - bracketX) * m.bracketRevealP}
+                          y2={bracketTopY}
+                          stroke={palette.ink}
+                          strokeWidth="5.5"
+                          strokeLinecap="round"
+                        />
+
+                        {/* Active Highlight Column Wash Behind Initial Partial Dividend */}
+                        {activeCyc && activeCyc.index === 0 && m.activeOpPhase === "divide" && (
+                          <rect
+                            x={m.dividendStartX + activeCyc.startCol * m.cellW + 4}
+                            y={m.dividendY - m.rowStepY * 0.4}
+                            width={(activeCyc.endCol - activeCyc.startCol + 1) * m.cellW - 8}
+                            height={m.rowStepY * 0.8}
+                            rx="14"
+                            fill={palette.accentSoft}
+                          />
+                        )}
+
+                        {/* Subtraction Horizontal Bars & Bring-Down Arrows per Cycle */}
+                        {m.cycles.map((cycF) => {
+                          if (!cycF.started) return null;
+                          const c = cycF.cycle;
+                          const prodY = m.dividendY + (c.index * 2 + 1) * m.rowStepY;
+                          const lineY = prodY + m.rowStepY * 0.48;
+                          const leftMostCol = Math.min(c.startCol, c.endCol - c.product.length + 1);
+                          const lineX1 = m.dividendStartX + leftMostCol * m.cellW - 14;
+                          const lineX2 = m.dividendStartX + (c.endCol + 1) * m.cellW + 10;
+                          const remY = prodY + m.rowStepY;
+
+                          const arrowX =
+                            c.bringDownCol !== null
+                              ? m.dividendStartX + c.bringDownCol * m.cellW + m.cellW / 2
+                              : 0;
+                          const arrowStartY = m.dividendY + m.rowStepY * 0.44;
+                          const arrowEndY = remY - m.rowStepY * 0.44;
+
+                          return (
+                            <g key={c.index}>
+                              {cycF.subtractP > 0.02 && (
+                                <line
+                                  x1={lineX1}
+                                  y1={lineY}
+                                  x2={lineX1 + (lineX2 - lineX1) * cycF.subtractP}
+                                  y2={lineY}
+                                  stroke={palette.ink}
+                                  strokeWidth="4"
+                                  strokeLinecap="round"
+                                />
+                              )}
+
+                              {c.bringDownCol !== null && cycF.bringDownP > 0.02 && (
+                                <>
+                                  <line
+                                    x1={arrowX}
+                                    y1={arrowStartY}
+                                    x2={arrowX}
+                                    y2={arrowStartY + (arrowEndY - arrowStartY) * cycF.bringDownP}
+                                    stroke={palette.accent}
+                                    strokeWidth="3.5"
+                                    strokeDasharray="8 6"
+                                    strokeLinecap="round"
+                                  />
+                                  {cycF.bringDownP > 0.5 && (
+                                    <polygon
+                                      points={`${arrowX - 8},${arrowEndY - 12} ${arrowX + 8},${arrowEndY - 12} ${arrowX},${arrowEndY + 2}`}
+                                      fill={palette.accent}
+                                      opacity={Math.min(1, (cycF.bringDownP - 0.5) * 2)}
+                                    />
+                                  )}
+                                </>
+                              )}
+                            </g>
+                          );
+                        })}
+                      </svg>
+
+                      {/* Divisor Cell */}
+                      <div
+                        style={{
+                          position: "absolute",
+                          left: `${m.tableauStartX}px`,
+                          top: `${m.dividendY - m.rowStepY / 2}px`,
+                          width: `${m.divisorAreaWidth}px`,
+                          height: `${m.rowStepY}px`,
+                          fontSize: `${digitFontSize}px`,
+                          fontFamily: "var(--font-mono)",
+                          color:
+                            m.activeOpPhase === "divide" || m.activeOpPhase === "multiply"
+                              ? palette.accent
+                              : palette.ink,
+                          transform:
+                            m.activeOpPhase === "divide" || m.activeOpPhase === "multiply"
+                              ? "scale(1.08)"
+                              : undefined,
+                        }}
+                        className="flex items-center justify-center font-extrabold"
+                      >
+                        {fmtDigits(m.data.divisor)}
+                      </div>
+
+                      {/* Dividend Digits Row */}
+                      {m.data.dividend.split("").map((digit, dIdx) => {
+                        const dx = m.dividendStartX + dIdx * m.cellW;
+                        const isBringTarget =
+                          m.activeOpPhase === "bring_down" && activeCyc?.bringDownCol === dIdx;
+                        return (
+                          <div
+                            key={`div-${dIdx}`}
+                            style={{
+                              position: "absolute",
+                              left: `${dx}px`,
+                              top: `${m.dividendY - m.rowStepY / 2}px`,
+                              width: `${m.cellW}px`,
+                              height: `${m.rowStepY}px`,
+                              fontSize: `${digitFontSize}px`,
+                              fontFamily: "var(--font-mono)",
+                              color: isBringTarget ? palette.accent : palette.ink,
+                            }}
+                            className="flex items-center justify-center font-extrabold"
+                          >
+                            {fmtDigits(digit)}
+                          </div>
+                        );
+                      })}
+
+                      {/* Final Quotient Highlight Wash */}
+                      {m.finalAnswerP > 0.05 && m.cycles.length > 0 && (
+                        <div
+                          style={{
+                            position: "absolute",
+                            left: `${m.dividendStartX + m.cycles[0].cycle.endCol * m.cellW - 4}px`,
+                            top: `${m.quotientY - m.rowStepY * 0.44}px`,
+                            width: `${(m.cycles[m.cycles.length - 1].cycle.endCol - m.cycles[0].cycle.endCol + 1) * m.cellW + 8}px`,
+                            height: `${m.rowStepY * 0.84}px`,
+                            borderRadius: "16px",
+                            backgroundColor: palette.accentSoft,
+                            border: `2.5px solid ${palette.accent}`,
+                            opacity: m.finalAnswerP,
+                          }}
+                        />
+                      )}
+
+                      {/* Quotient Digits, Subtraction Rows, Remainder Rows & Bring-Down Animation */}
+                      {m.cycles.map((cycF) => {
+                        if (!cycF.started) return null;
+                        const c = cycF.cycle;
+                        const prodY = m.dividendY + (c.index * 2 + 1) * m.rowStepY;
+                        const remY = prodY + m.rowStepY;
+                        const pDigits = c.product.split("");
+                        const rDigits = c.remainder.split("");
+                        const isLastCycle = c.index === m.cycles.length - 1;
+                        const remHighlight =
+                          isLastCycle && c.bringDownCol === null && cycF.subtractP > 0.7;
+
+                        return (
+                          <div key={`cyc-${c.index}`}>
+                            {/* Quotient Digit */}
+                            {cycF.divideP > 0.02 && (
+                              <div
+                                style={{
+                                  position: "absolute",
+                                  left: `${m.dividendStartX + c.endCol * m.cellW}px`,
+                                  top: `${m.quotientY - m.rowStepY / 2}px`,
+                                  width: `${m.cellW}px`,
+                                  height: `${m.rowStepY}px`,
+                                  fontSize: `${digitFontSize}px`,
+                                  fontFamily: "var(--font-mono)",
+                                  color:
+                                    cycF.isActive && m.activeOpPhase === "divide"
+                                      ? palette.accent
+                                      : m.finalAnswerP > 0.1
+                                        ? palette.accent
+                                        : palette.ink,
+                                  opacity: cycF.divideP,
+                                  transform: `scale(${0.72 + 0.28 * cycF.divideP})`,
+                                }}
+                                className="flex items-center justify-center font-extrabold"
+                              >
+                                {fmtDigits(c.quotientDigit)}
+                              </div>
+                            )}
+
+                            {/* Minus Sign & Product Digits */}
+                            {cycF.multiplyP > 0.02 && (
+                              <>
+                                <div
+                                  style={{
+                                    position: "absolute",
+                                    left: `${
+                                      m.dividendStartX +
+                                      (c.endCol - pDigits.length + 1) * m.cellW -
+                                      m.cellW * 0.52
+                                    }px`,
+                                    top: `${prodY - m.rowStepY / 2}px`,
+                                    width: `${m.cellW * 0.5}px`,
+                                    height: `${m.rowStepY}px`,
+                                    fontSize: `${Math.round(digitFontSize * 0.85)}px`,
+                                    fontFamily: "var(--font-mono)",
+                                    color: palette.accent,
+                                    opacity: cycF.multiplyP,
+                                  }}
+                                  className="flex items-center justify-center font-extrabold"
+                                >
+                                  −
+                                </div>
+                                {pDigits.map((pd, pIdx) => {
+                                  const col = c.endCol - pDigits.length + 1 + pIdx;
+                                  return (
+                                    <div
+                                      key={`prod-${c.index}-${pIdx}`}
+                                      style={{
+                                        position: "absolute",
+                                        left: `${m.dividendStartX + col * m.cellW}px`,
+                                        top: `${prodY - m.rowStepY / 2}px`,
+                                        width: `${m.cellW}px`,
+                                        height: `${m.rowStepY}px`,
+                                        fontSize: `${digitFontSize}px`,
+                                        fontFamily: "var(--font-mono)",
+                                        color:
+                                          cycF.isActive && m.activeOpPhase === "multiply"
+                                            ? palette.accent
+                                            : palette.muted,
+                                        opacity: cycF.multiplyP,
+                                      }}
+                                      className="flex items-center justify-center font-extrabold"
+                                    >
+                                      {fmtDigits(pd)}
+                                    </div>
+                                  );
+                                })}
+                              </>
+                            )}
+
+                            {/* Remainder Digits */}
+                            {cycF.subtractP > 0.2 &&
+                              rDigits.map((rd, rIdx) => {
+                                const col = c.endCol - rDigits.length + 1 + rIdx;
+                                const remAlpha = Math.min(1, (cycF.subtractP - 0.2) * 1.4);
+                                return (
+                                  <div
+                                    key={`rem-${c.index}-${rIdx}`}
+                                    style={{
+                                      position: "absolute",
+                                      left: `${m.dividendStartX + col * m.cellW}px`,
+                                      top: `${remY - m.rowStepY / 2}px`,
+                                      width: `${m.cellW}px`,
+                                      height: `${m.rowStepY}px`,
+                                      fontSize: `${digitFontSize}px`,
+                                      fontFamily: "var(--font-mono)",
+                                      color: remHighlight ? palette.accent : palette.ink,
+                                      opacity: remAlpha,
+                                    }}
+                                    className="flex items-center justify-center font-extrabold"
+                                  >
+                                    {fmtDigits(rd)}
+                                  </div>
+                                );
+                              })}
+
+                            {/* Falling Bring-Down Digit */}
+                            {c.bringDownCol !== null &&
+                              c.bringDownDigit !== undefined &&
+                              cycF.bringDownP > 0.02 && (
+                                <div
+                                  style={{
+                                    position: "absolute",
+                                    left: `${m.dividendStartX + c.bringDownCol * m.cellW}px`,
+                                    top: `${
+                                      m.dividendY +
+                                      (remY - m.dividendY) * cycF.bringDownP -
+                                      m.rowStepY / 2
+                                    }px`,
+                                    width: `${m.cellW}px`,
+                                    height: `${m.rowStepY}px`,
+                                    fontSize: `${digitFontSize}px`,
+                                    fontFamily: "var(--font-mono)",
+                                    color:
+                                      cycF.bringDownP < 0.96 ? palette.accent : palette.ink,
+                                    opacity: Math.min(1, cycF.bringDownP * 2),
+                                  }}
+                                  className="flex items-center justify-center font-extrabold"
+                                >
+                                  {fmtDigits(c.bringDownDigit)}
+                                </div>
+                              )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Operation / Final Result Pill Safely Above Bottom Captions */}
+                {m.statusBannerText && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${m.boardBottom + 18}px`,
+                    }}
+                    className="flex justify-center"
+                  >
+                    <StagePill
+                      text={m.statusBannerText}
+                      bgColor={m.activeOpPhase === "done" ? palette.badgeBg : palette.accentSoft}
+                      textColor={m.activeOpPhase === "done" ? palette.badgeText : palette.accent}
+                      borderColor={palette.accent}
+                      fontSize={29}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {slide.layout === "vertical_arithmetic" && (() => {
+            const v = computeVerticalArithmeticFrame(slide, slideElapsedSec, duration);
+            const fmtDigits = (txt: string) => localizeMathString(txt, notationMode);
+            const digitFontSize = v.data.totalCols >= 5 ? 60 : v.data.totalCols === 4 ? 68 : 76;
+            const smallFontSize = Math.round(digitFontSize * 0.56);
+            const extraCarryLeft = v.data.extraCarryCol0;
+            const isMulMulti = v.data.op === "mul" && v.data.mulPartialRows.length > 1;
+
+            return (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${v.boardLeft}px`,
+                    top: `${v.boardTop}px`,
+                    width: `${v.boardWidth}px`,
+                    height: `${v.boardHeight}px`,
+                    backgroundColor: palette.cardBg,
+                    border: `2.5px solid ${palette.cardBorder}`,
+                    borderRadius: "36px",
+                    opacity: enter,
+                    overflow: "hidden",
+                    boxShadow: "0 20px 50px rgba(15, 23, 42, 0.08)",
+                  }}
+                >
+                  {/* Subtle horizontal notebook guide lines */}
+                  {Array.from({ length: 11 }).map((_, lIdx) => (
+                    <div
+                      key={lIdx}
+                      style={{
+                        position: "absolute",
+                        left: "28px",
+                        right: "28px",
+                        top: `${128 + lIdx * 72}px`,
+                        height: "1px",
+                        backgroundColor: palette.cardBorder,
+                        opacity: 0.35,
+                      }}
+                    />
+                  ))}
+
+                  {/* Top Pinned Problem Strip */}
+                  <div
+                    dir="rtl"
+                    style={{
+                      position: "absolute",
+                      left: "32px",
+                      right: "32px",
+                      top: "24px",
+                      minHeight: "88px",
+                      padding: "12px 24px",
+                      borderRadius: "22px",
+                      backgroundColor: palette.accentSoft,
+                      border: `2px solid ${palette.accent}`,
+                    }}
+                    className="flex items-center justify-between gap-4"
+                  >
+                    <span
+                      style={{
+                        fontSize: "24px",
+                        fontFamily: "var(--font-sans)",
+                        color: palette.accent,
+                      }}
+                      className="font-bold shrink-0"
+                    >
+                      {v.data.op === "add"
+                        ? "الجمع العمودي"
+                        : v.data.op === "sub"
+                          ? "الطرح العمودي"
+                          : "الضرب العمودي"}
+                    </span>
+                    <span
+                      dir="ltr"
+                      style={{
+                        fontSize: "40px",
+                        fontFamily: "var(--font-mono)",
+                        color: palette.ink,
+                      }}
+                      className="font-extrabold"
+                    >
+                      {fmtDigits(
+                        `${v.data.operandA} ${v.data.opSymbol} ${v.data.operandB}${v.allDone ? ` = ${v.data.result}` : ""}`
+                      )}
+                    </span>
+                  </div>
+
+                  {/* Active Column Spotlight */}
+                  {v.activeAddSubCol !== null && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: `${v.gridStartX + v.activeAddSubCol * v.cellW + 6}px`,
+                        top: `${v.topCarryY - 38}px`,
+                        width: `${v.cellW - 12}px`,
+                        height: `${v.firstResultY - v.topCarryY + v.rowStepY * 0.92}px`,
+                        borderRadius: "20px",
+                        backgroundColor: palette.accentSoft,
+                        border: `2px dashed ${palette.accent}`,
+                        opacity: 0.85,
+                      }}
+                    />
+                  )}
+
+                  {/* SVG Horizontal Bars & Borrow Cross-outs */}
+                  <svg
+                    width={v.boardWidth}
+                    height={v.boardHeight}
+                    viewBox={`0 0 ${v.boardWidth} ${v.boardHeight}`}
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    {/* Main horizontal bar */}
+                    {v.lineRevealP > 0.02 && (
+                      <line
+                        x1={v.opColX - v.boardLeft - 10}
+                        y1={v.rule1Y - v.boardTop}
+                        x2={
+                          v.opColX -
+                          v.boardLeft -
+                          10 +
+                          ((v.data.totalCols + 1) * v.cellW + 24) * v.lineRevealP
+                        }
+                        y2={v.rule1Y - v.boardTop}
+                        stroke={palette.ink}
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                      />
+                    )}
+
+                    {/* Second sum bar for multi-digit multiplication */}
+                    {v.rule2Y !== null && v.finalSumRevealP > 0.02 && (
+                      <line
+                        x1={v.opColX - v.boardLeft - 10}
+                        y1={v.rule2Y - v.boardTop}
+                        x2={
+                          v.opColX -
+                          v.boardLeft -
+                          10 +
+                          ((v.data.totalCols + 1) * v.cellW + 24) * Math.min(1, v.finalSumRevealP * 1.6)
+                        }
+                        y2={v.rule2Y - v.boardTop}
+                        stroke={palette.ink}
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                      />
+                    )}
+
+                    {/* Diagonal strike-through slashes for borrowed digits */}
+                    {Array.from(v.crossedTopCols).map((col) => {
+                      const cx = v.gridStartX - v.boardLeft + col * v.cellW + v.cellW / 2;
+                      const cy = v.rowAY - v.boardTop;
+                      return (
+                        <line
+                          key={`cross-${col}`}
+                          x1={cx - 26}
+                          y1={cy + 24}
+                          x2={cx + 26}
+                          y2={cy - 24}
+                          stroke={palette.accent}
+                          strokeWidth="4.5"
+                          strokeLinecap="round"
+                        />
+                      );
+                    })}
+                  </svg>
+
+                  {/* Top Carry Badges (Addition) or Borrowed Values (Subtraction) */}
+                  {Array.from(v.activeCarries.entries()).map(([col, info]) => (
+                    <div
+                      key={`carry-${col}`}
+                      style={{
+                        position: "absolute",
+                        left: `${v.gridStartX - v.boardLeft + col * v.cellW + v.cellW / 2 - 22}px`,
+                        top: `${v.topCarryY - v.boardTop - 22}px`,
+                        width: "44px",
+                        height: "44px",
+                        borderRadius: "999px",
+                        backgroundColor: palette.accent,
+                        color: "#FFFFFF",
+                        fontSize: `${smallFontSize}px`,
+                        fontFamily: "var(--font-mono)",
+                        opacity: info.alpha,
+                        transform: `scale(${0.75 + 0.25 * info.alpha})`,
+                      }}
+                      className="flex items-center justify-center font-extrabold shadow-sm"
+                    >
+                      +{fmtDigits(info.value)}
+                    </div>
+                  ))}
+
+                  {Array.from(v.borrowedTopOverrides.entries()).map(([col, info]) => (
+                    <div
+                      key={`borrow-${col}`}
+                      style={{
+                        position: "absolute",
+                        left: `${v.gridStartX - v.boardLeft + col * v.cellW}px`,
+                        top: `${v.topCarryY - v.boardTop - 28}px`,
+                        width: `${v.cellW}px`,
+                        height: "56px",
+                        fontSize: `${Math.round(smallFontSize * 1.15)}px`,
+                        fontFamily: "var(--font-mono)",
+                        color: palette.accent,
+                        opacity: info.alpha,
+                      }}
+                      className="flex items-center justify-center font-extrabold"
+                    >
+                      {fmtDigits(info.value)}
+                    </div>
+                  ))}
+
+                  {/* Operand A Digits */}
+                  {v.data.paddedA.map((digit, col) => {
+                    if (!digit) return null;
+                    const isCrossed = v.crossedTopCols.has(col);
+                    return (
+                      <div
+                        key={`va-a-${col}`}
+                        style={{
+                          position: "absolute",
+                          left: `${v.gridStartX - v.boardLeft + col * v.cellW}px`,
+                          top: `${v.rowAY - v.boardTop - v.rowStepY / 2}px`,
+                          width: `${v.cellW}px`,
+                          height: `${v.rowStepY}px`,
+                          fontSize: `${digitFontSize}px`,
+                          fontFamily: "var(--font-mono)",
+                          color: isCrossed ? palette.muted : palette.ink,
+                          opacity: isCrossed ? 0.52 : 1,
+                        }}
+                        className="flex items-center justify-center font-extrabold"
+                      >
+                        {fmtDigits(digit)}
+                      </div>
+                    );
+                  })}
+
+                  {/* Operator Symbol */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: `${v.opColX - v.boardLeft}px`,
+                      top: `${v.rowBY - v.boardTop - v.rowStepY / 2}px`,
+                      width: `${v.cellW}px`,
+                      height: `${v.rowStepY}px`,
+                      fontSize: `${digitFontSize}px`,
+                      fontFamily: "var(--font-mono)",
+                      color: palette.accent,
+                    }}
+                    className="flex items-center justify-center font-extrabold"
+                  >
+                    {v.data.opSymbol}
+                  </div>
+
+                  {/* Operand B Digits */}
+                  {v.data.paddedB.map((digit, col) => {
+                    if (!digit) return null;
+                    return (
+                      <div
+                        key={`va-b-${col}`}
+                        style={{
+                          position: "absolute",
+                          left: `${v.gridStartX - v.boardLeft + col * v.cellW}px`,
+                          top: `${v.rowBY - v.boardTop - v.rowStepY / 2}px`,
+                          width: `${v.cellW}px`,
+                          height: `${v.rowStepY}px`,
+                          fontSize: `${digitFontSize}px`,
+                          fontFamily: "var(--font-mono)",
+                          color: palette.ink,
+                        }}
+                        className="flex items-center justify-center font-extrabold"
+                      >
+                        {fmtDigits(digit)}
+                      </div>
+                    );
+                  })}
+
+                  {/* Final Box Highlight around Result */}
+                  {v.finalBoxP > 0.05 && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: `${
+                          v.gridStartX -
+                          v.boardLeft +
+                          (v.data.totalCols - v.data.result.length) * v.cellW -
+                          12
+                        }px`,
+                        top: `${
+                          (v.finalSumY ?? v.firstResultY) - v.boardTop - v.rowStepY * 0.45
+                        }px`,
+                        width: `${v.data.result.length * v.cellW + 24}px`,
+                        height: `${v.rowStepY * 0.9}px`,
+                        borderRadius: "20px",
+                        backgroundColor: palette.accentSoft,
+                        border: `3px solid ${palette.accent}`,
+                        opacity: v.finalBoxP,
+                      }}
+                    />
+                  )}
+
+                  {/* Add/Sub Result Digits */}
+                  {(v.data.op === "add" || v.data.op === "sub") &&
+                    v.data.finalSumCols.map((digit, col) => {
+                      if (!digit || !v.revealedResultCols.has(col)) return null;
+                      const alpha = v.resultColAlphas.get(col) ?? 1;
+                      const isActiveCol = v.activeAddSubCol === col;
+                      return (
+                        <div
+                          key={`va-res-${col}`}
+                          style={{
+                            position: "absolute",
+                            left: `${v.gridStartX - v.boardLeft + col * v.cellW}px`,
+                            top: `${v.firstResultY - v.boardTop - v.rowStepY / 2}px`,
+                            width: `${v.cellW}px`,
+                            height: `${v.rowStepY}px`,
+                            fontSize: `${digitFontSize}px`,
+                            fontFamily: "var(--font-mono)",
+                            color: isActiveCol || v.finalBoxP > 0.2 ? palette.accent : palette.ink,
+                            opacity: alpha,
+                            transform: `scale(${0.76 + 0.24 * alpha})`,
+                          }}
+                          className="flex items-center justify-center font-extrabold"
+                        >
+                          {fmtDigits(digit)}
+                        </div>
+                      );
+                    })}
+
+                  {/* Addition extra final carry digit when result is wider than operands */}
+                  {v.data.op === "add" &&
+                    extraCarryLeft &&
+                    v.revealedResultCols.has(0) && (
+                      <span style={{ display: "none" }} />
+                    )}
+
+                  {/* Multiplication Partial Product Rows & Final Sum */}
+                  {v.data.op === "mul" &&
+                    v.data.mulPartialRows.map((pRow, rIdx) => {
+                      const p = v.partialRowProgress[rIdx] || 0;
+                      if (p <= 0.02) return null;
+                      const ry = v.firstResultY - v.boardTop + rIdx * v.rowStepY;
+                      return (
+                        <div key={`mul-row-${rIdx}`}>
+                          {isMulMulti && rIdx === 1 && (
+                            <div
+                              style={{
+                                position: "absolute",
+                                left: `${v.opColX - v.boardLeft}px`,
+                                top: `${ry - v.rowStepY / 2}px`,
+                                width: `${v.cellW}px`,
+                                height: `${v.rowStepY}px`,
+                                fontSize: `${Math.round(digitFontSize * 0.85)}px`,
+                                fontFamily: "var(--font-mono)",
+                                color: palette.accent,
+                                opacity: p,
+                              }}
+                              className="flex items-center justify-center font-extrabold"
+                            >
+                              +
+                            </div>
+                          )}
+                          {pRow.colsRightAligned.map((pd, col) => {
+                            if (!pd) return null;
+                            return (
+                              <div
+                                key={`mul-d-${rIdx}-${col}`}
+                                style={{
+                                  position: "absolute",
+                                  left: `${v.gridStartX - v.boardLeft + col * v.cellW}px`,
+                                  top: `${ry - v.rowStepY / 2}px`,
+                                  width: `${v.cellW}px`,
+                                  height: `${v.rowStepY}px`,
+                                  fontSize: `${digitFontSize}px`,
+                                  fontFamily: "var(--font-mono)",
+                                  color:
+                                    v.activePartialRowIdx === rIdx
+                                      ? palette.accent
+                                      : !isMulMulti && v.finalBoxP > 0.2
+                                        ? palette.accent
+                                        : palette.ink,
+                                  opacity: p,
+                                }}
+                                className="flex items-center justify-center font-extrabold"
+                              >
+                                {fmtDigits(pd)}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+
+                  {isMulMulti &&
+                    v.finalSumY !== null &&
+                    v.finalSumRevealP > 0.02 &&
+                    v.data.finalSumCols.map((digit, col) => {
+                      if (!digit) return null;
+                      return (
+                        <div
+                          key={`mul-sum-${col}`}
+                          style={{
+                            position: "absolute",
+                            left: `${v.gridStartX - v.boardLeft + col * v.cellW}px`,
+                            top: `${v.finalSumY! - v.boardTop - v.rowStepY / 2}px`,
+                            width: `${v.cellW}px`,
+                            height: `${v.rowStepY}px`,
+                            fontSize: `${digitFontSize}px`,
+                            fontFamily: "var(--font-mono)",
+                            color: v.finalBoxP > 0.2 ? palette.accent : palette.ink,
+                            opacity: v.finalSumRevealP,
+                          }}
+                          className="flex items-center justify-center font-extrabold"
+                        >
+                          {fmtDigits(digit)}
+                        </div>
+                      );
+                    })}
+                </div>
+
+                {v.statusBannerText && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${v.boardBottom + 18}px`,
+                    }}
+                    className="flex justify-center"
+                  >
+                    <StagePill
+                      text={v.statusBannerText}
+                      bgColor={v.allDone ? palette.badgeBg : palette.accentSoft}
+                      textColor={v.allDone ? palette.badgeText : palette.accent}
+                      borderColor={palette.accent}
+                      fontSize={28}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {slide.layout === "sticks_math" && (() => {
+            const sm = computeSticksMathFrame(slide, slideElapsedSec, duration);
+            const fmtDigits = (txt: string) => localizeMathString(txt, notationMode);
+
+            return (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${sm.boardLeft}px`,
+                    top: `${sm.boardTop}px`,
+                    width: `${sm.boardWidth}px`,
+                    height: `${sm.boardHeight}px`,
+                    backgroundColor: palette.cardBg,
+                    border: `2.5px solid ${palette.cardBorder}`,
+                    borderRadius: "36px",
+                    opacity: enter,
+                    overflow: "hidden",
+                    boxShadow: "0 20px 50px rgba(15, 23, 42, 0.08)",
+                  }}
+                >
+                  {/* Top Header Strip */}
+                  <div
+                    dir="rtl"
+                    style={{
+                      position: "absolute",
+                      left: "32px",
+                      right: "32px",
+                      top: "24px",
+                      minHeight: "86px",
+                      padding: "12px 24px",
+                      borderRadius: "22px",
+                      backgroundColor: palette.accentSoft,
+                      border: `2px solid ${palette.accent}`,
+                    }}
+                    className="flex items-center justify-between gap-4"
+                  >
+                    <span
+                      style={{
+                        fontSize: "24px",
+                        fontFamily: "var(--font-sans)",
+                        color: palette.accent,
+                      }}
+                      className="font-bold shrink-0"
+                    >
+                      {sm.mode === "japanese_multiply" ? "الضرب بالعصي اليابانية" : "الحساب بالعصي"}
+                    </span>
+                    <span
+                      dir="ltr"
+                      style={{
+                        fontSize: "40px",
+                        fontFamily: "var(--font-mono)",
+                        color: palette.ink,
+                      }}
+                      className="font-extrabold"
+                    >
+                      {fmtDigits(`${sm.equationHeader}${sm.finalBoxP > 0.2 ? ` = ${sm.result}` : " = ?"}`)}
+                    </span>
+                  </div>
+
+                  {sm.mode === "japanese_multiply" ? (
+                    <>
+                      <svg
+                        width={sm.boardWidth}
+                        height={sm.boardHeight}
+                        viewBox={`0 0 ${sm.boardWidth} ${sm.boardHeight}`}
+                        style={{
+                          position: "absolute",
+                          inset: 0,
+                          pointerEvents: "none",
+                        }}
+                      >
+                        {/* Zone separation dashed curves */}
+                        {sm.zones.length >= 2 &&
+                          sm.zones.slice(0, -1).map((z, idx) => {
+                            const nextZ = sm.zones[idx + 1];
+                            const midX = (z.cx + nextZ.cx) / 2 - sm.boardLeft;
+                            return (
+                              <line
+                                key={`zdiv-${idx}`}
+                                x1={midX}
+                                y1={145}
+                                x2={midX}
+                                y2={sm.boardHeight - 175}
+                                stroke={palette.cardBorder}
+                                strokeWidth="3"
+                                strokeDasharray="10 10"
+                                opacity={0.8}
+                              />
+                            );
+                          })}
+
+                        {/* Diagonal intersecting stick bundles */}
+                        {sm.lines.map((ln, lIdx) => {
+                          if (ln.revealP <= 0.01) return null;
+                          const x1 = ln.x1 - sm.boardLeft;
+                          const y1 = ln.y1 - sm.boardTop;
+                          const x2 = ln.x1 - sm.boardLeft + (ln.x2 - ln.x1) * ln.revealP;
+                          const y2 = ln.y1 - sm.boardTop + (ln.y2 - ln.y1) * ln.revealP;
+                          const strokeCol = ln.dashedZero
+                            ? palette.muted
+                            : ln.group === "A"
+                              ? palette.accent
+                              : palette.secondaryAccent;
+                          return (
+                            <line
+                              key={`sln-${lIdx}`}
+                              x1={x1}
+                              y1={y1}
+                              x2={x2}
+                              y2={y2}
+                              stroke={strokeCol}
+                              strokeWidth={ln.dashedZero ? "3.5" : "7"}
+                              strokeDasharray={ln.dashedZero ? "9 8" : undefined}
+                              strokeLinecap="round"
+                              opacity={ln.dashedZero ? 0.55 : 0.92}
+                            />
+                          );
+                        })}
+
+                        {/* Animated intersection dots */}
+                        {sm.dots.map((dot, dIdx) => {
+                          if (dot.revealP <= 0.02) return null;
+                          const r = 10 * (0.4 + 0.6 * dot.revealP);
+                          const fillCol =
+                            dot.zone === "right"
+                              ? palette.accent
+                              : dot.zone === "middle"
+                                ? palette.secondaryAccent
+                                : palette.ink;
+                          return (
+                            <g key={`sdot-${dIdx}`} opacity={dot.revealP}>
+                              <circle
+                                cx={dot.x - sm.boardLeft}
+                                cy={dot.y - sm.boardTop}
+                                r={r + 3}
+                                fill={palette.cardBg}
+                              />
+                              <circle
+                                cx={dot.x - sm.boardLeft}
+                                cy={dot.y - sm.boardTop}
+                                r={r}
+                                fill={fillCol}
+                              />
+                            </g>
+                          );
+                        })}
+                      </svg>
+
+                      {/* Zone digit summary badges */}
+                      {sm.zones.map((z) => {
+                        if (z.countRevealP <= 0.05) return null;
+                        return (
+                          <div
+                            key={z.zone}
+                            style={{
+                              position: "absolute",
+                              left: `${z.cx - sm.boardLeft - 90}px`,
+                              top: `${z.countY - sm.boardTop - 22}px`,
+                              width: "180px",
+                              padding: "8px 12px",
+                              borderRadius: "18px",
+                              backgroundColor: z.isActive || sm.finalBoxP > 0.2 ? palette.accentSoft : palette.bg,
+                              border: `2px solid ${z.isActive || sm.finalBoxP > 0.2 ? palette.accent : palette.cardBorder}`,
+                              opacity: z.countRevealP,
+                            }}
+                            className="flex flex-col items-center justify-center gap-0.5"
+                          >
+                            <span
+                              style={{
+                                fontSize: "19px",
+                                fontFamily: "var(--font-sans)",
+                                color: palette.muted,
+                              }}
+                              className="font-bold"
+                            >
+                              {z.labelAr} ({fmtDigits(String(z.rawCount))})
+                            </span>
+                            <span
+                              dir="ltr"
+                              style={{
+                                fontSize: "42px",
+                                fontFamily: "var(--font-mono)",
+                                color: palette.ink,
+                              }}
+                              className="font-extrabold leading-none"
+                            >
+                              {fmtDigits(z.writtenDigit)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </>
+                  ) : (
+                    <>
+                      {/* Counting Sticks SVG */}
+                      <svg
+                        width={sm.boardWidth}
+                        height={sm.boardHeight}
+                        viewBox={`0 0 ${sm.boardWidth} ${sm.boardHeight}`}
+                        style={{
+                          position: "absolute",
+                          inset: 0,
+                          pointerEvents: "none",
+                        }}
+                      >
+                        {sm.countingSticks.map((st, stIdx) => {
+                          if (st.revealP <= 0.02) return null;
+                          const sx = st.x - sm.boardLeft;
+                          const sy1 = st.y1 - sm.boardTop;
+                          const sy2 = sy1 + (st.y2 - st.y1) * st.revealP;
+                          const col =
+                            st.group === "B"
+                              ? palette.secondaryAccent
+                              : st.group === "bundle"
+                                ? (st.bundleIndex || 0) % 2 === 0
+                                  ? palette.accent
+                                  : palette.secondaryAccent
+                                : palette.accent;
+                          return (
+                            <g key={`cst-${stIdx}`} opacity={st.crossedP > 0.3 ? 0.38 : 1}>
+                              <line
+                                x1={sx}
+                                y1={sy1}
+                                x2={sx}
+                                y2={sy2}
+                                stroke={col}
+                                strokeWidth="14"
+                                strokeLinecap="round"
+                              />
+                              {st.crossedP > 0.05 && (
+                                <line
+                                  x1={sx - 16}
+                                  y1={(sy1 + st.y2 - sm.boardTop) / 2 + 28}
+                                  x2={sx - 16 + 32 * st.crossedP}
+                                  y2={(sy1 + st.y2 - sm.boardTop) / 2 + 28 - 56 * st.crossedP}
+                                  stroke="#DC2626"
+                                  strokeWidth="5.5"
+                                  strokeLinecap="round"
+                                />
+                              )}
+                            </g>
+                          );
+                        })}
+                      </svg>
+
+                      {sm.countingGroupSummary && (
+                        <div
+                          dir="rtl"
+                          style={{
+                            position: "absolute",
+                            left: "40px",
+                            right: "40px",
+                            bottom: "38px",
+                            fontSize: "34px",
+                            fontFamily: "var(--font-sans)",
+                            color: palette.ink,
+                          }}
+                          className="text-center font-extrabold"
+                        >
+                          {fmtDigits(sm.countingGroupSummary)}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {sm.statusBannerText && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${sm.boardBottom + 18}px`,
+                    }}
+                    className="flex justify-center"
+                  >
+                    <StagePill
+                      text={sm.statusBannerText}
+                      bgColor={sm.finalBoxP > 0.2 ? palette.badgeBg : palette.accentSoft}
+                      textColor={sm.finalBoxP > 0.2 ? palette.badgeText : palette.accent}
+                      borderColor={palette.accent}
+                      fontSize={28}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {slide.layout === "steps_list" && (() => {
+            const stepCount = slide.steps?.length || 0;
+            const isCompact = stepCount >= 4;
+            const mainTop = isCompact ? 388 : stageCenterY - 405;
+            const startY = isCompact ? 534 : stageCenterY - 220;
+            const rowH = isCompact ? 114 : 134;
+            const rowGap = isCompact ? 130 : 158;
+            const pillTop = Math.min(1210, startY + Math.max(1, stepCount) * rowGap + 24);
+
+            return (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: "80px",
+                    right: "80px",
+                    top: `${mainTop}px`,
+                    height: "126px",
+                  }}
+                  className="flex items-center justify-center"
+                >
+                  <KatexMath
+                    expr={slide.mainExpression}
                     notationMode={notationMode}
+                    accentPart={slide.accentPart}
+                    crossOutPart={slide.crossOutPart}
                     accentColor={palette.accent}
+                    crossActive={crossActive}
+                    fontSizePx={isCompact ? 70 : 80}
+                    maxWidthPx={900}
+                    maxHeightPx={116}
+                    color={palette.ink}
                   />
                 </div>
-              )}
-            </>
-          )}
+
+                {(slide.steps || []).map((step, idx) => {
+                  const stepDelay = idx * 0.45;
+                  const stepEnter = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - stepDelay) / 0.45)));
+                  const ry = startY + idx * rowGap + (1 - stepEnter) * 24;
+                  const isLast = idx === (slide.steps?.length || 1) - 1;
+                  const hideStepForQuiz = Boolean(slide.visualData?.stepQuizMode) && isLast && progress < 0.7;
+                  const stepPulse = matchStepCue(step.note, step.expr, cueState);
+                  const isSpokenActive = stepPulse > 0.16;
+                  return (
+                    <div
+                      key={idx}
+                      style={{
+                        position: "absolute",
+                        left: "88px",
+                        right: "88px",
+                        top: `${ry}px`,
+                        height: `${rowH}px`,
+                        backgroundColor: isSpokenActive ? palette.accentSoft : palette.cardBg,
+                        border: `${isSpokenActive ? 3.5 : 2}px solid ${isSpokenActive ? palette.accent : palette.cardBorder}`,
+                        borderRadius: "26px",
+                        opacity: stepEnter,
+                        transform: `scale(${1 + 0.028 * stepPulse})`,
+                        boxShadow: isSpokenActive
+                          ? `0 12px 30px rgba(245, 158, 11, ${0.22 * stepPulse})`
+                          : undefined,
+                        padding: "8px 26px",
+                      }}
+                      className="flex items-center justify-between gap-4 overflow-hidden"
+                    >
+                      <div
+                        style={{
+                          position: "absolute",
+                          top: 0,
+                          bottom: 0,
+                          left: 0,
+                          width: "8px",
+                          backgroundColor: isLast || isSpokenActive ? palette.accent : palette.cardBorder,
+                        }}
+                      />
+                      <div className="flex-1 flex items-center justify-center overflow-hidden pl-2">
+                        <KatexMath
+                          expr={hideStepForQuiz ? "؟" : step.expr}
+                          notationMode={notationMode}
+                          accentColor={palette.accent}
+                          fontSizePx={isCompact ? 36 : 40}
+                          maxWidthPx={405}
+                          maxHeightPx={rowH - 18}
+                          color={isLast ? palette.accent : palette.ink}
+                          displayMode={false}
+                        />
+                      </div>
+                      <div
+                        dir="rtl"
+                        style={{
+                          fontSize: isCompact ? "25px" : "27px",
+                          color: palette.muted,
+                          fontFamily: "var(--font-sans)",
+                          maxWidth: "330px",
+                        }}
+                        className="font-semibold text-right shrink-0 line-clamp-2 overflow-hidden"
+                      >
+                        {hideStepForQuiz ? "فكّر بالنتيجة النهائية..." : step.note}
+                      </div>
+                      <div
+                        style={{
+                          width: "44px",
+                          height: "44px",
+                          borderRadius: "13px",
+                          backgroundColor: isSpokenActive || isLast ? palette.accent : palette.accentSoft,
+                          color: isSpokenActive || isLast ? "#FFFFFF" : palette.accent,
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "22px",
+                        }}
+                        className="shrink-0 flex items-center justify-center font-extrabold"
+                      >
+                        {idx + 1}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {slide.badgeText && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${pillTop}px`,
+                    }}
+                    className="flex justify-center"
+                  >
+                    <StagePill
+                      text={slide.badgeText}
+                      bgColor={palette.badgeBg}
+                      textColor={palette.badgeText}
+                      fontSize={32}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           {slide.layout === "radial_answer" && (() => {
             const ansExpr = slide.secondaryExpression || slide.accentPart || slide.mainExpression;

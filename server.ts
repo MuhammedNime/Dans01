@@ -8,6 +8,7 @@ import {
   ALLOWED_VOICES,
   buildImproveSlidePrompt,
   buildLessonPrompt,
+  buildPlanChatPrompt,
   isRotatableKeyErrorText,
   isTransientErrorText,
   LESSON_SYSTEM_INSTRUCTION,
@@ -15,6 +16,8 @@ import {
   normalizeNarrationForTts,
   normalizeSlidePayload,
   parseApiKeyList,
+  PLAN_CHAT_SYSTEM_INSTRUCTION,
+  planChatResponseSchema,
   slideItemSchema,
   splitTextForTtsChunks,
 } from "./src/engine/lessonSchema.ts";
@@ -254,6 +257,10 @@ async function startServer() {
       const accuracyMode = req.body?.accuracyMode === "deep" ? "deep" : "standard";
       const includeVisualDiagrams = req.body?.includeVisualDiagrams !== false;
       const includeChallengeOutro = req.body?.includeChallengeOutro !== false;
+      const approvedPlan =
+        typeof req.body?.approvedPlan === "string"
+          ? req.body.approvedPlan.trim().slice(0, 3500)
+          : "";
 
       if ((!topic && !hasImage) || topic.length > 1500) {
         return res.status(400).json({ error: "يرجى إدخال مسألة أو رفع صورة مسألة رياضيات صالحة." });
@@ -278,6 +285,7 @@ async function startServer() {
         includeChallengeOutro,
         gradeLevel,
         accuracyMode,
+        approvedPlan,
       });
 
       const contentsPayload = hasImage
@@ -458,6 +466,125 @@ async function startServer() {
         typeof slide.id === "string" ? slide.id : undefined
       );
       return res.json({ slide: normalized });
+    } catch (err) {
+      const info = getErrorInfo(err);
+      return res.status(info.status).json({ error: info.message });
+    }
+  });
+
+  app.post("/api/plan-chat", async (req, res) => {
+    try {
+      const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+      const cleanMessages = rawMessages
+        .filter(
+          (m: unknown): m is { role?: unknown; text?: unknown } =>
+            Boolean(m && typeof m === "object")
+        )
+        .map((m: { role?: unknown; text?: unknown }) => ({
+          role: (m.role === "assistant" ? "assistant" : "user") as "user" | "assistant",
+          text: String(m.text || "").trim().slice(0, 1500),
+        }))
+        .filter((m: { role: "user" | "assistant"; text: string }) => m.text.length > 0);
+
+      const rawImageBase64 =
+        typeof req.body?.imageBase64 === "string" ? req.body.imageBase64.trim() : "";
+      const rawImageMime =
+        typeof req.body?.imageMimeType === "string" ? req.body.imageMimeType.trim() : "";
+      const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+      const hasImage = Boolean(rawImageBase64 && ALLOWED_IMAGE_MIMES.has(rawImageMime));
+      if (rawImageBase64 && !ALLOWED_IMAGE_MIMES.has(rawImageMime)) {
+        return res.status(400).json({ error: "صيغة الصورة غير مدعومة. يرجى استخدام PNG أو JPG أو WebP." });
+      }
+      if (rawImageBase64.length > 9_000_000) {
+        return res.status(400).json({ error: "حجم الصورة كبير جداً. يرجى اختيار صورة أقل من 6 ميجابايت." });
+      }
+
+      if (cleanMessages.length === 0 && !hasImage) {
+        return res.status(400).json({ error: "يرجى كتابة فكرة أو سؤال لمناقشته." });
+      }
+
+      const formatStyle =
+        typeof req.body?.formatStyle === "string" ? req.body.formatStyle : "live_solve";
+      const gradeLevel =
+        typeof req.body?.gradeLevel === "string" ? req.body.gradeLevel : "general";
+      const role: KeyRole = hasImage ? "vision" : "ai";
+
+      if (getServerKeys(role).length === 0) {
+        return res.status(500).json({
+          error: "مفتاح GEMINI_API_KEY غير متوفر على الخادم. يرجى ضبطه في Settings > Secrets.",
+        });
+      }
+
+      const prompt = buildPlanChatPrompt({
+        messages: cleanMessages,
+        selectedFormatStyle: formatStyle,
+        gradeLevel,
+        hasImage,
+      });
+
+      const contentsPayload = hasImage
+        ? {
+            parts: [
+              { inlineData: { mimeType: rawImageMime, data: rawImageBase64 } },
+              { text: prompt },
+            ],
+          }
+        : prompt;
+
+      const invokePlanChat = async (
+        model: string,
+        thinkingLevel: ThinkingLevel | null,
+        timeoutMs: number
+      ) =>
+        runWithServerKeyRotation(role, async (apiKey) => {
+          const ai = createServerAiClient(apiKey);
+          const executeCall = async (withSchema: boolean) => {
+            const callPromise = ai.models.generateContent({
+              model,
+              contents: contentsPayload,
+              config: {
+                systemInstruction: PLAN_CHAT_SYSTEM_INSTRUCTION,
+                responseMimeType: "application/json",
+                ...(withSchema ? { responseSchema: planChatResponseSchema as Record<string, unknown> } : {}),
+                ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+              },
+            });
+            const timeoutPromise = new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
+            );
+            return Promise.race([callPromise, timeoutPromise]);
+          };
+
+          let response;
+          try {
+            response = await executeCall(true);
+          } catch (schemaErr) {
+            const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+            if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+              response = await executeCall(false);
+            } else {
+              throw schemaErr;
+            }
+          }
+          const rawText = (response.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+          if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
+          return JSON.parse(rawText) as Record<string, unknown>;
+        });
+
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = await invokePlanChat("gemini-4-hydrogen", ThinkingLevel.LOW, 25000);
+      } catch (primaryErr) {
+        const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        const canFallback = isTransientErrorText(msg) || msg.includes("EMPTY_MODEL_RESPONSE");
+        if (!canFallback) throw primaryErr;
+        parsed = await invokePlanChat("gemini-3.1-flash-lite", null, 35000);
+      }
+
+      return res.json({
+        reply: String(parsed.reply || "إليك مقترح الخطة بناءً على نقاشنا:"),
+        proposedPlan: parsed.proposedPlan || null,
+      });
     } catch (err) {
       const info = getErrorInfo(err);
       return res.status(info.status).json({ error: info.message });

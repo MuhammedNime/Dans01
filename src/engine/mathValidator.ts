@@ -1,4 +1,16 @@
 import { ANIMATED_DIAGRAM_PRESETS, evaluateMathExpr } from "./animatedDiagram";
+import {
+  buildLongDivisionDataObject,
+  extractDivisionOperandsFromExpr,
+} from "./longDivisionTimeline";
+import {
+  buildSticksMathDataObject,
+  extractSticksOperandsFromExpr,
+} from "./sticksMathTimeline";
+import {
+  buildVerticalArithmeticDataObject,
+  extractVerticalOperands,
+} from "./verticalArithmeticTimeline";
 import type { MathSlide } from "../types";
 
 export interface SlideValidationIssue {
@@ -272,6 +284,39 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
     }
   }
 
+  if (slide.layout === "long_division") {
+    const ld = vd.longDivision;
+    if (!ld || !ld.dividend?.trim() || !ld.divisor?.trim() || Number(ld.divisor) <= 0) {
+      issues.push({
+        severity: "error",
+        message: "تخطيط القسمة الطويلة يحتاج إلى مقسوم ومقسوم عليه صحيحين.",
+        fixable: true,
+      });
+    }
+  }
+
+  if (slide.layout === "vertical_arithmetic") {
+    const va = vd.verticalArithmetic;
+    if (!va || !va.operandA?.trim() || !va.operandB?.trim()) {
+      issues.push({
+        severity: "error",
+        message: "تخطيط الحساب العمودي يحتاج إلى العدد الأول والعدد الثاني.",
+        fixable: true,
+      });
+    }
+  }
+
+  if (slide.layout === "sticks_math") {
+    const sm = vd.sticksMath;
+    if (!sm || !sm.operandA?.trim() || !sm.operandB?.trim()) {
+      issues.push({
+        severity: "error",
+        message: "تخطيط الحساب بالعصي يحتاج إلى عددين صحيحين.",
+        fixable: true,
+      });
+    }
+  }
+
   if (slide.layout === "area_model") {
     const required = [
       vd.topLabelA,
@@ -427,6 +472,30 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
         },
       ];
     }
+  }
+
+  if (slide.layout === "long_division") {
+    const fromExpr = extractDivisionOperandsFromExpr(slide.mainExpression);
+    const dividend = vd.longDivision?.dividend?.trim() || fromExpr?.dividend || "852";
+    const divisor = vd.longDivision?.divisor?.trim() || fromExpr?.divisor || "4";
+    vd.longDivision = buildLongDivisionDataObject(dividend, divisor);
+  }
+
+  if (slide.layout === "vertical_arithmetic") {
+    const fromExpr = extractVerticalOperands(slide.mainExpression);
+    const op = vd.verticalArithmetic?.op || fromExpr?.op || "add";
+    const opA = vd.verticalArithmetic?.operandA?.trim() || fromExpr?.operandA || (op === "sub" ? "502" : "487");
+    const opB = vd.verticalArithmetic?.operandB?.trim() || fromExpr?.operandB || (op === "sub" ? "187" : "365");
+    vd.verticalArithmetic = buildVerticalArithmeticDataObject(op, opA, opB);
+  }
+
+  if (slide.layout === "sticks_math") {
+    const fromExpr = extractSticksOperandsFromExpr(slide.mainExpression);
+    const op = vd.sticksMath?.op || fromExpr?.op || "mul";
+    const mode = vd.sticksMath?.mode || (op === "add" || op === "sub" ? "counting_ops" : "japanese_multiply");
+    const opA = vd.sticksMath?.operandA?.trim() || fromExpr?.operandA || (mode === "counting_ops" ? "8" : "21");
+    const opB = vd.sticksMath?.operandB?.trim() || fromExpr?.operandB || (mode === "counting_ops" ? "3" : "13");
+    vd.sticksMath = buildSticksMathDataObject(mode, opA, opB, op);
   }
 
   if (slide.layout === "area_model") {

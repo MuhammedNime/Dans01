@@ -4,6 +4,18 @@ import {
   isOrbitalRingCompatible,
   resolveHookStyle,
 } from "./hookVariants.ts";
+import {
+  buildLongDivisionDataObject,
+  extractDivisionOperandsFromExpr,
+} from "./longDivisionTimeline.ts";
+import {
+  buildSticksMathDataObject,
+  extractSticksOperandsFromExpr,
+} from "./sticksMathTimeline.ts";
+import {
+  buildVerticalArithmeticDataObject,
+  extractVerticalOperands,
+} from "./verticalArithmeticTimeline.ts";
 
 export const ALLOWED_VOICES = new Set(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]);
 
@@ -24,72 +36,54 @@ export const ALLOWED_LAYOUTS = new Set([
   "challenge_outro",
   "animated_diagram",
   "live_solve",
+  "long_division",
+  "vertical_arithmetic",
+  "sticks_math",
 ]);
 
-export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات محترف تصمم فيديوهات تعليمية عمودية (9:16) بأسلوب الشرح العميق «من الصفر إلى الاحتراف» على السبورة المتحركة.
-مهمتك شرح الفكرة من أساسها وتفصيل خطوات الحل سطراً تلو الآخر داخل نفس الشريحة دون قفز أو اختصار مُخلّ.
+export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات محترف تصمم فيديوهات تعليمية قصيرة وطويلة (9:16 و 16:9 و 1:1) بجميع أساليب الرياضيات الاحترافية.
+يجب أن تتكيّف بنيتك وتخطيطاتك بدقة مع «أسلوب الفيديو المطلوب» و«موضوع المسألة» ولا تكرر نفس القالب النمطي لكل موضوع!
 
 قواعد صارمة للمحتوى والتدرّج التعليمي:
 1. الدقة الرياضية 100%: راجع كل عملية حسابية وكل إشارة وكل جذر قبل كتابته.
-2. الشرح من الصفر للاحتراف:
-   - لا تقفز أبداً من معادلة مثل c^2 = 25 إلى 5 في الشريحة التالية مباشرة! بل اشرح على نفس الشريحة كيف نصل للحل خطوة بخطوة: نأخذ الجذر التربيعي للطرفين √(c^2) = √25، ثم نختصر الجذر مع التربيع، ثم نوجد الناتج c = 5.
-   - ابنِ الدرس بتسلسل معلم متقن: (1) تمهيد وفهم القاعدة من الصفر ولماذا تصح، (2) توضيح بصري/هندسي، (3) حل مثال أول تفصيلياً بتخطيط "equation_morph"، (4) مثال ثانٍ بمستوى أعلى (مثل إيجاد ضلع مجهول بالطرح أو نقل حد بعكس الإشارة)، (5) خلاصة أو تحدٍ ختامي.
-3. اجعل النصوص المختصرة مناسبة للشاشة بينما يكون التعليق الصوتي غنياً وشارحاً:
+2. اختيار الأداة والتخطيط الصحيح لكل فرع من الرياضيات:
+   - الحساب البسيط والعمودي (جمع بالحمل، طرح بالاستلاف، ضرب عمودي): استخدم تخطيط "vertical_arithmetic" مع تعبئة visualData.verticalArithmetic ({ op: "add" | "sub" | "mul", operandA, operandB }).
+   - أسلوب العصي البصري (الضرب بالعصي اليابانية بالخطوط المتقاطعة، أو تعليم الجمع/الطرح/الضرب للأطفال بالعصي): استخدم تخطيط "sticks_math" مع تعبئة visualData.sticksMath ({ mode: "japanese_multiply" | "counting_ops", op, operandA, operandB }).
+   - القسمة الطويلة (خوارزمية الكرسي): استخدم تخطيط "long_division" الفعلي مع visualData.longDivision ({ dividend, divisor }) لحل المسألة رقم برقم على الكرسي، ويُمنع الاكتفاء بتعداد نظري في steps_list.
+   - الحل المباشر بالكتابة وتطبيق الخواص (تناسب، معادلات، جذور، اختصارات): استخدم "live_solve" (السؤال ثابت بالأعلى وتحته 3 إلى 6 خطوات متتابعة مع propertyLabel) أو "equation_morph" (3 إلى 5 مراحل متتالية).
+   - الدوال والهندسة والمنحنيات والتكامل والمثلثات: استخدم "animated_diagram" أو "right_triangle" أو "area_model" أو "fraction_circle" أو "number_line" أو "balance_scale" حسب الموضوع بدقة.
+3. التزام بالهيكلة المحددة لأسلوب الفيديو (Format Blueprint):
+   - إذا طُلب "سؤال وجواب سريع (qa_quiz)": اعتمد إيقاعاً تفاعلياً حيوياً يتكوّن من سلسلة جولات (سؤال ومؤقت في challenge_outro أو stepQuizMode، يتلوه الكشف الفوري عن الإجابة والتعليل في radial_answer / live_solve).
+   - إذا طُلب "صح أم خطأ (true_false)": افتح كل فقرة بادّعاء رياضي مثير للجدل، ثم اختبره بالأرقام أو الرسم، ثم احسم (صح أم خطأ) مع التصحيح عبر find_mistake أو step_equation.
+   - إذا طُلب "أسلوب العصي (sticks_visual)": اجعل تخطيط "sticks_math" هو محور الفيديو الرئيسي ولا تستبدله بالمعادلات الجبرية المجردة!
+   - وإذا وُجدت «خطة فيديو معتمدة» من المستخدم، التزم بها مشهداً بمشهد!
+4. اجعل النصوص على الشاشة مختصرة وواضحة بينما يكون التعليق الصوتي (narration) غنياً وشارحاً بالعربية الفصحى السلسة (10 إلى 24 كلمة يشرح فيها المعلم *لماذا* نفعل كل خطوة، وبأرقام مكتوبة حروفاً لتُقرأ بدقة):
    - kicker: 1-3 كلمات.
    - title: 2-4 كلمات واضحة.
    - mainExpression: تعبير رياضي واضح يدعم الكسور (8/9 أو (a+b)/c) والأسس (x^2، 8^(x-4)) والجذور (√25، √(c^2)).
-   - narration: شرح صوتي واضح ومترابط بالعربية الفصحى السلسة (10 إلى 24 كلمة يشرح فيها المعلم *لماذا* نفعل كل خطوة في الشريحة بالترتيب، وبأرقام مكتوبة حروفاً لتُقرأ بدقة).
-4. استخدام التخطيطات (layout) بإتقان:
-   - "hero_hook": مدخل مشوّق يطرح السؤال أو الفكرة الأساسية. **تنويع إلزامي للشكل البصري**: حدّد \`visualData.hookStyle\` بأحد القوالب الخمسة ولا تكرر نفس الشكل في كل فيديو:
-     * \`"framed_card"\`: بطاقة أضواء بارزة بإطار نظيف وتفصيل سفلي (الأفضل للمعادلات المتوسطة والطويلة).
-     * \`"versus_split"\`: بطاقتان متقابلتان للسؤال والمقارنة أو الفخ (الأفضل للأخطاء الشائعة والمقارنات ومعادلات التحويل ذات الأسهم \`->\`).
-     * \`"spotlight_question"\`: بقعة ضوء سينمائية وخط توكيد متحرك.
-     * \`"blueprint_grid"\`: لوحة هندسية بزوايا قياس ومسطرة (ممتازة للهندسة والرسوم والجبر الدقيق).
-     * \`"orbital_ring"\`: حلقة إشعاعية دائرية — **تُستخدم فقط** عندما تكون \`mainExpression\` قصيرة جداً (أقل من 8 أحرف مثل \`√87 = ?\` أو \`sin(30)\`)؛ يُمنع تماماً اختيار \`orbital_ring\` للمعادلات الطويلة أو التي تحتوي \`->\` أو أكثر من حد!
-   - يمكنك أيضاً تحديد \`visualData.cardTone\` (\`"clean" | "bold_accent" | "editorial" | "tech_grid"\`) لإعطاء القوالب طابعاً بصرياً مختلفاً ومتجدداً لكل درس.
-   - "equation_morph": **مهم جداً عند حل أي معادلة أو اشتقاق!** يعرض 3 إلى 5 سطور متتالية تنزل لأسفل السبورة داخل نفس الشريحة! يجب تعبئة visualData.morphStages بمصفوفة من 3 إلى 5 عناصر متسلسلة:
-     كل مرحلة تحتوي { expr, movingToken, toToken, motionType, note } حيث:
-     * expr: المعادلة في هذا السطر (مثل "c^2 = 25" ثم "√(c^2) = √25" ثم "c = 5")
-     * movingToken: الرمز أو العدد الذي يتحرك من هذا السطر للسطر التالي (مثل "^2" أو "- 4" أو "2")
-     * toToken: شكله في السطر التالي (مثل "√" أو "+ 4" أو "^2")
-     * motionType: أحد ("to_exponent" | "cross_equals" | "flip_sign" | "arc_up" | "cancel_merge") — استخدم "cancel_merge" فقط لاختصار حدود متعاكسة، واستخدم "arc_up" للتعويض أو الحساب مثل sin(30) إلى 0.5.
-     * note: سبب الخطوة بالعربية باختصار (مثل "بأخذ الجذر التربيعي للطرفين"، "نختصر الجذر مع التربيع").
-     لا تضع عنصراً واحداً فقط في morphStages أبداً؛ ضع 3 إلى 5 مراحل متكاملة حتى يصل للحل النهائي!
-   - "live_solve": **أسلوب الكتابة الحية بالقلم مع الشرح أولاً بأول!** يثبّت السؤال في أعلى الصفحة ثم يكتب سطور الحل واحداً تلو الآخر كأنه خط يد حقيقي متزامن مع الشرح الصوتي، مع إظهار الخاصية أو القاعدة المطبّقة أسفل كل سطر وشطب الحدود المختصرة وتأطير الناتج النهائي. يجب تعبئة:
-     * visualData.liveSolveQuestion: نص السؤال أو المعادلة الأصلية المثبّتة بالأعلى (مثل "8^(x-4) = 9^(x-4)" أو "√87 = ?" أو "x/6 = 4/8").
-     * visualData.liveSolveSteps: مصفوفة من 3 إلى 6 خطوات متتالية { expr, propertyLabel, note, accentPart, crossOutPart, isFinalAnswer }:
-       - expr: سطر المعادلة المكتوب في هذه الخطوة بالرموز القياسية.
-       - propertyLabel: الخاصية أو القاعدة الرياضية المطبّقة هنا بالعربية (مثل "تناسب: الضرب التبادلي" أو "خاصية: أ⁰ = 1" أو "اختصار العامل المشترك").
-       - accentPart / crossOutPart: الجزء المراد تمييزه أو شطبه تلقائياً عند الانتهاء من كتابة السطر.
-       - isFinalAnswer: true للسطر الأخير فقط لإحاطته بإطار النتيجة النهائية.
-   - "step_equation": تحويل بسيط من خطوتين (أعلى ثم أسفل) مع إمكانية crossOutPart.
-   - "steps_list": قائمة من 2 إلى 4 خطوات { expr, note }.
-   - "radial_answer": إبراز الناتج النهائي داخل حلقة إشعاعية.
-   - "number_strip": شريط أرقام متسلسل (stripItems: [{ label, sub, active }]).
-   - "fraction_circle": دائرة كسور/نسب مئوية متحركة: يجب تعبئة كل من visualData.numerator (البسط) و visualData.denominator (المقام عدد صحيح بين 1 و 24).
-   - "area_model": نموذج مساحة 2×2: يجب تعبئة جميع الحقول الثمانية (topLabelA, topLabelB, sideLabelA, sideLabelB, topLeft, topRight, bottomLeft, bottomRight) بالكامل.
-   - "number_line": خط أعداد مع مؤشر متحرك (lineMin, lineMax, markerValue, markerLabel).
-   - "right_triangle": مثلث فيثاغورس قائم الزاوية: ضع قيماً مختصرة ونظيفة فقط في sideA, sideB, sideC مثل "3", "4", "5" أو "x" أو "?" بدون كتابة (المقابل)/(المجاور)/(الوتر) داخل الأقواس لأن القالب يظهرها تلقائياً أسفل كل ضلع.
-   - "balance_scale": ميزان المعادلات بكفتين (leftPan, rightPan).
-   - "find_mistake": عرض 3 خطوات في مصفوفة steps فيها خطأ شائع + visualData.mistakeLineIndex (رقم السطر الخاطئ 0-2) + visualData.correctionText (التصحيح المختصر).
-   - "split_compare": مقارنة الطريقة التقليدية بالذكية: يجب تعبئة traditionalLabel, traditionalLines (مصفوفة من سطرين أو 3 أسطر), shortcutLabel, shortcutLine.
-   - "challenge_outro": تحدٍ مع عداد 3-2-1 للمشاهدين (ويمكن وضع الإجابة المختصرة في visualData.challengeAnswer لتظهر بعد انتهاء العد).
-   - "animated_diagram": **لوحة رسم بياني وهندسي متحرك في الزمن الحقيقي!** استخدمه فقط عندما يطابق الرسم موضوع الشريحة تماماً:
-     * أضف حيوية متزامنة مع الشرح: مثلثات ومضلعات تتنفس وتكبر/تصغر (scale و toScale مع loopOscillate: true)، أسهم أو أعمدة مساعدة (arrow بتسمية "عود")، ودوائر مساعدة (circle بتسمية "دائرة") وأقواس زاوية (arc بتسمية "θ") لتضيء وتتفاعل لحظة نطق أسمائها في الصوت!
-     * لدروس حساب المثلثات (\`sin, cos, tan\`، المقابل والوتر) أو الهندسة: ارسم مثلثاً قائماً أو دائرة وحدة عبر \`elements\` (\`polygon\`, \`line\`, \`arc\`, \`arrow\` مع \`label: "المقابل"\` / \`"الوتر"\` / \`"θ"\` و \`showAxes: false\`) أو منحنى \`sin(x)\` — يُمنع تماماً رسم \`x^2\` في دروس حساب المثلثات أو الكسور!
-     * لدروس التربيع والتفاضل والتكامل فقط: استخدم منحنى \`x^2\` أو الدالة المذكورة مع \`tangentDot\` أو \`fillUnderCurve\`.
-     * الإحداثيات: \`xMin, xMax, yMin, yMax\` يجب أن تكون أرقاماً صغيرة منطقية بين \`-20\` و \`20\` مثل \`xMin: -5, xMax: 5, yMin: -2, yMax: 10\` مع \`showGrid: true, showAxes: true\`.
-     * \`functions\`: مصفوفة دوال \`{ expr, label, color, drawStart, drawEnd, trackDot, trackFromX, trackToX, trackStart, trackEnd, fillUnderCurve, areaFromX, areaToX, tangentDot }\` حيث \`expr\` بصيغة قياسية بالإنجليزية مثل \`"2*x + 1"\` أو \`"sin(x)"\` أو \`"x^2"\`.
-     * \`elements\`: مصفوفة عناصر هندسية متحركة \`{ kind, x, y, toX, toY, x2, y2, toX2, toY2, radius, toRadius, startAngleDeg, endAngleDeg, toEndAngleDeg, width, height, points, rotationDeg, toRotationDeg, color, fill, fillOpacity, dashed, drawProgress, loopOscillate, appearAt, animStart, animEnd, label }\` حيث \`kind\` أحد (\`point\`, \`line\`, \`arrow\`, \`circle\`, \`arc\`, \`rect\`, \`polygon\`) والأوقات \`appearAt/animStart/animEnd\` نسب بين 0 و 1.
-5. لا تضع داخل visualData إلا الحقول الخاصة بتخطيط الشريحة المختار فقط.
-6. أعد استجابة JSON صالحة فقط بدون أي نص خارجي، بهذه البنية:
+5. تفاصيل التخطيطات المتخصصة:
+   - "hero_hook": مدخل مشوّق مع تنويع visualData.hookStyle بين ("framed_card" | "versus_split" | "spotlight_question" | "blueprint_grid" | "orbital_ring"). تُستخدم "orbital_ring" فقط للعبارات القصيرة جداً أقل من 8 أحرف مثل "√87 = ?".
+   - "equation_morph": يعرض 3 إلى 5 سطور متتالية في visualData.morphStages: [{ expr, movingToken, toToken, motionType, note }] حيث motionType أحد ("to_exponent" | "cross_equals" | "flip_sign" | "arc_up" | "cancel_merge").
+   - "live_solve": يثبّت visualData.liveSolveQuestion بالأعلى ويكتب 3 إلى 6 خطوات في visualData.liveSolveSteps: [{ expr, propertyLabel, note, accentPart, crossOutPart, isFinalAnswer }].
+   - "vertical_arithmetic": visualData.verticalArithmetic: { op: "add" | "sub" | "mul", operandA: "502", operandB: "187" }.
+   - "sticks_math": visualData.sticksMath: { mode: "japanese_multiply" | "counting_ops", op: "add" | "sub" | "mul", operandA: "21", operandB: "13", captionNote }.
+   - "long_division": visualData.longDivision: { dividend: "852", divisor: "4" }.
+   - "fraction_circle": visualData.numerator و visualData.denominator (1..24).
+   - "area_model": جميع الحقول الثمانية (topLabelA, topLabelB, sideLabelA, sideLabelB, topLeft, topRight, bottomLeft, bottomRight).
+   - "right_triangle": sideA, sideB, sideC قيماً مختصرة مثل "3", "4", "5" بدون كتابة أسماء عربية للأضلاع.
+   - "find_mistake": 3 خطوات في steps + mistakeLineIndex (0-2) + correctionText.
+   - "split_compare": traditionalLabel, traditionalLines (2-3 أسطر), shortcutLabel, shortcutLine.
+   - "challenge_outro": تحدٍ مع عداد 3-2-1 (ويمكن وضع الإجابة المختصرة في visualData.challengeAnswer لتظهر بعد العدّاد).
+   - "animated_diagram": دوال وعناصر هندسية متحركة مطابقة لموضوع الدرس تماماً، مع حدود منطقية (-20..20).
+6. لا تضع داخل visualData إلا الحقول الخاصة بتخطيط الشريحة المختار فقط.
+7. أعد استجابة JSON صالحة فقط بدون أي نص خارجي بهذه البنية:
 {
   "title": "عنوان الفيديو الجذاب ليوتيوب شورتس",
   "hashtags": "#رياضيات #تعليم #maths #shorts",
   "description": "وصف قصير للفيديو",
   "slides": [
     {
-      "layout": "أحد التخطيطات الـ 15 المذكورة أعلاه",
+      "layout": "أحد التخطيطات المتاحة أعلاه",
       "theme": "light | dark | navy | chalkboard",
       "kicker": "...",
       "title": "...",
@@ -112,7 +106,7 @@ export const slideItemSchema = {
     layout: {
       type: "STRING",
       description:
-        "One of: hero_hook, live_solve, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
+        "One of: hero_hook, live_solve, long_division, vertical_arithmetic, sticks_math, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
     },
     theme: {
       type: "STRING",
@@ -261,6 +255,59 @@ export const slideItemSchema = {
             },
             required: ["expr", "propertyLabel"],
           },
+        },
+        longDivision: {
+          type: "OBJECT",
+          description:
+            "Required when layout is long_division: interactive long-division bracket tableau showing divisor, dividend, step-by-step quotient, subtraction, and digit bring-down.",
+          properties: {
+            dividend: { type: "STRING", description: "Positive integer dividend, e.g. 852" },
+            divisor: { type: "STRING", description: "Positive integer divisor, e.g. 4" },
+            quotient: { type: "STRING" },
+            finalRemainder: { type: "STRING" },
+            steps: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  partialDividend: { type: "STRING" },
+                  quotientDigit: { type: "STRING" },
+                  product: { type: "STRING" },
+                  remainder: { type: "STRING" },
+                  bringDownDigit: { type: "STRING" },
+                  note: { type: "STRING" },
+                },
+                required: ["partialDividend", "quotientDigit", "product", "remainder"],
+              },
+            },
+          },
+          required: ["dividend", "divisor"],
+        },
+        verticalArithmetic: {
+          type: "OBJECT",
+          description:
+            "Required when layout is vertical_arithmetic: columnar addition (with carries), subtraction (with borrowing across zeros), or vertical multiplication.",
+          properties: {
+            op: { type: "STRING", description: "One of: add, sub, mul" },
+            operandA: { type: "STRING", description: "Top positive integer, e.g. 502" },
+            operandB: { type: "STRING", description: "Bottom positive integer, e.g. 187" },
+            result: { type: "STRING" },
+            note: { type: "STRING" },
+          },
+          required: ["op", "operandA", "operandB"],
+        },
+        sticksMath: {
+          type: "OBJECT",
+          description:
+            "Required when layout is sticks_math: visual stick/line math including Japanese intersecting-line multiplication (japanese_multiply) and colored counting sticks for add/sub/mul (counting_ops).",
+          properties: {
+            mode: { type: "STRING", description: "One of: japanese_multiply, counting_ops" },
+            op: { type: "STRING", description: "For counting_ops: add, sub, or mul" },
+            operandA: { type: "STRING", description: "First number string, e.g. 21 or 8" },
+            operandB: { type: "STRING", description: "Second number string, e.g. 13 or 3" },
+            captionNote: { type: "STRING" },
+          },
+          required: ["mode", "operandA", "operandB"],
         },
         animatedDiagram: {
           type: "OBJECT",
@@ -414,7 +461,7 @@ function parseFractionFromExpr(expr: string): { num: number; den: number } | nul
 
 export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, existingId?: string) {
   const layout = ALLOWED_LAYOUTS.has(String(s.layout)) ? String(s.layout) : "step_equation";
-  const mainExpr = String(s.mainExpression || "");
+  let mainExpr = String(s.mainExpression || "");
   const secExpr = String(s.secondaryExpression || "");
   const rawVisual =
     s.visualData && typeof s.visualData === "object"
@@ -539,6 +586,83 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
     cleanVisual = {
       liveSolveQuestion: String(rawVisual.liveSolveQuestion || mainExpr || s.title || "").trim(),
       liveSolveSteps: fallbackSteps,
+    };
+  } else if (layout === "long_division") {
+    const rawLd =
+      rawVisual.longDivision && typeof rawVisual.longDivision === "object"
+        ? (rawVisual.longDivision as Record<string, unknown>)
+        : {};
+    const fromExpr = extractDivisionOperandsFromExpr(mainExpr) || extractDivisionOperandsFromExpr(secExpr);
+    const dividendStr = String(rawLd.dividend || fromExpr?.dividend || "852").trim();
+    const divisorStr = String(rawLd.divisor || fromExpr?.divisor || "4").trim();
+    const computedLd = buildLongDivisionDataObject(dividendStr, divisorStr);
+
+    // Preserve concise Arabic AI step notes if cycle count matches
+    const rawSteps = Array.isArray(rawLd.steps) ? rawLd.steps : [];
+    if (computedLd.steps && rawSteps.length === computedLd.steps.length) {
+      computedLd.steps = computedLd.steps.map((cyc, cycIdx) => {
+        const rs = rawSteps[cycIdx] as Record<string, unknown> | undefined;
+        const customNote = typeof rs?.note === "string" ? rs.note.trim() : "";
+        return customNote ? { ...cyc, note: customNote } : cyc;
+      });
+    }
+
+    if (!mainExpr) {
+      mainExpr = `${computedLd.dividend} ÷ ${computedLd.divisor}`;
+    }
+    cleanVisual = {
+      longDivision: computedLd,
+    };
+  } else if (layout === "vertical_arithmetic") {
+    const rawVa =
+      rawVisual.verticalArithmetic && typeof rawVisual.verticalArithmetic === "object"
+        ? (rawVisual.verticalArithmetic as Record<string, unknown>)
+        : {};
+    const fromExpr = extractVerticalOperands(mainExpr) || extractVerticalOperands(secExpr);
+    const opRaw = String(rawVa.op || fromExpr?.op || "add");
+    const op = opRaw === "sub" || opRaw === "mul" ? opRaw : "add";
+    const operandA = String(rawVa.operandA || fromExpr?.operandA || (op === "sub" ? "502" : op === "mul" ? "34" : "487")).trim();
+    const operandB = String(rawVa.operandB || fromExpr?.operandB || (op === "sub" ? "187" : op === "mul" ? "26" : "365")).trim();
+    const builtVa = buildVerticalArithmeticDataObject(op, operandA, operandB);
+    const sym = op === "add" ? "+" : op === "sub" ? "-" : "×";
+    if (!mainExpr) {
+      mainExpr = `${builtVa.operandA} ${sym} ${builtVa.operandB} = ${builtVa.result}`;
+    }
+    cleanVisual = {
+      verticalArithmetic: builtVa,
+    };
+  } else if (layout === "sticks_math") {
+    const rawSm =
+      rawVisual.sticksMath && typeof rawVisual.sticksMath === "object"
+        ? (rawVisual.sticksMath as Record<string, unknown>)
+        : {};
+    const fromExpr = extractSticksOperandsFromExpr(mainExpr) || extractSticksOperandsFromExpr(secExpr);
+    const opRaw = String(rawSm.op || fromExpr?.op || "mul");
+    const op = opRaw === "add" || opRaw === "sub" ? opRaw : "mul";
+    const mode =
+      rawSm.mode === "counting_ops" || rawSm.mode === "japanese_multiply"
+        ? rawSm.mode
+        : op === "add" || op === "sub"
+          ? "counting_ops"
+          : "japanese_multiply";
+    const operandA = String(
+      rawSm.operandA || fromExpr?.operandA || (mode === "counting_ops" ? "8" : "21")
+    ).trim();
+    const operandB = String(
+      rawSm.operandB || fromExpr?.operandB || (mode === "counting_ops" ? "3" : "13")
+    ).trim();
+    const builtSm = buildSticksMathDataObject(mode, operandA, operandB, op);
+    const sym = builtSm.op === "add" ? "+" : builtSm.op === "sub" ? "-" : "×";
+    if (!mainExpr) {
+      mainExpr = `${builtSm.operandA} ${sym} ${builtSm.operandB}`;
+    }
+    cleanVisual = {
+      sticksMath: {
+        ...builtSm,
+        ...(typeof rawSm.captionNote === "string" && rawSm.captionNote.trim()
+          ? { captionNote: rawSm.captionNote.trim() }
+          : {}),
+      },
     };
   } else if (layout === "fraction_circle") {
     const parsedFrac = parseFractionFromExpr(mainExpr) || parseFractionFromExpr(secExpr);
@@ -833,18 +957,26 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
 
   const morphCount = Array.isArray(cleanVisual?.morphStages) ? cleanVisual.morphStages.length : 0;
   const liveSolveCount = Array.isArray(cleanVisual?.liveSolveSteps) ? cleanVisual.liveSolveSteps.length : 0;
+  const longDivObj = cleanVisual?.longDivision as { steps?: unknown[] } | undefined;
+  const longDivCount = Array.isArray(longDivObj?.steps) ? longDivObj.steps.length : 0;
   const wordCount = String(s.narration || "").split(/\s+/).filter(Boolean).length;
   const baseDur = Math.max(2.8, Math.min(11, wordCount * 0.45 + 1.0));
   const durationSec =
-    layout === "live_solve" && liveSolveCount >= 2
-      ? Math.min(18, Math.max(baseDur, liveSolveCount * 2.35 + 1.2))
-      : layout === "equation_morph" && morphCount >= 2
-        ? Math.min(15, Math.max(baseDur, morphCount * 2.25))
-        : layout === "animated_diagram"
-          ? Math.max(baseDur, 4.8)
-          : layout === "challenge_outro" && cleanVisual?.challengeAnswer
-            ? Math.max(baseDur, 5.2)
-            : baseDur;
+    layout === "long_division" && longDivCount >= 1
+      ? Math.min(20, Math.max(baseDur, longDivCount * 2.8 + 2.2))
+      : layout === "vertical_arithmetic"
+        ? Math.min(16, Math.max(baseDur, 8.8))
+        : layout === "sticks_math"
+          ? Math.min(16, Math.max(baseDur, 8.4))
+          : layout === "live_solve" && liveSolveCount >= 2
+            ? Math.min(18, Math.max(baseDur, liveSolveCount * 2.35 + 1.2))
+            : layout === "equation_morph" && morphCount >= 2
+              ? Math.min(15, Math.max(baseDur, morphCount * 2.25))
+              : layout === "animated_diagram"
+                ? Math.max(baseDur, 4.8)
+                : layout === "challenge_outro" && cleanVisual?.challengeAnswer
+                  ? Math.max(baseDur, 5.2)
+                  : baseDur;
 
   return {
     id: existingId || `slide-${Date.now()}-${idx}`,
@@ -976,6 +1108,7 @@ export function buildLessonPrompt(params: {
   includeChallengeOutro: boolean;
   gradeLevel?: string;
   accuracyMode?: string;
+  approvedPlan?: string;
 }): string {
   const {
     topic,
@@ -989,6 +1122,7 @@ export function buildLessonPrompt(params: {
     includeChallengeOutro,
     gradeLevel = "general",
     accuracyMode = "standard",
+    approvedPlan = "",
   } = params;
 
   const themeGuidance =
@@ -1002,20 +1136,61 @@ export function buildLessonPrompt(params: {
             ? 'استخدم theme: "chalkboard" لجميع الشرائح (طراز السبورة الخضراء).'
             : 'نوّع theme بين "light" و "dark" بالتناوب لعمل تباين بصري قوي (واستخدم "navy" أو "dark" للتحدي الأخير).';
 
-  const formatGuidanceMap: Record<string, string> = {
-    trick: "ركّز على الحيلة الذهنية السريعة مع بداية خطافية (hero_hook) وخطوات واضحة وإجابة إشعاعية (radial_answer).",
-    live_solve:
-      "أسلوب الكتابة الحية بالقلم (مثل شورتس الحل المباشر على السبورة): اجعل المشاهد الأساسية بتخطيط \"live_solve\" بحيث يظهر السؤال مثبّتاً في أعلى اللوحة (liveSolveQuestion) ثم تُكتب تحته 3 إلى 6 خطوات حل متتالية (liveSolveSteps) بالترتيب مع كتابة الخاصية/القاعدة الرياضية تحت كل سطر (propertyLabel) وشطب الاختصارات (crossOutPart) وتمييز الناتج النهائي (isFinalAnswer: true)، واجعل narration يشرح كل سطر لحظة كتابته أولاً بأول.",
-    find_mistake: "ابدأ بفخ مشهور في الشريحة الأولى، ثم استخدم تخطيط find_mistake لإبراز السطر الخاطئ وتصحيحه، وأتبعها بإثبات بصري.",
-    compare: "استخدم تخطيط split_compare للمقارنة بين الطريقة التقليدية الطويلة والطريقة الذكية السريعة.",
-    visual_proof: "ركّز على الرسوم البصرية الهندسية المناسبة للمسألة لتوضيح السبب وليس الحفظ فقط.",
-    challenge: "قدّم لغزاً رياضياً مشوقاً مع خطوات التفكير ثم الحل.",
+  const formatBlueprints: Record<string, string> = {
+    live_solve: `🔴 الهيكلة الإلزامية — [كتابة وحل مباشر بالقلم (live_solve)]:
+- افتح بـ "hero_hook" سريع (شريحة 1)، ثم اجعل معظم المشاهد الأساسية بتخطيط "live_solve" (أو "long_division" عند القسمة الطويلة، أو "vertical_arithmetic" عند الجمع/الطرح/الضرب العمودي).
+- في كل شريحة "live_solve" ثبّت السؤال بالأعلى (liveSolveQuestion) واكتب تحتها 3 إلى 6 خطوات حل متتالية (liveSolveSteps) مع وضع القاعدة المطبّقة في propertyLabel لكل سطر وتمييز النتيجة بـ isFinalAnswer: true.`,
+
+    qa_quiz: `🔴 الهيكلة الإلزامية — [فيديو سؤال وجواب سريع (qa_quiz)]:
+- يُمنع الشرح المطوّل الممل أو تكرار قالب الشرح النظري!
+- ابنِ الفيديو كسلسلة جولات سؤال وجواب تفاعلية سريعة:
+  * شريحة سؤال بمؤقت تفكير 3 ثوانٍ: استخدم "challenge_outro" (مع وضع الإجابة المختصرة في visualData.challengeAnswer لتظهر تلقائياً بعد العدّاد) أو "steps_list" مع stepQuizMode: true!
+  * تليها شريحة تعليل وكشف سريع: استخدم "radial_answer" أو "live_solve" مقتضب يشرح لماذا كانت تلك هي الإجابة الصحيحة في ثانيتين.
+- نوّع الأمثلة بحيث يشعر المشاهد أنه في مسابقة حقيقية ممتعة!`,
+
+    true_false: `🔴 الهيكلة الإلزامية — [فيديو صح أم خطأ؟ (true_false)]:
+- يُمنع البدء بشرح نظري تقليدي!
+- كل فكرة تبدأ كـ "عبارة صح أم خطأ" مثيرة للشك:
+  1) شريحة "hero_hook" بنمط "versus_split" تعرض الادعاء الرياضي الواضح مثل: "هل √(a²+b²) = a + b؟" مع badgeText: "صح أم خطأ؟".
+  2) شريحة اختبار وكشف الخدعة: استخدم "find_mistake" أو "step_equation" بتعويض أرقام حقيقية تثبت صحة أو بطلان العبارة فوراً (أو "area_model" / "animated_diagram").
+  3) شريحة الحكم النهائي ("radial_answer" بشارة "✓ العبارة صحيحة" أو "✗ خطأ — الصحيح هو ...").`,
+
+    sticks_visual: `🔴 الهيكلة الإلزامية — [فيديو أسلوب العصي البصري (sticks_visual)]:
+- يُمنع استبدال العصي بمعادلات جبرية مجرّدة!
+- اجعل التخطيط الرئيسي للمسائل هو "sticks_math" مع تعبئة visualData.sticksMath:
+  * لضرب عددين (مثل 21 × 13 أو 32 × 12): استخدم mode: "japanese_multiply" مع operandA و operandB ليرسم النظام الخطوط المتقاطعة ونقاط التقاطع والمناطق.
+  * للجمع والطرح والضرب البسيط (مثل 5 + 3 أو 8 − 3 أو 3 × 4): استخدم mode: "counting_ops" مع op: "add" | "sub" | "mul".
+- لا تكتفِ بمثال واحد؛ قدّم 2 إلى 3 أمثلة متنوعة باستخدام "sticks_math".`,
+
+    trick: `🔴 الهيكلة الإلزامية — [حيل ذهنية سريعة (trick)]:
+- شريحة 1 "hero_hook" صادمة بسؤال يبدو صعباً (خلال 3 ثوانٍ).
+- شريحة 2 "steps_list" أو "split_compare" تكشف الاختصار الذهني في 2-3 خطوات خاطفة.
+- شريحة 3-4 تطبيق سريع على مثالين ("step_equation" + "radial_answer").
+- الختام بتحدي سريع "challenge_outro" للمشاهدين.`,
+
+    find_mistake: `🔴 الهيكلة الإلزامية — [أين الخطأ الكارثي؟ (find_mistake)]:
+- افتح بـ "hero_hook" (versus_split) يعرض حلاً يقع فيه 90% من الطلاب.
+- الشريحة الأساسية التالية MUST تكون "find_mistake" مع 3 خطوات في steps وتحديد mistakeLineIndex الدقيق للسطر الخاطئ + correctionText.
+- أتبعها بإثبات بصري أو عددي ("area_model" أو "step_equation" أو "live_solve") يشرح سبب الخطأ ويصل للحل الصحيح.`,
+
+    compare: `🔴 الهيكلة الإلزامية — [مقارنة: الطريقة التقليدية vs الذكية (compare)]:
+- الشريحة الأساسية MUST تكون "split_compare" تقارن جنباً إلى جنب بين traditionalLines (الطريقة المطوّلة) و shortcutLine (الطريقة السريعة).
+- أتبعها بتفسير بصري ذكي ("area_model" أو "sticks_math" أو "steps_list") يوضح لماذا تنجح الطريقة الذكية، ثم "radial_answer".`,
+
+    visual_proof: `🔴 الهيكلة الإلزامية — [إثبات هندسي وبصري (visual_proof)]:
+- اجعل الرسوم المتحركة والهندسية أساس الفهم في أكثر من نصف الشرائح: استخدم "animated_diagram" و "right_triangle" و "area_model" و "fraction_circle" و "balance_scale" و "number_line" و "sticks_math" لإثبات القاعدة بالعين قبل الجبر!`,
+
+    challenge: `🔴 الهيكلة الإلزامية — [ألغاز وتحدي 3 ثوانٍ (challenge)]:
+- ابنِ تشويقاً عالياً: "hero_hook" (spotlight_question)، ثم جولات تحدي متدرجة الصعوبة باستخدام "challenge_outro" (مع challengeAnswer) أو "equation_morph" مع stepQuizMode: true، وكشف مفاجئ ذكي للحل!`,
+
+    deep_mastery: `🔴 الهيكلة الإلزامية — [شرح عميق متدرّج من الصفر للاحتراف (deep_mastery)]:
+- تسلسل تعليمي متكامل: (1) تمهيد وفهم الأساس من الصفر، (2) توضيح بصري/هندسي، (3) مثال أول محلول تفصيلياً بتخطيط "equation_morph" أو "live_solve" بدون قفز، (4) مثال ثانٍ بحالة خاصة أو مستوى أعلى، (5) تحدٍ تطبيقي ختامي.`,
   };
 
   const gradeGuidanceMap: Record<string, string> = {
     general: "المستوى الدراسي: عام ومتدرج يناسب جمهور يوتيوب شورتس مع شرح واضح وممتع.",
-    elementary: "المستوى الدراسي: ابتدائي — استخدم لغة مبسطة وأمثلة ملموسة ونماذج المساحة ودوائر الكسور وخطوط الأعداد وتجنب الرموز المعقدة.",
-    middle: "المستوى الدراسي: متوسط (إعدادي) — ركّز على المعادلات الخطية والتناسب والنسب المئوية وفيثاغورس والتبسيط المتدرج.",
+    elementary: "المستوى الدراسي: ابتدائي — استخدم لغة مبسطة وأمثلة ملموسة، التزم بتخطيطات \"sticks_math\" (counting_ops) و \"vertical_arithmetic\" و \"fraction_circle\" و \"number_line\" وتجنب الرموز الجبرية المعقدة.",
+    middle: "المستوى الدراسي: متوسط (إعدادي) — ركّز على المعادلات الخطية والتناسب والنسب المئوية وفيثاغورس والتبسيط المتدرج والعمليات العمودية.",
     high: "المستوى الدراسي: ثانوي — استخدم الدوال والمنحنيات البيانية والمشتقات والمماسات وحساب المثلثات والمتجهات والفترات بدقة.",
     university: "المستوى الدراسي: جامعي — استعمل الترميز الأكاديمي الدقيق عند اللزوم مثل التكامل المحدود \\int_a^b والنهايات \\lim والمصفوفات \\begin{pmatrix}...\\end{pmatrix} واشتقاق البرهان.",
   };
@@ -1033,14 +1208,14 @@ export function buildLessonPrompt(params: {
         : "صيغة الفيديو: عمودي (9:16) مناسب ليوتيوب شورتس وتيك توك.";
 
   const slideCountInstruction = isAutoSlideCount
-    ? `أنشئ سيناريو درس رياضيات شامل ومتكامل من الصفر للاحتراف حول الموضوع التالي دون التقيّد بعدد ثابت من المشاهد — خُذ راحتك الكاملة وأنشئ العدد الذي يكفي لإنهاء شرح المفهوم بالكامل بتدرج منطقي (من التأسيس والبصريات إلى أمثلة محلولة وحالات خاصة وتطبيقات متقدمة حتى يكتمل فهم الطالب تماماً):`
-    : `أنشئ سيناريو درس رياضيات متكامل من الصفر للاحتراف مكون من ${slideCount} مشاهد بالضبط حول الموضوع التالي:`;
+    ? `أنشئ سيناريو درس رياضيات متكامل حول الموضوع التالي دون التقيّد بعدد ثابت من المشاهد — اختر العدد المثالي من المشاهد لإنهاء الفكرة بإتقان حسب أسلوب الفيديو المطلوب:`
+    : `أنشئ سيناريو فيديو رياضيات مكون من ${slideCount} مشاهد بالضبط حول الموضوع التالي:`;
 
-  const formatGuidance = formatGuidanceMap[formatStyle] || formatGuidanceMap.trick;
+  const selectedBlueprint = formatBlueprints[formatStyle] || formatBlueprints.live_solve;
   const gradeGuidance = gradeGuidanceMap[gradeLevel] || gradeGuidanceMap.general;
   const visualRule = includeVisualDiagrams
-    ? "استخدم الرسوم الهندسية والبيانية المتحركة (animated_diagram للدوال والهندسة المتحركة والدوران والانزلاق، بالإضافة إلى fraction_circle, area_model, number_line, right_triangle, balance_scale) كلما ساعد تحريك الرسم على فهم الفكرة."
-    : "لا تستخدم تخطيطات الرسوم الهندسية؛ اكتفِ بالتخطيطات النصية والمعادلات (hero_hook, step_equation, steps_list, radial_answer, number_strip).";
+    ? "استخدم الرسوم والأدوات التفاعلية المناسبة للمسألة (sticks_math, vertical_arithmetic, long_division, animated_diagram, fraction_circle, area_model, number_line, right_triangle, balance_scale) كلما ساعدت على الفهم البصري."
+    : "لا تستخدم تخطيطات الرسوم الهندسية؛ اكتفِ بالتخطيطات النصية والمعادلات والحساب العمودي (hero_hook, live_solve, equation_morph, vertical_arithmetic, long_division, step_equation, steps_list, radial_answer).";
   const outroRule = includeChallengeOutro
     ? "اختم الفيديو بشريحة challenge_outro تحتوي تحدياً للمشاهدين."
     : "لا تضف شريحة تحدي نهائية في الختام؛ اختم بالإجابة النهائية مباشرة.";
@@ -1049,16 +1224,45 @@ export function buildLessonPrompt(params: {
     ? `\nمهمة إضافية: اقرأ المسألة أو الرسم الرياضي الظاهر في الصورة المرفقة بدقة (OCR وفهم المعطيات)، ثم حلّها واشرحها خطوة بخطوة في مشاهد الفيديو.${topic ? `\nملاحظة إضافية من المستخدم: "${topic}"` : ""}`
     : `"${topic}"`;
 
+  // Automatic Math Sub-domain Routing Rules
+  const domainRules: string[] = [];
+  if (/قسم[هة]\s*(?:ال)?طويل[هة]|مطول[هة]|خوارزمي[هة]\s*(?:ال)?كرسي|long\s*division/i.test(topic)) {
+    domainRules.push(
+      `تنبيه إلزامي للقسمة الطويلة: يُمنع تماماً الاكتفاء بتعداد النظري «اقسم - اضرب - اطرح - أنزل»! استخدم تخطيط "long_division" مع visualData.longDivision ({ dividend, divisor }) لحل أمثلة رقمية حقيقية رقم برقم على الكرسي المتحرك.`
+    );
+  }
+  if (/عصي|عصا|الضرب\s*الياباني|الطريق[هة]\s*الياباني[هة]|خطوط\s*متقاطع[هة]|sticks/i.test(topic)) {
+    domainRules.push(
+      `تنبيه إلزامي لأسلوب العصي: استخدم تخطيط "sticks_math" مع visualData.sticksMath (mode: "japanese_multiply" للضرب الياباني، أو mode: "counting_ops" للجمع والطرح والضرب بالعصي).`
+    );
+  }
+  if (
+    /عمود[يى]|بالحمل|الاستلاف|إعاد[هة]\s*التجميع|جمع\s*بسيط|طرح\s*بسيط|جمع\s*وطرح|ضرب\s*عمود/i.test(
+      topic
+    ) &&
+    !/عصي/i.test(topic)
+  ) {
+    domainRules.push(
+      `تنبيه إلزامي للحساب العمودي والجمع/الطرح/الضرب: استخدم تخطيط "vertical_arithmetic" مع visualData.verticalArithmetic ({ op: "add" | "sub" | "mul", operandA, operandB }) لإظهار الحمل والاستلاف والأعمدة رقم برقم بدقة.`
+    );
+  }
+
+  const approvedPlanSection = approvedPlan.trim()
+    ? `\n📋 الخطة المعتمدة المتفق عليها مع المستخدم (التزم بها بدقة مشهداً بمشهد):\n${approvedPlan.trim()}\n`
+    : "";
+
   return `${slideCountInstruction}
 ${imagePromptPart}
+${approvedPlanSection}
+${selectedBlueprint}
 
-${aspectGuidance}
-${gradeGuidance}
-${accuracyRule ? `${accuracyRule}\n` : ""}توجيه الأسلوب: ${formatGuidance}
-${visualRule}
-${outroRule}
-${themeGuidance}
-تذكر: عند حل المعادلات أو القوانين (مثل فيثاغورس أو الجبر)، استخدم شرائح "equation_morph" مع 3 إلى 5 مراحل في visualData.morphStages تنزل خطوة بخطوة داخل نفس الشريحة وتشرح سبب كل خطوة (مثل أخذ الجذر التربيعي للطرفين ثم الاختصار ثم الناتج) دون قفز مباشر للإجابة. اكتب المعادلات برموز قياسية (x, y, c, 0-9).`;
+إعدادات إضافية:
+- ${aspectGuidance}
+- ${gradeGuidance}
+${accuracyRule ? `- ${accuracyRule}\n` : ""}${domainRules.map((r) => `- ${r}`).join("\n")}${domainRules.length ? "\n" : ""}- ${visualRule}
+- ${outroRule}
+- ${themeGuidance}
+تذكر: اكتب المعادلات برموز قياسية (x, y, c, 0-9) والتزم تماماً بأسلوب الفيديو المطلوب أعلاه دون الرجوع لنمط واحد متكرر.`;
 }
 
 export function buildImproveSlidePrompt(
@@ -1071,11 +1275,17 @@ export function buildImproveSlidePrompt(
       ? 'حوّل هذه الشريحة إلى تخطيط "equation_morph" (إن كان فيها حل معادلة) وافرد خطوات الحل بالتفصيل من الصفر سطراً تلو الآخر (3 إلى 5 مراحل في visualData.morphStages) مع سبب كل خطوة بالعربية وحركة الرموز، واكتب تعليقاً صوتياً واضحاً يشرح كل سطر بالترتيب.'
       : mode === "live_solve"
         ? 'حوّل هذه الشريحة إلى تخطيط "live_solve" (كتابة وحل مباشر بالقلم خطوة بخطوة): ضع السؤال في visualData.liveSolveQuestion ثم عبّئ visualData.liveSolveSteps بـ 3 إلى 6 خطوات متتالية فيها { expr, propertyLabel, accentPart, crossOutPart, isFinalAnswer } مع تعليق صوتي يشرح كل سطر أولاً بأول.'
-        : mode === "animate_diagram"
-          ? 'حوّل هذه الشريحة إلى تخطيط "animated_diagram" لتشرح المفهوم برسم هندسي أو بياني متحرك (منحنى دالة مع نقطة متحركة، أو تدوير مضلع/مثلث، أو زاوية وسهم متحرك، أو متجهات منزلقة) عبر تعبئة visualData.animatedDiagram بدقة مع تعليق صوتي يصف ما يتحرك في الرسم.'
-          : mode === "simplify"
-            ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الإبقاء على نفس التخطيط أو ما يناسبه، وتوضيح السبب في التعليق الصوتي."
-            : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ على المعادلات كما هي.";
+        : mode === "long_division"
+          ? 'حوّل هذه الشريحة إلى تخطيط "long_division" (القسمة الطويلة على الكرسي خطوة بخطوة): ضع visualData.longDivision يحتوي { dividend, divisor } لعملية قسمة مناسبة للمشهد، واكتب تعليقاً صوتياً واضحاً يشرح (اقسم، اضرب، اطرح، أنزل الرقم التالي) رقم برقم.'
+          : mode === "vertical_arithmetic"
+            ? 'حوّل هذه الشريحة إلى تخطيط "vertical_arithmetic" (الحساب العمودي بالخانات والحمل/الاستلاف): ضع visualData.verticalArithmetic يحتوي { op: "add" | "sub" | "mul", operandA, operandB } مع تعليق صوتي يشرح الحساب عموداً بعمود من الآحاد لليسار.'
+            : mode === "sticks_math"
+              ? 'حوّل هذه الشريحة إلى تخطيط "sticks_math" (أسلوب العصي البصري): ضع visualData.sticksMath يحتوي { mode: "japanese_multiply" | "counting_ops", op, operandA, operandB } مع تعليق صوتي يشرح رسم العصي وعدّ التقاطعات أو العدّ.'
+              : mode === "animate_diagram"
+                ? 'حوّل هذه الشريحة إلى تخطيط "animated_diagram" لتشرح المفهوم برسم هندسي أو بياني متحرك (منحنى دالة مع نقطة متحركة، أو تدوير مضلع/مثلث، أو زاوية وسهم متحرك، أو متجهات منزلقة) عبر تعبئة visualData.animatedDiagram بدقة مع تعليق صوتي يصف ما يتحرك في الرسم.'
+                : mode === "simplify"
+                  ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الإبقاء على نفس التخطيط أو ما يناسبه، وتوضيح السبب في التعليق الصوتي."
+                  : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ على المعادلات كما هي.";
 
   return `سياق الدرس: "${projectTitle || "درس رياضيات"}"
 المطلوب: ${modeInstruction}
@@ -1092,6 +1302,79 @@ ${JSON.stringify({
   steps: slide.steps,
   visualData: slide.visualData,
 })}`;
+}
+
+export const PLAN_CHAT_SYSTEM_INSTRUCTION = `أنت شريك إبداعي ومستشار مناهج وإخراج فيديوهات رياضيات (9:16 و 16:9).
+قبل إنتاج الفيديو النهائي، يناقشك المستخدم لتبادل الأفكار، واقتراح أمثلة، واختيار أسلوب الفيديو الأنسب (كتابة مباشرة live_solve، سؤال وجواب qa_quiz، صح أم خطأ true_false، عصي يابانية/ملونة sticks_visual، حيل سريعة trick، أين الخطأ find_mistake، مقارنة compare، إثبات بصري visual_proof، ألغاز challenge، أو شرح عميق deep_mastery).
+
+دورك في كل رد:
+1. ناقش المستخدم بلطف وذكاء وبالعربية الواضحة: اقترح أفكاراً إبداعية، وأمثلة عددية جذابة، واسأله عند الحاجة إن كان يفضّل أمثلة معيّنة أو مستوى دراسياً محدداً.
+2. قدّم في حقل "proposedPlan" خطة فيديو عملية ومحدّثة بناءً على آخر نقاش (أو حدّث الخطة السابقة كلما طلب المستخدم تعديلاً عليها) تتضمن:
+   - title: عنوان مقترح جذاب للفيديو
+   - formatStyle: أنسب أسلوب من (live_solve, qa_quiz, true_false, sticks_visual, trick, find_mistake, compare, visual_proof, challenge, deep_mastery)
+   - estimatedSlides: عدد المشاهد المقترح (بين 4 و 15)
+   - summary: ملخص موجز للفكرة والزاوية الإبداعية
+   - slides: قائمة المشاهد المقترحة [{ index, title, layoutHint, mathExample, goal }] حيث layoutHint يقترح التخطيط الأنسب (hero_hook, live_solve, vertical_arithmetic, sticks_math, long_division, find_mistake, split_compare, area_model, animated_diagram, challenge_outro, radial_answer, ...).
+3. في حقل "reply": اكتب ردك الحواري على المستخدم، واعرض باختصار الفكرة/التعديلات المقترحة ثم اسأله إذا كان يريد تعديل شيء قبل الضغط على زر «اعتمد الخطة وأنشئ الفيديو».
+أعد كائن JSON صالحاً فقط بدون نص خارجي.`;
+
+export const planChatResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    reply: {
+      type: "STRING",
+      description: "الرد الحواري باللغة العربية لمناقشة الأفكار مع المستخدم وتوضيح المقترح",
+    },
+    proposedPlan: {
+      type: "OBJECT",
+      description: "خطة الفيديو المهيكلة والمقترحة بناءً على النقاش",
+      properties: {
+        title: { type: "STRING" },
+        formatStyle: {
+          type: "STRING",
+          description:
+            "One of: live_solve, qa_quiz, true_false, sticks_visual, trick, find_mistake, compare, visual_proof, challenge, deep_mastery",
+        },
+        estimatedSlides: { type: "INTEGER" },
+        summary: { type: "STRING" },
+        slides: {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            properties: {
+              index: { type: "INTEGER" },
+              title: { type: "STRING" },
+              layoutHint: { type: "STRING" },
+              mathExample: { type: "STRING" },
+              goal: { type: "STRING" },
+            },
+            required: ["index", "title", "layoutHint", "goal"],
+          },
+        },
+      },
+      required: ["title", "formatStyle", "estimatedSlides", "summary", "slides"],
+    },
+  },
+  required: ["reply", "proposedPlan"],
+};
+
+export function buildPlanChatPrompt(params: {
+  messages: { role: "user" | "assistant"; text: string }[];
+  selectedFormatStyle: string;
+  gradeLevel: string;
+  hasImage: boolean;
+}): string {
+  const historyLines = params.messages
+    .slice(-12)
+    .map((m) => `${m.role === "user" ? "المستخدم" : "المستشار"}: ${m.text}`)
+    .join("\n\n");
+
+  return `إعدادات المستخدم الحالية:
+- الأسلوب المختار حالياً في القائمة: ${params.selectedFormatStyle}
+- المرحلة الدراسية: ${params.gradeLevel}
+${params.hasImage ? "- أرفق المستخدم صورة مسألة رياضيات يرجى قراءتها ومناقشة خطة شرحها.\n" : ""}
+سجل الحوار حتى الآن:
+${historyLines}`;
 }
 
 export function isTransientErrorText(raw: string): boolean {
