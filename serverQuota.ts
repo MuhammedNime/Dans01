@@ -537,8 +537,8 @@ class ServerQuotaTracker {
       }
       cat.failures += 1;
     } else if (classified.kind === "transient") {
-      rec.status = "rpm_cooldown";
-      rec.cooldownUntilMs = now + classified.cooldownMs;
+      // Upstream 503/504/deadline spikes reflect temporary model load, NOT key quota exhaustion.
+      // Keep the key ready so fallback models can execute immediately without a false 0/N badge.
       cat.failures += 1;
       this.pushEvent({
         at: nowIso,

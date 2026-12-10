@@ -834,20 +834,30 @@ async function startServer() {
         runWithServerKeyRotation("ai", "slideImprove", async (apiKey, slotId) => {
           const ai = createServerAiClient(apiKey);
           const executeImprove = async (withSchema: boolean) => {
-            const callPromise = ai.models.generateContent({
-              model,
-              contents: prompt,
-              config: {
-                systemInstruction: `${LESSON_SYSTEM_INSTRUCTION}\nأعد كائن JSON لشريحة واحدة فقط (slide object) وليس مصفوفة.`,
-                responseMimeType: "application/json",
-                ...(withSchema ? { responseSchema: slideItemSchema as Record<string, unknown> } : {}),
-                ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
-              },
-            });
-            const timeoutPromise = new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
-            );
-            return Promise.race([callPromise, timeoutPromise]);
+            const controller = new AbortController();
+            let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+            try {
+              const callPromise = ai.models.generateContent({
+                model,
+                contents: prompt,
+                config: {
+                  abortSignal: controller.signal,
+                  systemInstruction: `${LESSON_SYSTEM_INSTRUCTION}\nأعد كائن JSON لشريحة واحدة فقط (slide object) وليس مصفوفة.`,
+                  responseMimeType: "application/json",
+                  ...(withSchema ? { responseSchema: slideItemSchema as Record<string, unknown> } : {}),
+                  ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+                },
+              });
+              const timeoutPromise = new Promise<never>((_, reject) => {
+                timeoutTimer = setTimeout(() => {
+                  controller.abort();
+                  reject(new Error("DEADLINE_EXCEEDED: Model request timed out"));
+                }, timeoutMs);
+              });
+              return await Promise.race([callPromise, timeoutPromise]);
+            } finally {
+              if (timeoutTimer) clearTimeout(timeoutTimer);
+            }
           };
 
           let response;
@@ -878,12 +888,16 @@ async function startServer() {
 
       let improvedRaw: Record<string, unknown>;
       try {
-        improvedRaw = await invokeImprove("gemini-4-hydrogen", ThinkingLevel.MEDIUM, 28000);
+        improvedRaw = await invokeImprove("gemini-4-hydrogen", ThinkingLevel.LOW, 20000);
       } catch (primaryErr) {
         const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
         const canFallback = isTransientErrorText(msg) || msg.includes("EMPTY_MODEL_RESPONSE");
         if (!canFallback) throw primaryErr;
-        improvedRaw = await invokeImprove("gemini-3.5-flash-lite", null, 30000);
+        improvedRaw = await callWithRetry(
+          () => invokeImprove("gemini-3.5-flash-lite", null, 22000),
+          2,
+          750
+        );
       }
 
       const normalized = normalizeSlidePayload(
@@ -971,20 +985,30 @@ async function startServer() {
         runWithServerKeyRotation(role, chatCategory, async (apiKey, slotId) => {
           const ai = createServerAiClient(apiKey);
           const executeCall = async (withSchema: boolean) => {
-            const callPromise = ai.models.generateContent({
-              model,
-              contents: contentsPayload,
-              config: {
-                systemInstruction: PLAN_CHAT_SYSTEM_INSTRUCTION,
-                responseMimeType: "application/json",
-                ...(withSchema ? { responseSchema: planChatResponseSchema as Record<string, unknown> } : {}),
-                ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
-              },
-            });
-            const timeoutPromise = new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
-            );
-            return Promise.race([callPromise, timeoutPromise]);
+            const controller = new AbortController();
+            let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+            try {
+              const callPromise = ai.models.generateContent({
+                model,
+                contents: contentsPayload,
+                config: {
+                  abortSignal: controller.signal,
+                  systemInstruction: PLAN_CHAT_SYSTEM_INSTRUCTION,
+                  responseMimeType: "application/json",
+                  ...(withSchema ? { responseSchema: planChatResponseSchema as Record<string, unknown> } : {}),
+                  ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+                },
+              });
+              const timeoutPromise = new Promise<never>((_, reject) => {
+                timeoutTimer = setTimeout(() => {
+                  controller.abort();
+                  reject(new Error("DEADLINE_EXCEEDED: Model request timed out"));
+                }, timeoutMs);
+              });
+              return await Promise.race([callPromise, timeoutPromise]);
+            } finally {
+              if (timeoutTimer) clearTimeout(timeoutTimer);
+            }
           };
 
           let response;
@@ -1015,12 +1039,16 @@ async function startServer() {
 
       let parsed: Record<string, unknown>;
       try {
-        parsed = await invokePlanChat("gemini-4-hydrogen", ThinkingLevel.MEDIUM, 30000);
+        parsed = await invokePlanChat("gemini-4-hydrogen", ThinkingLevel.LOW, 16000);
       } catch (primaryErr) {
         const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
         const canFallback = isTransientErrorText(msg) || msg.includes("EMPTY_MODEL_RESPONSE");
         if (!canFallback) throw primaryErr;
-        parsed = await invokePlanChat("gemini-3.5-flash-lite", null, 30000);
+        parsed = await callWithRetry(
+          () => invokePlanChat("gemini-3.5-flash-lite", null, 18000),
+          2,
+          750
+        );
       }
 
       return res.json({

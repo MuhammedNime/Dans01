@@ -977,11 +977,14 @@ export default function App() {
       data = JSON.parse(rawText);
     } catch {
       void refreshQuotaStatus();
-      throw new Error("استجابة غير صالحة من الخادم. حاول مجدداً.");
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        throw new Error("خوادم الذكاء الاصطناعي تشهد ضغطاً مؤقتاً أو انتهت مهلة الاتصال. اضغط إعادة المحاولة بعد ثوانٍ.");
+      }
+      throw new Error(`تعذّرت قراءة استجابة الخادم (رمز ${res.status}). حاول مجدداً.`);
     }
     void refreshQuotaStatus();
     if (!res.ok) {
-      throw new Error(typeof data.error === "string" ? data.error : "تعذّر توليد السيناريو.");
+      throw new Error(typeof data.error === "string" ? data.error : "تعذّرت توليد السيناريو.");
     }
     return {
       slides: Array.isArray(data.slides) ? (data.slides as MathSlide[]) : [],
@@ -1285,29 +1288,64 @@ export default function App() {
             : {}),
         });
       } else {
-        const res = await fetch("/api/plan-chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
-            formatStyle,
-            gradeLevel,
-            mathDomain,
-            ...(problemImage?.base64
-              ? { imageBase64: problemImage.base64, imageMimeType: problemImage.mimeType }
-              : {}),
-          }),
+        const requestBody = JSON.stringify({
+          messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
+          formatStyle,
+          gradeLevel,
+          mathDomain,
+          ...(problemImage?.base64
+            ? { imageBase64: problemImage.base64, imageMimeType: problemImage.mimeType }
+            : {}),
         });
-        const rawText = await res.text();
-        let data: Record<string, unknown> = {};
-        try {
-          data = JSON.parse(rawText);
-        } catch {
-          throw new Error("استجابة غير صالحة من خدمة تخطيط الفيديو.");
+
+        let lastStatus = 0;
+        let data: Record<string, unknown> | null = null;
+        let lastErrText = "";
+
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const res = await fetch("/api/plan-chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: requestBody,
+          });
+          lastStatus = res.status;
+          const rawText = await res.text();
+          let parsedJson: Record<string, unknown> | null = null;
+          try {
+            parsedJson = JSON.parse(rawText) as Record<string, unknown>;
+          } catch {
+            parsedJson = null;
+          }
+
+          if (res.ok && parsedJson) {
+            data = parsedJson;
+            break;
+          }
+
+          const transientHttp = res.status === 502 || res.status === 503 || res.status === 504;
+          if (transientHttp && attempt === 0) {
+            await new Promise((r) => setTimeout(r, 1100));
+            continue;
+          }
+
+          if (parsedJson && typeof parsedJson.error === "string" && parsedJson.error.trim()) {
+            lastErrText = parsedJson.error.trim();
+          } else if (transientHttp) {
+            lastErrText =
+              "خوادم الذكاء الاصطناعي تشهد ضغطاً مؤقتاً الآن. انتظر ثوانٍ واضغط إرسال مجدداً.";
+          } else {
+            lastErrText = `تعذّرت مناقشة الخطة (رمز ${res.status || "شبكة"}). حاول مجدداً.`;
+          }
+          break;
         }
-        if (!res.ok) {
-          throw new Error(typeof data.error === "string" ? data.error : "تعذّرت مناقشة الخطة.");
+
+        if (!data) {
+          throw new Error(
+            lastErrText ||
+              `تعذّرت استجابة خدمة تخطيط الفيديو (${lastStatus || "خطأ اتصال"}).`
+          );
         }
+
         resPayload = {
           reply: String(data.reply || ""),
           proposedPlan: (data.proposedPlan as VideoPlanProposal | undefined) || null,
@@ -2201,9 +2239,9 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col overflow-x-clip">
       {/* Sticky Top App Bar (48px mobile / 56px desktop) */}
-      <header className="sticky top-0 z-30 h-12 lg:h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3 sm:px-6 shrink-0">
-        <div className="max-w-[1440px] mx-auto h-full flex items-center justify-between gap-3 lg:gap-8">
-          <div className="flex items-center gap-2 min-w-0">
+      <header className="sticky top-0 z-30 h-12 lg:h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 px-2.5 sm:px-6 shrink-0">
+        <div className="max-w-[1440px] mx-auto h-full flex items-center justify-between gap-2 lg:gap-8">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -2211,7 +2249,7 @@ export default function App() {
                 setIsSidebarOpen(true);
               }}
               aria-label="فتح القائمة الجانبية"
-              className="min-h-[44px] min-w-[44px] -mr-1.5 flex items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+              className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] -mr-1 flex items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -2221,7 +2259,7 @@ export default function App() {
                 e.preventDefault();
                 setActiveScreen("generate");
               }}
-              className="text-base sm:text-lg font-display font-extrabold tracking-tight text-[#0F172A] whitespace-nowrap shrink-0"
+              className="text-sm sm:text-lg font-display font-extrabold tracking-tight text-[#0F172A] whitespace-nowrap shrink-0"
             >
               مسار الرياضيات
             </a>
@@ -2266,13 +2304,13 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {!isStandaloneClientAiMode() && (
               <button
                 type="button"
                 onClick={() => setIsQuotaModalOpen(true)}
                 title="عداد الحصص المجانية وحالة المفاتيح"
-                className={`min-h-[38px] lg:min-h-[40px] flex items-center gap-1.5 px-2.5 sm:px-3 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                   quotaStatus && quotaStatus.uniqueKeysCount === 0
                     ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
                     : quotaStatus &&
@@ -2297,7 +2335,7 @@ export default function App() {
                   type="button"
                   onClick={() => setIsSidebarOpen(true)}
                   title={`مسجل بحساب ${cloudUser.email || ""}`}
-                  className="min-h-[38px] lg:min-h-[40px] flex items-center gap-1.5 px-2.5 sm:px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 max-w-[165px]"
+                  className="min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 max-w-[110px] sm:max-w-[165px]"
                 >
                   <Cloud className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                   <span dir="ltr" className="truncate">
@@ -2308,10 +2346,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleSignInGoogle}
-                  className="min-h-[38px] lg:min-h-[40px] flex items-center gap-1.5 px-2.5 sm:px-3 rounded-xl border border-sky-200 bg-sky-50 text-[#0284C7] text-xs font-bold hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
+                  className="min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border border-sky-200 bg-sky-50 text-[#0284C7] text-xs font-bold hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>حفظ بالإيميل</span>
+                  <LogIn className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">حفظ</span>
+                  <span className="hidden sm:inline">حفظ بالإيميل</span>
                 </button>
               )
             )}
@@ -2319,9 +2358,9 @@ export default function App() {
               type="button"
               onClick={handleExportVideo}
               disabled={isExporting}
-              className="min-h-[38px] lg:min-h-[40px] flex items-center gap-1.5 px-3.5 sm:px-4 rounded-xl bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 rounded-xl bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 shrink-0" />
               <span>{isExporting ? `${exportProgress}%` : "تصدير"}</span>
             </button>
           </div>
