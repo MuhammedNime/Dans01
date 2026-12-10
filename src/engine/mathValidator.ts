@@ -1,7 +1,9 @@
 import {
+  calibrateAnimatedDiagramBounds,
   detectAnimatedDiagramContextMismatch,
   evaluateMathExpr,
 } from "./animatedDiagram.ts";
+import { sanitizeDisplayNarration } from "./lessonSchema.ts";
 import {
   buildLongDivisionDataObject,
   extractDivisionOperandsFromExpr,
@@ -249,11 +251,20 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
       severity: "warn",
       message: "النص المنطوق فارغ — لن يُنتَج تعليق صوتي لهذا المشهد.",
     });
-  } else if (slide.narration.trim().length > 1750) {
-    issues.push({
-      severity: "warn",
-      message: "النص المنطوق يتجاوز ١٧٥٠ حرفاً؛ يُفضّل اختصاره قليلاً لضمان جودة الصوت.",
-    });
+  } else {
+    if (slide.narration.trim().length > 1750) {
+      issues.push({
+        severity: "warn",
+        message: "النص المنطوق يتجاوز ١٧٥٠ حرفاً؛ يُفضّل اختصاره قليلاً لضمان جودة الصوت.",
+      });
+    }
+    if (/\$|\\(?:frac|lim|sqrt|times|div|cdot|to\b|rightarrow|left|right)/.test(slide.narration)) {
+      issues.push({
+        severity: "warn",
+        message: "التعليق الصوتي يحتوي رموز لاتكس خام ($) أو شرطات مائلة تُشوّه النص المعروض.",
+        fixable: true,
+      });
+    }
   }
 
   if (slide.layout === "fraction_circle") {
@@ -506,8 +517,19 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
           fixable: true,
         });
       }
+      const xMinSample = Number.isFinite(diag.xMin) ? Number(diag.xMin) : -4;
+      const xMaxSample =
+        Number.isFinite(diag.xMax) && Number(diag.xMax) > xMinSample ? Number(diag.xMax) : xMinSample + 8;
+      const spanSample = xMaxSample - xMinSample;
+      const testPts = [
+        xMinSample + spanSample * 0.15,
+        xMinSample + spanSample * 0.35,
+        xMinSample + spanSample * 0.55,
+        xMinSample + spanSample * 0.78,
+        1,
+        2,
+      ];
       for (const fn of diag.functions || []) {
-        const testPts = [1, 2, 0.5, -1];
         const ok = testPts.some((x) => evaluateMathExpr(fn.expr, x) !== null);
         if (!ok) {
           issues.push({
@@ -606,7 +628,17 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
   return issues;
 }
 
-export function autoFixSlide(slide: MathSlide): MathSlide {
+export function getSlideErrorMessages(slide: MathSlide): string[] {
+  return validateSlide(slide)
+    .filter((issue) => issue.severity === "error")
+    .map((issue) => issue.message);
+}
+
+export function autoFixSlide(rawSlide: MathSlide): MathSlide {
+  const slide: MathSlide = {
+    ...rawSlide,
+    narration: sanitizeDisplayNarration(rawSlide.narration || ""),
+  };
   const vd = { ...(slide.visualData || {}) };
 
   if (slide.layout === "fraction_circle") {
@@ -977,7 +1009,7 @@ export function autoFixSlide(slide: MathSlide): MathSlide {
       base.yMin = -2;
       base.yMax = 8;
     }
-    vd.animatedDiagram = base;
+    vd.animatedDiagram = calibrateAnimatedDiagramBounds(base);
   }
 
   if (slide.layout === "geometry_angles") {

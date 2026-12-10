@@ -35,9 +35,10 @@ export function getSpeechWindowRatio(
   return Math.max(0.68, Math.min(0.97, (effectiveDur - pauseTail) / effectiveDur));
 }
 
-export function computeIdealSlideDuration(slide: MathSlide): number {
+export function computeIdealSlideDuration(slide: MathSlide, narrationSpeed?: number): number {
+  const speed = clampNarrationSpeed(narrationSpeed);
   const words = (slide.narration || "").trim().split(/\s+/).filter(Boolean).length;
-  const narrationTarget = words > 0 ? words * 0.42 + 1.2 : 3.4;
+  const narrationTarget = words > 0 ? (words * 0.42 + 1.2) / speed : 3.4 / speed;
 
   const vd = slide.visualData;
   let layoutMin = 3.2;
@@ -96,7 +97,7 @@ export function computeIdealSlideDuration(slide: MathSlide): number {
   }
 
   const raw = Math.max(layoutMin, narrationTarget);
-  return Math.round(Math.max(2.8, Math.min(16.5, raw)) * 10) / 10;
+  return Math.round(Math.max(2.8, Math.min(18.0, raw)) * 10) / 10;
 }
 
 export function balanceLessonPacing(
@@ -111,7 +112,7 @@ export function balanceLessonPacing(
       const synced = Math.round(Math.max(1.8, s.audioDurationSec / speed) * 10) / 10;
       return { ...s, durationSec: synced };
     }
-    return { ...s, durationSec: computeIdealSlideDuration(s) };
+    return { ...s, durationSec: computeIdealSlideDuration(s, speed) };
   });
 }
 

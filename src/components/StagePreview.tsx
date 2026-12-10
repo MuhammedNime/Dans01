@@ -26,8 +26,12 @@ import {
   CARD_STYLE_OPTIONS,
   FONT_PRESET_OPTIONS,
   PROGRESS_STYLE_OPTIONS,
+  STAGE_MOTION_OPTIONS,
   TRANSITION_OPTIONS,
+  buildBrandPatchForPresentationPack,
   generateUniqueVisualLook,
+  stepPresentationStylePack,
+  type PresentationStyleCategory,
 } from "../engine/visualDirector";
 import type {
   AudioSettings,
@@ -40,9 +44,11 @@ import type {
   OverlaySettings,
   SlideHeaderAlign,
   SlideTransitionType,
+  StageMotionPreset,
   VideoAspectRatio,
 } from "../types";
 import { KatexStage } from "./KatexStage";
+import { PresentationStyleGallery } from "./PresentationStyleGallery";
 import { SafeZoneOverlay } from "./SafeZoneOverlay";
 
 export interface PreviewSeekSignal {
@@ -957,6 +963,44 @@ export function StagePreview({
         </div>
       </div>
 
+      {/* Interactive Presentation & Animation Style Flipper + Gallery */}
+      {onUpdateBrand && (
+        <div className="w-full max-w-[380px]">
+          <PresentationStyleGallery
+            brand={brand}
+            compact
+            onSelectPack={(packId) => {
+              const res = buildBrandPatchForPresentationPack(brand, packId);
+              if (res) onUpdateBrand(res.brandPatch);
+            }}
+            onStepPack={(delta: 1 | -1, category: PresentationStyleCategory) => {
+              const res = stepPresentationStylePack(brand, delta, category);
+              onUpdateBrand(res.brandPatch);
+            }}
+            onRandomLook={() => {
+              const bundle = generateUniqueVisualLook(brand);
+              onUpdateBrand({
+                customTheme: bundle.customTheme,
+                visualStyle: bundle.visualStyle,
+                overlaySettings: {
+                  ...brand.overlaySettings,
+                  ...bundle.overlayPatch,
+                },
+              });
+            }}
+            onChangeMotionStyle={(motionStyle: StageMotionPreset) =>
+              onUpdateBrand({
+                visualStyle: {
+                  ...brand.visualStyle,
+                  presentationPackId: undefined,
+                  motionStyle,
+                },
+              })
+            }
+          />
+        </div>
+      )}
+
       {/* Visual Multi-Slide Proportional Timeline */}
       <div className="w-full max-w-[380px] flex flex-col gap-1.5">
         <div className="flex items-center gap-1 overflow-x-auto py-1 no-scrollbar">
@@ -1251,7 +1295,29 @@ export function StagePreview({
                         ))}
                       </select>
                     </label>
-                    <label className="col-span-2 flex flex-col gap-0.5">
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-semibold text-slate-500">شخصية الحركة</span>
+                      <select
+                        value={brand.visualStyle?.motionStyle || "smooth_glide"}
+                        onChange={(e) =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...brand.visualStyle,
+                              presentationPackId: undefined,
+                              motionStyle: e.target.value as StageMotionPreset,
+                            },
+                          })
+                        }
+                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                      >
+                        {STAGE_MOTION_OPTIONS.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-0.5">
                       <span className="text-[10px] font-semibold text-slate-500">تمييز الكلمة الناطقة</span>
                       <select
                         value={overlaySettings.captionHighlightStyle || "pill"}

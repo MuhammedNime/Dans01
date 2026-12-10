@@ -1,4 +1,7 @@
-import { detectAnimatedDiagramContextMismatch } from "./animatedDiagram.ts";
+import {
+  calibrateAnimatedDiagramBounds,
+  detectAnimatedDiagramContextMismatch,
+} from "./animatedDiagram.ts";
 import {
   ALLOWED_CARD_TONES,
   ALLOWED_HOOK_STYLES,
@@ -19,7 +22,7 @@ import {
 } from "./verticalArithmeticTimeline.ts";
 import { getMathDomainSpec, resolveMathDomain } from "./mathDomains.ts";
 import type { VisualDirectionHint } from "./visualDirector.ts";
-import type { MathDomain } from "../types.ts";
+import type { AnimatedDiagramData, MathDomain } from "../types.ts";
 
 export const ALLOWED_VOICES = new Set(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]);
 
@@ -202,6 +205,10 @@ export const slideItemSchema = {
         properties: {
           expr: { type: "STRING" },
           note: { type: "STRING" },
+          spokenCue: {
+            type: "STRING",
+            description: "Optional brief Arabic spoken phrase matching this step inside narration",
+          },
         },
         required: ["expr", "note"],
       },
@@ -290,6 +297,10 @@ export const slideItemSchema = {
                 type: "STRING",
                 description: "Short Arabic reason shown on the downward arrow to the next line",
               },
+              spokenCue: {
+                type: "STRING",
+                description: "Brief Arabic spoken explanation synced with this stage",
+              },
             },
             required: ["expr", "movingToken", "toToken", "motionType", "note"],
           },
@@ -314,6 +325,10 @@ export const slideItemSchema = {
               note: {
                 type: "STRING",
                 description: "Optional brief Arabic note synced with bottom caption pill",
+              },
+              spokenCue: {
+                type: "STRING",
+                description: "Brief Arabic spoken phrase explaining this line in sync with narration",
               },
               accentPart: {
                 type: "STRING",
@@ -629,6 +644,75 @@ export const lessonResponseSchema = {
   required: ["questionAnalysis", "title", "hashtags", "description", "slides"],
 };
 
+export interface PlannedSlideOutline {
+  index: number;
+  title: string;
+  layoutHint: string;
+  mathTarget: string;
+  narrationGoal: string;
+  visualGoal: string;
+}
+
+export const lessonArchitectSchema = {
+  type: "OBJECT",
+  properties: {
+    questionAnalysis: lessonResponseSchema.properties.questionAnalysis,
+    title: lessonResponseSchema.properties.title,
+    hashtags: lessonResponseSchema.properties.hashtags,
+    description: lessonResponseSchema.properties.description,
+    visualDirection: lessonResponseSchema.properties.visualDirection,
+    plannedSlides: {
+      type: "ARRAY",
+      description: "المخطط البيداغوجي المتكامل لمشاهد الدرس بالترتيب (من 5 إلى 18 مشهداً حسب شمولية الموضوع)",
+      items: {
+        type: "OBJECT",
+        properties: {
+          index: { type: "INTEGER" },
+          title: { type: "STRING" },
+          layoutHint: {
+            type: "STRING",
+            description:
+              "One of: hero_hook, live_solve, equation_morph, animated_diagram, steps_list, step_equation, radial_answer, long_division, vertical_arithmetic, sticks_math, geometry_angles, right_triangle, venn_sets, sequence_pattern, term_breakdown, quadratic_cross, fraction_circle, area_model, number_line, balance_scale, find_mistake, split_compare, challenge_outro",
+          },
+          mathTarget: {
+            type: "STRING",
+            description: "المعادلة أو القوانين أو الأرقام الدقيقة المستهدفة في هذا المشهد",
+          },
+          narrationGoal: {
+            type: "STRING",
+            description: "الفكرة التربوية التي سيشرحها الصوت في هذا المشهد بالعربية الواضحة",
+          },
+          visualGoal: {
+            type: "STRING",
+            description: "تفاصيل الأداة البصرية المطلوبة في هذا المشهد (منحنى، خطوات حل، تفكيك، جدول قواعد...)",
+          },
+        },
+        required: ["index", "title", "layoutHint", "mathTarget", "narrationGoal", "visualGoal"],
+      },
+    },
+  },
+  required: ["questionAnalysis", "title", "hashtags", "description", "plannedSlides"],
+};
+
+export const batchSlidesSchema = {
+  type: "OBJECT",
+  properties: {
+    slides: {
+      type: "ARRAY",
+      items: slideItemSchema,
+    },
+  },
+  required: ["slides"],
+};
+
+export const repairSlideSchema = {
+  type: "OBJECT",
+  properties: {
+    slide: slideItemSchema,
+  },
+  required: ["slide"],
+};
+
 function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
@@ -675,6 +759,9 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
     ? s.steps.slice(0, 6).map((st: Record<string, unknown>) => ({
         expr: String(st?.expr || ""),
         note: String(st?.note || ""),
+        ...(typeof st?.spokenCue === "string" && st.spokenCue.trim()
+          ? { spokenCue: sanitizeDisplayNarration(st.spokenCue.trim()) }
+          : {}),
       }))
     : [];
 
@@ -699,18 +786,25 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
       hookStyle: resolvedHook,
     };
   } else if (layout === "equation_morph") {
-    const existingStages = Array.isArray(rawVisual.morphStages)
-      ? rawVisual.morphStages.filter(
-          (m): m is Record<string, unknown> =>
-            Boolean(m && typeof m === "object" && String((m as Record<string, unknown>).expr || "").trim())
-        )
+    const existingStages: Record<string, unknown>[] = Array.isArray(rawVisual.morphStages)
+      ? rawVisual.morphStages
+          .filter(
+            (m): m is Record<string, unknown> =>
+              Boolean(m && typeof m === "object" && String((m as Record<string, unknown>).expr || "").trim())
+          )
+          .map((m): Record<string, unknown> => ({
+            ...m,
+            ...(typeof m.spokenCue === "string" && m.spokenCue.trim()
+              ? { spokenCue: sanitizeDisplayNarration(m.spokenCue.trim()) }
+              : {}),
+          }))
       : [];
     if (existingStages.length >= 2) {
       cleanVisual = {
         morphStages: existingStages.slice(0, 5),
         ...(rawVisual.stepQuizMode ? { stepQuizMode: true } : {}),
       };
-    } else if (existingStages.length === 1 && secExpr && secExpr !== String(existingStages[0].expr)) {
+    } else if (existingStages.length === 1 && secExpr && secExpr !== String(existingStages[0].expr || "")) {
       cleanVisual = {
         morphStages: [
           existingStages[0],
@@ -755,6 +849,9 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
             expr: String(st.expr || "").trim(),
             propertyLabel: String(st.propertyLabel || st.note || "").trim(),
             note: String(st.note || "").trim(),
+            ...(typeof st.spokenCue === "string" && st.spokenCue.trim()
+              ? { spokenCue: sanitizeDisplayNarration(st.spokenCue.trim()) }
+              : {}),
             accentPart: String(st.accentPart || "").trim(),
             crossOutPart: String(st.crossOutPart || "").trim(),
             isFinalAnswer: Boolean(st.isFinalAnswer) || stIdx === arr.length - 1,
@@ -773,6 +870,7 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
           expr: st.expr,
           propertyLabel: st.note,
           note: st.note,
+          ...(st.spokenCue ? { spokenCue: st.spokenCue } : {}),
           accentPart: "",
           crossOutPart: "",
           isFinalAnswer: stIdx === arr.length - 1,
@@ -1258,17 +1356,18 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
       layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
       cleanVisual = undefined;
     } else {
+      const calibratedDiag = calibrateAnimatedDiagramBounds({
+        showGrid: rawDiag.showGrid !== false,
+        showAxes: rawDiag.showAxes !== false,
+        xMin,
+        xMax,
+        yMin,
+        yMax,
+        functions: rawFns.slice(0, 4) as unknown as AnimatedDiagramData["functions"],
+        elements: rawEls.slice(0, 10) as unknown as AnimatedDiagramData["elements"],
+      });
       cleanVisual = {
-        animatedDiagram: {
-          showGrid: rawDiag.showGrid !== false,
-          showAxes: rawDiag.showAxes !== false,
-          xMin,
-          xMax,
-          yMin,
-          yMax,
-          functions: rawFns.slice(0, 4),
-          elements: rawEls.slice(0, 10),
-        },
+        animatedDiagram: calibratedDiag,
       };
     }
   } else if (layout === "geometry_angles") {
@@ -1446,7 +1545,8 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
   const longDivCount = Array.isArray(longDivObj?.steps) ? longDivObj.steps.length : 0;
   const seqObj = cleanVisual?.sequencePattern as { terms?: unknown[] } | undefined;
   const seqCount = Array.isArray(seqObj?.terms) ? seqObj.terms.length : 0;
-  const wordCount = String(s.narration || "").split(/\s+/).filter(Boolean).length;
+  const cleanNarration = sanitizeDisplayNarration(String(s.narration || ""));
+  const wordCount = cleanNarration.split(/\s+/).filter(Boolean).length;
   const baseDur = Math.max(2.8, Math.min(16, wordCount * 0.45 + 1.1));
   const durationSec =
     layout === "long_division" && longDivCount >= 1
@@ -1482,7 +1582,7 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
     accentPart: String(s.accentPart || ""),
     crossOutPart: String(s.crossOutPart || ""),
     badgeText: String(s.badgeText || ""),
-    narration: String(s.narration || ""),
+    narration: cleanNarration,
     steps: normalizedSteps,
     stripItems: Array.isArray(s.stripItems)
       ? s.stripItems.slice(0, 8).map((it: Record<string, unknown>) => ({
@@ -1542,6 +1642,54 @@ export function splitTextForTtsChunks(text: string, maxChunkLen = 420): string[]
   }
   if (current) chunks.push(current);
   return chunks;
+}
+
+/**
+ * Cleans raw LaTeX delimiters/commands from display narration & .srt captions
+ * while preserving natural readable Arabic phrasing.
+ */
+export function sanitizeDisplayNarration(text: string): string {
+  if (!text) return "";
+  let s = text
+    .replace(/\$/g, " ")
+    .replace(/\\left|\\right/g, " ")
+    .replace(/\\text\s*\{([^{}]*)\}/g, " $1 ")
+    .replace(/\\lim_\{([^{}]+)\}|lim_\{([^{}]+)\}/g, (_, a, b) => ` نهاية عندما ${a || b} `)
+    .replace(/\\lim\b/g, " نهاية ")
+    .replace(/\\frac\s*\{d\}\s*\{d([a-zA-Z])\}/g, " مشتقة بالنسبة إلى $1 ")
+    .replace(/\\frac\s*\{d([a-zA-Z])\}\s*\{d([a-zA-Z])\}/g, " مشتقة $1 بالنسبة إلى $2 ");
+
+  for (let pass = 0; pass < 2; pass++) {
+    const next = s.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, " ($1 على $2) ");
+    if (next === s) break;
+    s = next;
+  }
+
+  s = s
+    .replace(/\\sqrt(?:\[([^\]]+)\])?\s*\{([^{}]+)\}/g, (_, root, inner) =>
+      root ? ` الجذر رقم ${root} لـ ${inner} ` : ` الجذر التربيعي لـ ${inner} `
+    )
+    .replace(/\\to\b|\\rightarrow\b|->/g, " تقترب من ")
+    .replace(/\\neq\b/g, " ≠ ")
+    .replace(/\\approx\b/g, " ≈ ")
+    .replace(/\\le\b/g, " ≤ ")
+    .replace(/\\ge\b/g, " ≥ ")
+    .replace(/\\pm\b/g, " ± ")
+    .replace(/\\infty\b/g, " ∞ ")
+    .replace(/\\pi\b/g, " باي ")
+    .replace(/\\theta\b/g, " ثيتا ")
+    .replace(/\\Delta\b/g, " دلتا ")
+    .replace(/\\alpha\b/g, " ألفا ")
+    .replace(/\\beta\b/g, " بيتا ")
+    .replace(/\\times\b|\\cdot\b/g, " × ")
+    .replace(/\\div\b/g, " ÷ ")
+    .replace(/\\int\b/g, " تكامل ")
+    .replace(/\\sum\b/g, " مجموع ")
+    .replace(/\\(arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|log|ln|exp)\b/g, " $1 ")
+    .replace(/[{}]/g, " ")
+    .replace(/\\/g, " ");
+
+  return s.replace(/\s+/g, " ").trim();
 }
 
 export function normalizeNarrationForTts(text: string): string {
@@ -1628,7 +1776,27 @@ export function normalizeNarrationForTts(text: string): string {
         return spokenMap[fn] || ` ${fn} `;
       }
     )
-    .replace(/[{}()\\]/g, " ");
+    .replace(/[{}()\\]/g, " ")
+    // Pronounce isolated single Latin variables smoothly inside Arabic TTS narration
+    .replace(/(?:^|(?<=[\s،,:]))([xyzabcfghknuvtXYZABCFGHKNUVT])(?=$|[\s،,.؟!:])/g, (_, ch: string) => {
+      const letterMap: Record<string, string> = {
+        x: "إكس",
+        y: "واي",
+        z: "زد",
+        a: "إيه",
+        b: "بي",
+        c: "سي",
+        f: "إف",
+        g: "جي",
+        h: "إتش",
+        k: "كي",
+        n: "إن",
+        u: "يو",
+        v: "في",
+        t: "تي",
+      };
+      return letterMap[ch.toLowerCase()] || ch;
+    });
 
   return s.replace(/\s+/g, " ").trim();
 }
@@ -1839,6 +2007,30 @@ export function buildLessonPrompt(params: {
       `تنبيه إلزامي للحساب العمودي والجمع/الطرح/الضرب: استخدم تخطيط "vertical_arithmetic" مع visualData.verticalArithmetic ({ op: "add" | "sub" | "mul", operandA, operandB }) لإظهار الحمل والاستلاف والأعمدة رقم برقم بدقة.`
     );
   }
+  if (
+    resolvedDomain === "auto" &&
+    /تحليل|مقص|تربيعي|فرق\s*بين\s*مربعين|مربع\s*كامل/i.test(topic)
+  ) {
+    domainRules.push(
+      `توجيه الجبر والتحليل التلقائي: استخدم "quadratic_cross" لتحليل العبارات التربيعية، أو "term_breakdown" للفرق بين مربعين، مع تعزيز البرهان عبر "area_model" أو "live_solve".`
+    );
+  }
+  if (
+    resolvedDomain === "auto" &&
+    /مثلث|فيثاغورس|زوايا|توازي|قاطع|دائر[هة]/i.test(topic)
+  ) {
+    domainRules.push(
+      `توجيه الهندسة التلقائي: استخدم "geometry_angles" لزوايا المثلث/التوازي/الدائرة، و"right_triangle" لنظرية فيثاغورس والمثلث القائم.`
+    );
+  }
+  if (
+    resolvedDomain === "auto" &&
+    /متتالي|متسلسل|أشكال\s*فن|تقاطع|اتحاد/i.test(topic)
+  ) {
+    domainRules.push(
+      `توجيه المجموعات والمتتاليات التلقائي: استخدم "venn_sets" للمجموعات والتقاطع، و"sequence_pattern" لاكتشاف النمط في المتتاليات.`
+    );
+  }
 
   const approvedPlanSection = approvedPlan.trim()
     ? `\n📋 الخطة المعتمدة المتفق عليها مع المستخدم (التزم بها بدقة مشهداً بمشهد):\n${approvedPlan.trim()}\n`
@@ -1848,7 +2040,8 @@ export function buildLessonPrompt(params: {
 1. اقرأ المسألة أو الصورة التالية بتأنٍ، وحُلّها بالكامل في questionAnalysis وتحقّق من صحة كل عملية حسابية ومن الجواب النهائي.
 2. قفّل نطاق الشرائح على السؤال نفسه فقط — يُمنع إضافة أي درس جانبي أو قانون غير مرتبط أو مثال بأرقام مفبركة لا علاقة لها بالسؤال.
 3. تأكد أن كل تخطيط بصري تختاره يحتوي بيانات حقيقية مطابقة للسؤال داخل visualData.
-${resolvedDomain !== "auto" ? `4. القسم المختار من المستخدم: [${domainSpec.label}] — التزم بتخطيطاته المسموحة (${domainSpec.preferredLayouts.join("، ")}) وتجنّب التخطيطات الممنوعة (${domainSpec.forbiddenLayouts.join("، ")}).\n` : ""}
+4. لكل خطوة في liveSolveSteps أو morphStages أو steps املأ spokenCue بجملة صوتية عربية مختصرة تُطابق ما ينطقه المعلم أثناء ظهور تلك الخطوة لتتزامن الكتابة والحركة مع الصوت.
+${resolvedDomain !== "auto" ? `5. القسم المختار من المستخدم: [${domainSpec.label}] — التزم بتخطيطاته المسموحة (${domainSpec.preferredLayouts.join("، ")}) وتجنّب التخطيطات الممنوعة (${domainSpec.forbiddenLayouts.join("، ")}).\n` : ""}
 ${slideCountInstruction}
 ${imagePromptPart}
 ${approvedPlanSection}
@@ -1861,6 +2054,129 @@ ${accuracyRule ? `- ${accuracyRule}\n` : ""}${domainRules.map((r) => `- ${r}`).j
 - ${outroRule}
 - ${themeGuidance}
 تذكر: اكتب المعادلات برموز قياسية (x, y, c, 0-9) والتزم تماماً بسؤال المستخدم وأسلوب الفيديو المطلوب دون أي شطط أو خروج عن الموضوع.`;
+}
+
+export function buildLessonArchitectPrompt(params: {
+  topic: string;
+  hasImage: boolean;
+  isAutoSlideCount: boolean;
+  slideCount: number;
+  aspectRatio: string;
+  styleMode: string;
+  formatStyle: string;
+  includeVisualDiagrams: boolean;
+  includeChallengeOutro: boolean;
+  gradeLevel?: string;
+  accuracyMode?: string;
+  approvedPlan?: string;
+  mathDomain?: MathDomain | string;
+}): string {
+  const {
+    topic,
+    hasImage,
+    isAutoSlideCount,
+    slideCount,
+    styleMode,
+    formatStyle,
+    includeVisualDiagrams,
+    includeChallengeOutro,
+    gradeLevel = "general",
+    approvedPlan = "",
+    mathDomain = "auto",
+  } = params;
+  const resolvedDomain = resolveMathDomain(mathDomain);
+  const domainSpec = getMathDomainSpec(resolvedDomain);
+  const targetCount = isAutoSlideCount
+    ? "بين 7 و 15 مشهداً (بحسب ثراء الموضوع بحيث يغطي كل جزء مطلوب بعمق بدون حشو)"
+    : `${Math.max(3, Math.min(20, slideCount))} مشاهد بالضبط`;
+
+  return `🎯 المرحلة 1 من الإنتاج: [مهندس المنهج والسيناريو الرياضي]
+قبل إنتاج الشرائح التفصيلية، ضع الخطة الرياضية والبصرية الكاملة للدرس بدقة هندسية:
+1. حلّل المطلوب بدقة في questionAnalysis وتحقّق من صحة كل برهان وقانون وجواب نهائي.
+2. قسّم الدرس إلى ${targetCount} في plannedSlides بحيث يكون لكل مشهد هدف بصري ومنطقي واضح دون تكرار قالب واحد ممل:
+   - لا تضع 3 مشاهد متتالية من نفس التخطيط step_equation أبداً.
+   - استعمل أدوات الشرح التفاعلية المتخصصة كلما ناسب الموضوع:
+     (animated_diagram للمنحنيات والمماسات والتكامل، live_solve للاشتقاق والبرهان والخطوات، steps_list لجداول القوانين حتى 6 بنود، equation_morph لانتقال الحدود، quadratic_cross، term_breakdown، long_division، vertical_arithmetic، sticks_math، geometry_angles، right_triangle، venn_sets، sequence_pattern، fraction_circle، area_model، number_line).
+3. ${includeVisualDiagrams ? "فعّل الرسوم التوضيحية المناسبة للمسألة." : "ركّز على المعادلات والخطوات بدون رسوم هندسية."}
+4. ${includeChallengeOutro ? "اختم بمشهد challenge_outro يحتوي تحدياً للمشاهدين." : "اختم بخلاصة قوية أو radial_answer دون شريحة تحدٍ."}
+5. أسلوب الفيديو: ${formatStyle} | المرحلة: ${gradeLevel} | التنسيق البصري: ${styleMode}.
+${resolvedDomain !== "auto" ? `6. القسم المختار: [${domainSpec.label}] — التخطيطات المفضلة: (${domainSpec.preferredLayouts.join("، ")}) والممنوعة: (${domainSpec.forbiddenLayouts.join("، ")}).\n` : ""}${approvedPlan.trim() ? `خطة المستخدم المعتمدة:\n${approvedPlan.trim()}\n` : ""}${hasImage ? "اقرأ الصورة المرفقة بدقة واستخرج معطياتها في questionAnalysis." : `الموضوع:\n"${topic}"`}
+أعد كائن JSON يحتوي questionAnalysis و title و hashtags و description و visualDirection و plannedSlides فقط.`;
+}
+
+export function buildBatchSlidesPrompt(params: {
+  topic: string;
+  questionAnalysis: Record<string, unknown>;
+  plannedSlides: PlannedSlideOutline[];
+  batchStartIndex: number;
+  batchEndIndex: number;
+  previousSlidesSummary: string[];
+  aspectRatio: string;
+  styleMode: string;
+  formatStyle: string;
+  gradeLevel?: string;
+  accuracyMode?: string;
+  mathDomain?: MathDomain | string;
+}): string {
+  const {
+    topic,
+    questionAnalysis,
+    plannedSlides,
+    batchStartIndex,
+    batchEndIndex,
+    previousSlidesSummary,
+    aspectRatio,
+    styleMode,
+    formatStyle,
+    gradeLevel = "general",
+    accuracyMode = "standard",
+    mathDomain = "auto",
+  } = params;
+
+  const targetSlice = plannedSlides.slice(batchStartIndex, batchEndIndex + 1);
+  const resolvedDomain = resolveMathDomain(mathDomain);
+  const domainSpec = getMathDomainSpec(resolvedDomain);
+
+  return `🎬 المرحلة 2 من الإنتاج: [توليد دفعة المشاهد ${batchStartIndex + 1} إلى ${batchEndIndex + 1} من أصل ${plannedSlides.length}]
+الموضوع الأصلي: "${topic}"
+المرجع الرياضي المعتمد (questionAnalysis):
+${JSON.stringify(questionAnalysis)}
+
+خريطة المشاهد الكاملة للدرس (للحفاظ على الترابط ومنع التكرار):
+${plannedSlides.map((p) => `#${p.index + 1} [${p.layoutHint}] ${p.title}: ${p.mathTarget}`).join("\n")}
+
+${previousSlidesSummary.length > 0 ? `ملخص آخر المشاهد المُنتَجة للتواصل السلس دون تكرار:\n${previousSlidesSummary.join("\n")}\n` : ""}
+المطلوب توليد مصفوفة "slides" لهذه المشاهد الـ ${targetSlice.length} بالضبط:
+${JSON.stringify(targetSlice)}
+
+قواعد صارمة لهذه الدفعة:
+1. التزم بأرقام ومعادلات questionAnalysis وبالترتيب الدقيق للمشاهد المطلوبة (${targetSlice.map((p) => `#${p.index + 1}`).join("، ")}).
+2. عبّئ visualData بالكامل بما يتناسب مع layout كل شريحة (مثلاً liveSolveQuestion + liveSolveSteps للحل المباشر، animatedDiagram للمنحنيات والمماس مع xMin/xMax/yMin/yMax مناسبة، steps في steps_list، إلخ).
+3. أضف حقل spokenCue لكل خطوة داخل liveSolveSteps و morphStages و steps لتزامن الكتابة والحركة مع الصوت.
+4. حقل narration بالعربية المنطوقة السلسة فقط بدون علامات $ أو أوامر لاتكس بشرطة مائلة (مثل \\frac أو \\lim)، وبنبرة أستاذ حيوية (${formatStyle}، المرحلة: ${gradeLevel}، المقاس: ${aspectRatio}، وضع التباين: ${styleMode}).
+5. ${accuracyMode === "deep" ? "تحقق من كل اشتقاق وعلامة وتعويض في كل سطر قبل كتابته." : "حافظ على الدقة الرياضية الكاملة."}
+${resolvedDomain !== "auto" ? `6. التزم بالقسم المقفل [${domainSpec.label}] وتجنّب تماماً (${domainSpec.forbiddenLayouts.join("، ")}).\n` : ""}أعد كائن JSON يحتوي { "slides": [...] } بعدد ${targetSlice.length} شرائح بالضبط.`;
+}
+
+export function buildRepairSlidePrompt(params: {
+  topic: string;
+  questionAnalysis?: Record<string, unknown>;
+  slide: Record<string, unknown>;
+  issues: string[];
+}): string {
+  return `🛠️ مهمة إصلاح شريحة رياضيات بها خطأ منطقي أو بنيوي:
+الموضوع الأصلي: "${params.topic}"
+${params.questionAnalysis ? `المرجع الرياضي المحقق:\n${JSON.stringify(params.questionAnalysis)}\n` : ""}
+الأخطاء المكتشفة في هذه الشريحة:
+${params.issues.map((msg, i) => `${i + 1}. ${msg}`).join("\n")}
+
+بيانات الشريحة الحالية (JSON):
+${JSON.stringify(params.slide)}
+
+المطلوب:
+- أصلح جميع الأخطاء الرياضية أو أخطاء الأقواس أو نقص بيانات visualData أو تطابق المعادلة مع الحفاظ على دور الشريحة في الدرس.
+- تأكد أن narration عربية منطوقة نظيفة بدون $ أو \\، وأن كل معادلة في mainExpression و steps/liveSolveSteps صحيحة 100%.
+- أعد كائن JSON بالصيغة { "slide": { ... } } فقط.`;
 }
 
 export interface ImproveSlideLessonContext {

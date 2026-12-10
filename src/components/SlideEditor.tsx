@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  CheckCircle2,
   ChevronDown,
   CopyPlus,
   Crosshair,
@@ -57,6 +58,7 @@ import type {
   MorphMotionType,
   MorphStage,
   QuadraticCrossMode,
+  QuestionAnalysisSummary,
   SlideCallout,
   SlideLayout,
   SlideTheme,
@@ -107,6 +109,7 @@ interface SlideEditorProps {
   onBalancePacing?: () => void;
   onExtendLesson?: (extraCount: number) => void;
   isExtendingLesson?: boolean;
+  questionAnalysis?: QuestionAnalysisSummary;
 }
 
 const LAYOUT_OPTIONS: { value: SlideLayout; label: string }[] = [
@@ -188,8 +191,10 @@ export function SlideEditor({
   onBalancePacing,
   onExtendLesson,
   isExtendingLesson,
+  questionAnalysis,
 }: SlideEditorProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showQuestionAnalysis, setShowQuestionAnalysis] = useState(false);
   const [showCalloutEditor, setShowCalloutEditor] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
@@ -586,6 +591,67 @@ export function SlideEditor({
           </button>
         </div>
       </div>
+
+      {/* Collapsible Question Analysis & Math Verification Card */}
+      {questionAnalysis &&
+        (questionAnalysis.coreQuestion ||
+          questionAnalysis.exactFinalAnswer ||
+          questionAnalysis.solvedStepsCheck) && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
+            <button
+              type="button"
+              onClick={() => setShowQuestionAnalysis((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 text-right font-bold min-h-[28px]"
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span className="truncate">تحليل المسألة والتحقق الرياضي</span>
+                {questionAnalysis.mathDomain && (
+                  <span className="px-2 py-0.5 rounded-md bg-white border border-emerald-200 text-[10px] font-semibold text-emerald-800 shrink-0">
+                    {questionAnalysis.mathDomain}
+                  </span>
+                )}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-emerald-700 shrink-0 transition-transform ${
+                  showQuestionAnalysis ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+            {showQuestionAnalysis && (
+              <div className="mt-2 pt-2 border-t border-emerald-200/80 flex flex-col gap-1.5 text-[11px] leading-relaxed">
+                {questionAnalysis.coreQuestion && (
+                  <div>
+                    <span className="font-bold text-emerald-900">المسألة الجوهرية: </span>
+                    <span className="text-emerald-950">{questionAnalysis.coreQuestion}</span>
+                  </div>
+                )}
+                {questionAnalysis.exactFinalAnswer && (
+                  <div>
+                    <span className="font-bold text-emerald-900">الناتج النهائي المعتمد: </span>
+                    <span className="font-mono-num font-bold text-emerald-950" dir="auto">
+                      {questionAnalysis.exactFinalAnswer}
+                    </span>
+                  </div>
+                )}
+                {questionAnalysis.solvedStepsCheck && (
+                  <div>
+                    <span className="font-bold text-emerald-900">التحقق الرياضي: </span>
+                    <span className="text-emerald-900/90 whitespace-pre-line">
+                      {questionAnalysis.solvedStepsCheck}
+                    </span>
+                  </div>
+                )}
+                {questionAnalysis.strictScopeRule && (
+                  <div>
+                    <span className="font-bold text-emerald-900">نطاق الدرس: </span>
+                    <span className="text-emerald-900/90">{questionAnalysis.strictScopeRule}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Auto Math & Layout Validation Banner */}
       {(slideIssues.length > 0 || (onAutoFixAllSlides && hasAnyLessonFixable)) && (

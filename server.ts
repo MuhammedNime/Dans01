@@ -6,13 +6,18 @@ import { fileURLToPath } from "url";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import {
   ALLOWED_VOICES,
+  batchSlidesSchema,
+  buildBatchSlidesPrompt,
   buildImproveSlidePrompt,
+  buildLessonArchitectPrompt,
   buildLessonPrompt,
   buildPlanChatPrompt,
+  buildRepairSlidePrompt,
   type ImproveSlideLessonContext,
   isRotatableKeyErrorText,
   isTransientErrorText,
   LESSON_SYSTEM_INSTRUCTION,
+  lessonArchitectSchema,
   lessonResponseSchema,
   normalizeNarrationForTts,
   normalizeSlidePayload,
@@ -20,12 +25,19 @@ import {
   parseApiKeyList,
   PLAN_CHAT_SYSTEM_INSTRUCTION,
   planChatResponseSchema,
+  type PlannedSlideOutline,
+  repairSlideSchema,
   slideItemSchema,
   splitTextForTtsChunks,
 } from "./src/engine/lessonSchema.ts";
-import { autoFixAllSlides, autoFixSlide } from "./src/engine/mathValidator.ts";
-import { enforceLessonDomainGuardrails, resolveMathDomain } from "./src/engine/mathDomains.ts";
-import type { MathSlide, QuotaCategoryId, QuotaRole } from "./src/types.ts";
+import { autoFixAllSlides, autoFixSlide, getSlideErrorMessages } from "./src/engine/mathValidator.ts";
+import {
+  diversifyConsecutiveLayouts,
+  enforceLessonDomainGuardrails,
+  inferMathDomainFromTopic,
+  resolveMathDomain,
+} from "./src/engine/mathDomains.ts";
+import type { MathSlide, QuestionAnalysisSummary, QuotaCategoryId, QuotaRole } from "./src/types.ts";
 import { quotaTracker } from "./serverQuota.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -283,6 +295,26 @@ async function startServer() {
   });
 
   app.post("/api/generate-lesson", async (req, res) => {
+    const streamProgress = Boolean(req.body?.streamProgress);
+    const reqAbortController = new AbortController();
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        reqAbortController.abort();
+      }
+    });
+
+    const emitStream = (payload: Record<string, unknown>) => {
+      if (!streamProgress || res.writableEnded || reqAbortController.signal.aborted) return;
+      try {
+        res.write(`${JSON.stringify(payload)}\n`);
+      } catch {
+        // ignore write after close
+      }
+    };
+    const emitProgress = (percent: number, stage: string) => {
+      emitStream({ type: "progress", percent: Math.round(percent), stage });
+    };
+
     try {
       const topic = typeof req.body?.topic === "string" ? req.body.topic.trim() : "";
       const rawImageBase64 = typeof req.body?.imageBase64 === "string" ? req.body.imageBase64.trim() : "";
@@ -309,6 +341,8 @@ async function startServer() {
       const styleMode = typeof req.body?.styleMode === "string" ? req.body.styleMode : "alternating";
       const formatStyle = typeof req.body?.formatStyle === "string" ? req.body.formatStyle : "live_solve";
       const mathDomain = resolveMathDomain(typeof req.body?.mathDomain === "string" ? req.body.mathDomain : "auto");
+      const effectiveDomain =
+        mathDomain === "auto" && topic ? inferMathDomainFromTopic(topic) : mathDomain;
       const gradeLevel = typeof req.body?.gradeLevel === "string" ? req.body.gradeLevel : "general";
       const accuracyMode = req.body?.accuracyMode === "deep" ? "deep" : "standard";
       const includeVisualDiagrams = req.body?.includeVisualDiagrams !== false;
@@ -329,82 +363,96 @@ async function startServer() {
         });
       }
 
-      const prompt = buildLessonPrompt({
-        topic,
-        hasImage,
-        isAutoSlideCount,
-        slideCount,
-        aspectRatio,
-        styleMode,
-        formatStyle,
-        includeVisualDiagrams,
-        includeChallengeOutro,
-        gradeLevel,
-        accuracyMode,
-        approvedPlan,
-        mathDomain,
-      });
+      if (streamProgress) {
+        res.status(200);
+        res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("Connection", "keep-alive");
+        res.flushHeaders?.();
+      }
 
-      const contentsPayload = hasImage
-        ? {
-            parts: [
-              { inlineData: { mimeType: rawImageMime, data: rawImageBase64 } },
-              { text: prompt },
-            ],
-          }
-        : prompt;
-
-      const isLargeLesson = isAutoSlideCount || slideCount > 15;
+      const isComprehensiveTopic =
+        /من\s*(?:ال)?تعريف|من\s*الصفر|كل\s*(?:ال)?دوال|جميع\s*(?:ال)?قواعد|شامل|متكامل|حتى\s*الاحتراف|للاحتراف/i.test(
+          topic
+        );
       const isDeep = accuracyMode === "deep";
-      const primaryTimeoutMs = isLargeLesson ? 85000 : isDeep ? 68000 : hasImage ? 50000 : 45000;
-      const fallbackTimeoutMs = isLargeLesson ? 75000 : 48000;
+      const useTwoStage =
+        isAutoSlideCount ||
+        slideCount > 10 ||
+        isComprehensiveTopic ||
+        (isDeep && slideCount >= 8);
 
       const lessonCategory: QuotaCategoryId = hasImage ? "visionLesson" : "videoLesson";
-      const invokeLessonModel = async (
-        model: string,
-        thinkingLevel: ThinkingLevel | null,
-        timeoutMs: number,
-        useSchema = true
-      ) =>
-        runWithServerKeyRotation(role, lessonCategory, async (apiKey, slotId) => {
+
+      const runStructuredJsonCall = async (callParams: {
+        promptText: string;
+        schema: Record<string, unknown>;
+        withImage: boolean;
+        model: string;
+        thinkingLevel: ThinkingLevel | null;
+        timeoutMs: number;
+        callRole: KeyRole;
+        callCategory: QuotaCategoryId;
+        itemCountHint?: number;
+      }): Promise<Record<string, unknown>> =>
+        runWithServerKeyRotation(callParams.callRole, callParams.callCategory, async (apiKey, slotId) => {
+          if (reqAbortController.signal.aborted) {
+            throw new Error("REQUEST_ABORTED");
+          }
           const startedAt = Date.now();
           const ai = createServerAiClient(apiKey);
+          const contentsPayload =
+            callParams.withImage && hasImage
+              ? {
+                  parts: [
+                    { inlineData: { mimeType: rawImageMime, data: rawImageBase64 } },
+                    { text: callParams.promptText },
+                  ],
+                }
+              : callParams.promptText;
+
           const executeCall = async (withSchema: boolean) => {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            const onOuterAbort = () => controller.abort();
+            reqAbortController.signal.addEventListener("abort", onOuterAbort, { once: true });
+            const timer = setTimeout(() => controller.abort(), callParams.timeoutMs);
             try {
               const callPromise = ai.models.generateContent({
-                model,
+                model: callParams.model,
                 contents: contentsPayload,
                 config: {
                   abortSignal: controller.signal,
                   systemInstruction: LESSON_SYSTEM_INSTRUCTION,
                   responseMimeType: "application/json",
-                  ...(withSchema ? { responseSchema: lessonResponseSchema as Record<string, unknown> } : {}),
-                  ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+                  ...(withSchema ? { responseSchema: callParams.schema } : {}),
+                  ...(callParams.thinkingLevel ? { thinkingConfig: { thinkingLevel: callParams.thinkingLevel } } : {}),
                 },
               });
               const timeoutPromise = new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), timeoutMs)
+                setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), callParams.timeoutMs)
               );
               return await Promise.race([callPromise, timeoutPromise]);
             } catch (err) {
+              if (reqAbortController.signal.aborted) {
+                throw new Error("REQUEST_ABORTED");
+              }
               if (controller.signal.aborted) {
                 throw new Error("DEADLINE_EXCEEDED: Model request timed out");
               }
               throw err;
             } finally {
               clearTimeout(timer);
+              reqAbortController.signal.removeEventListener("abort", onOuterAbort);
             }
           };
 
           try {
             let response;
             try {
-              response = await executeCall(useSchema);
+              response = await executeCall(true);
             } catch (schemaErr) {
               const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
-              if (useSchema && (sm.includes("400") || sm.includes("INVALID_ARGUMENT"))) {
+              if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
                 response = await executeCall(false);
               } else {
                 throw schemaErr;
@@ -412,72 +460,336 @@ async function startServer() {
             }
             const rawText = (response.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
             if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-            const parsed = JSON.parse(rawText);
-            const rawSlides = Array.isArray(parsed)
-              ? parsed
-              : Array.isArray(parsed?.slides)
-                ? parsed.slides
-                : [];
-            if (rawSlides.length === 0) throw new Error("EMPTY_SLIDES_ARRAY");
+            const parsed = JSON.parse(rawText) as Record<string, unknown>;
             quotaTracker.recordSuccess({
-              category: lessonCategory,
-              role,
+              category: callParams.callCategory,
+              role: callParams.callRole,
               slotId,
-              model,
+              model: callParams.model,
               promptTokens: response.usageMetadata?.promptTokenCount,
               outputTokens: response.usageMetadata?.candidatesTokenCount,
-              itemsGenerated: rawSlides.length,
+              itemsGenerated: callParams.itemCountHint ?? 1,
             });
-            console.log(`[generate-lesson] ${model} succeeded in ${Date.now() - startedAt}ms (${rawSlides.length} slides)`);
-            return { parsed, rawSlides };
+            console.log(`[generate-lesson] ${callParams.model} succeeded in ${Date.now() - startedAt}ms`);
+            return parsed;
           } catch (err) {
             const errMsg = err instanceof Error ? err.message : String(err);
-            console.error(`[generate-lesson] ${model} failed in ${Date.now() - startedAt}ms:`, errMsg);
+            console.error(`[generate-lesson] ${callParams.model} failed in ${Date.now() - startedAt}ms:`, errMsg);
             throw err;
           }
         });
 
-      let generated: { parsed: Record<string, unknown>; rawSlides: Record<string, unknown>[] };
-      try {
-        generated = await invokeLessonModel(
-          "gemini-4-hydrogen",
-          isDeep ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
-          primaryTimeoutMs,
-          true
-        );
-      } catch (primaryErr) {
-        const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-        const canFallback =
-          isTransientErrorText(msg) ||
-          msg.includes("EMPTY_MODEL_RESPONSE") ||
-          msg.includes("EMPTY_SLIDES_ARRAY");
-        if (!canFallback) {
-          throw primaryErr;
+      const runWithModelLadder = async (callParams: {
+        promptText: string;
+        schema: Record<string, unknown>;
+        withImage: boolean;
+        primaryTimeoutMs: number;
+        callRole?: KeyRole;
+        callCategory?: QuotaCategoryId;
+        itemCountHint?: number;
+      }): Promise<Record<string, unknown>> => {
+        const callRole = callParams.callRole ?? role;
+        const callCategory = callParams.callCategory ?? lessonCategory;
+        const firstThinking = isDeep ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
+        try {
+          return await runStructuredJsonCall({
+            ...callParams,
+            callRole,
+            callCategory,
+            model: "gemini-4-hydrogen",
+            thinkingLevel: firstThinking,
+            timeoutMs: callParams.primaryTimeoutMs,
+          });
+        } catch (err1) {
+          const msg1 = err1 instanceof Error ? err1.message : String(err1);
+          if (reqAbortController.signal.aborted || msg1.includes("REQUEST_ABORTED")) throw err1;
+          const shouldRetryLow =
+            isTransientErrorText(msg1) || msg1.includes("EMPTY_MODEL_RESPONSE");
+          if (!shouldRetryLow) throw err1;
+
+          // Step 2: retry flagship at LOW thinking before dropping to flash-lite
+          if (firstThinking === ThinkingLevel.MEDIUM) {
+            try {
+              return await runStructuredJsonCall({
+                ...callParams,
+                callRole,
+                callCategory,
+                model: "gemini-4-hydrogen",
+                thinkingLevel: ThinkingLevel.LOW,
+                timeoutMs: Math.min(callParams.primaryTimeoutMs, 48000),
+              });
+            } catch (err2) {
+              const msg2 = err2 instanceof Error ? err2.message : String(err2);
+              if (reqAbortController.signal.aborted || msg2.includes("REQUEST_ABORTED")) throw err2;
+              if (!isTransientErrorText(msg2) && !msg2.includes("EMPTY_MODEL_RESPONSE")) {
+                throw err2;
+              }
+            }
+          }
+
+          return await runStructuredJsonCall({
+            ...callParams,
+            callRole,
+            callCategory,
+            model: "gemini-3.5-flash-lite",
+            thinkingLevel: null,
+            timeoutMs: Math.min(60000, callParams.primaryTimeoutMs),
+          });
         }
-        generated = await invokeLessonModel("gemini-3.1-flash-lite", null, fallbackTimeoutMs, true);
+      };
+
+      const sanitizeQuestionAnalysis = (raw: unknown): QuestionAnalysisSummary | undefined => {
+        if (!raw || typeof raw !== "object") return undefined;
+        const r = raw as Record<string, unknown>;
+        const coreQuestion = String(r.coreQuestion || "").trim();
+        const exactFinalAnswer = String(r.exactFinalAnswer || "").trim();
+        if (!coreQuestion && !exactFinalAnswer) return undefined;
+        return {
+          coreQuestion,
+          mathDomain: String(r.mathDomain || "").trim(),
+          solvedStepsCheck: String(r.solvedStepsCheck || "").trim(),
+          exactFinalAnswer,
+          ...(typeof r.strictScopeRule === "string" && r.strictScopeRule.trim()
+            ? { strictScopeRule: r.strictScopeRule.trim() }
+            : {}),
+        };
+      };
+
+      let parsedMeta: Record<string, unknown> = {};
+      let rawSlides: Record<string, unknown>[] = [];
+      let rawQuestionAnalysis: Record<string, unknown> | undefined;
+
+      if (useTwoStage) {
+        emitProgress(10, "تحليل المسألة وتخطيط المنهج البيداغوجي...");
+        try {
+          const architectPrompt = buildLessonArchitectPrompt({
+            topic,
+            hasImage,
+            isAutoSlideCount,
+            slideCount,
+            aspectRatio,
+            styleMode,
+            formatStyle,
+            includeVisualDiagrams,
+            includeChallengeOutro,
+            gradeLevel,
+            accuracyMode,
+            approvedPlan,
+            mathDomain: effectiveDomain,
+          });
+          const arch = await runWithModelLadder({
+            promptText: architectPrompt,
+            schema: lessonArchitectSchema as Record<string, unknown>,
+            withImage: hasImage,
+            primaryTimeoutMs: hasImage ? 48000 : 42000,
+            itemCountHint: 1,
+          });
+
+          const planned = Array.isArray(arch.plannedSlides)
+            ? (arch.plannedSlides as PlannedSlideOutline[]).filter(
+                (p) => Boolean(p && typeof p === "object" && (p.title || p.mathTarget))
+              )
+            : [];
+
+          if (planned.length >= 3) {
+            parsedMeta = arch;
+            rawQuestionAnalysis =
+              arch.questionAnalysis && typeof arch.questionAnalysis === "object"
+                ? (arch.questionAnalysis as Record<string, unknown>)
+                : { coreQuestion: topic };
+
+            const batchSize = isDeep ? 5 : 6;
+            const totalBatches = Math.ceil(planned.length / batchSize);
+            const previousSummary: string[] = [];
+
+            for (let bIdx = 0; bIdx < totalBatches; bIdx++) {
+              const startIdx = bIdx * batchSize;
+              const endIdx = Math.min(planned.length - 1, startIdx + batchSize - 1);
+              const pct = 28 + ((bIdx + 0.5) / totalBatches) * 48;
+              emitProgress(pct, `توليد المشاهد ${startIdx + 1} إلى ${endIdx + 1} من ${planned.length}...`);
+
+              const batchPrompt = buildBatchSlidesPrompt({
+                topic: topic || String(rawQuestionAnalysis.coreQuestion || "حل المسألة"),
+                questionAnalysis: rawQuestionAnalysis,
+                plannedSlides: planned,
+                batchStartIndex: startIdx,
+                batchEndIndex: endIdx,
+                previousSlidesSummary: previousSummary.slice(-3),
+                aspectRatio,
+                styleMode,
+                formatStyle,
+                gradeLevel,
+                accuracyMode,
+                mathDomain: effectiveDomain,
+              });
+
+              const batchRes = await runWithModelLadder({
+                promptText: batchPrompt,
+                schema: batchSlidesSchema as Record<string, unknown>,
+                withImage: hasImage && bIdx === 0,
+                primaryTimeoutMs: 52000,
+                callRole: bIdx === 0 ? role : "ai",
+                callCategory: bIdx === 0 ? lessonCategory : "videoLesson",
+                itemCountHint: endIdx - startIdx + 1,
+              });
+
+              const batchArr = Array.isArray(batchRes.slides)
+                ? (batchRes.slides as Record<string, unknown>[])
+                : [];
+              rawSlides.push(...batchArr);
+
+              for (const bs of batchArr) {
+                const line = `[${String(bs.layout || "step_equation")}] ${String(bs.title || "")} (${String(bs.mainExpression || "")})`;
+                previousSummary.push(line);
+              }
+            }
+          }
+        } catch (twoStageErr) {
+          const msg = twoStageErr instanceof Error ? twoStageErr.message : String(twoStageErr);
+          if (reqAbortController.signal.aborted || msg.includes("REQUEST_ABORTED")) {
+            throw twoStageErr;
+          }
+          console.warn("[generate-lesson] Two-stage batching fell back to single-shot:", msg);
+          rawSlides = [];
+        }
       }
 
-      const { parsed, rawSlides } = generated;
+      // Single-shot path (used for concise 3..8 lessons or as safe fallback if 2-stage returned 0 slides)
+      if (rawSlides.length === 0) {
+        emitProgress(26, "توليد مشاهد الدرس وحل المسألة بدقة...");
+        const prompt = buildLessonPrompt({
+          topic,
+          hasImage,
+          isAutoSlideCount,
+          slideCount,
+          aspectRatio,
+          styleMode,
+          formatStyle,
+          includeVisualDiagrams,
+          includeChallengeOutro,
+          gradeLevel,
+          accuracyMode,
+          approvedPlan,
+          mathDomain: effectiveDomain,
+        });
+        const isLargeLesson = isAutoSlideCount || slideCount > 15;
+        const primaryTimeoutMs = isLargeLesson ? 85000 : isDeep ? 68000 : hasImage ? 50000 : 45000;
+        const single = await runWithModelLadder({
+          promptText: prompt,
+          schema: lessonResponseSchema as Record<string, unknown>,
+          withImage: hasImage,
+          primaryTimeoutMs,
+          itemCountHint: slideCount || 10,
+        });
+        parsedMeta = single;
+        rawQuestionAnalysis =
+          single.questionAnalysis && typeof single.questionAnalysis === "object"
+            ? (single.questionAnalysis as Record<string, unknown>)
+            : undefined;
+        rawSlides = Array.isArray(single.slides)
+          ? (single.slides as Record<string, unknown>[])
+          : [];
+      }
+
+      if (rawSlides.length === 0) {
+        if (streamProgress) {
+          emitStream({ type: "error", error: "لم يُرجع النموذج أي مشاهد صالحة. يرجى المحاولة مجدداً." });
+          return res.end();
+        }
+        return res.status(502).json({ error: "لم يُرجع النموذج أي مشاهد صالحة. يرجى المحاولة مجدداً." });
+      }
+
+      emitProgress(82, "معايرة الرسوم البيانية والتحقق الرياضي...");
       const normalizedSlides = rawSlides
         .map((s: Record<string, unknown>, idx: number) => normalizeSlidePayload(s, idx))
         .filter((s) => Boolean(s.title || s.mainExpression || s.narration || s.steps.length > 0));
       const fixedSlides = autoFixAllSlides(normalizedSlides as unknown as MathSlide[]);
-      const slides = enforceLessonDomainGuardrails(fixedSlides, mathDomain);
+      const guardrailedSlides = enforceLessonDomainGuardrails(fixedSlides, mathDomain);
+      let slides = diversifyConsecutiveLayouts(guardrailedSlides);
 
-      if (slides.length === 0) {
-        return res.status(502).json({ error: "لم يُرجع النموذج أي مشاهد صالحة. يرجى المحاولة مجدداً." });
+      // Targeted auto-repair loop for slides failing mathematical/structural validation
+      const flaggedIndices: number[] = [];
+      slides.forEach((sl, idx) => {
+        if (getSlideErrorMessages(sl).length > 0) {
+          flaggedIndices.push(idx);
+        }
+      });
+
+      if (flaggedIndices.length > 0 && !reqAbortController.signal.aborted) {
+        const repairTargets = flaggedIndices.slice(0, 4);
+        emitProgress(90, `مراجعة وتصحيح ${repairTargets.length} مشهد لضمان الدقة الرياضية...`);
+        for (const rIdx of repairTargets) {
+          if (reqAbortController.signal.aborted) break;
+          const targetSlide = slides[rIdx];
+          const errMsgs = getSlideErrorMessages(targetSlide);
+          if (errMsgs.length === 0) continue;
+          try {
+            const repairPrompt = buildRepairSlidePrompt({
+              topic: topic || String(parsedMeta.title || "حل المسألة"),
+              questionAnalysis: rawQuestionAnalysis,
+              slide: targetSlide as unknown as Record<string, unknown>,
+              issues: errMsgs,
+            });
+            const repairedWrap = await runWithModelLadder({
+              promptText: repairPrompt,
+              schema: repairSlideSchema as Record<string, unknown>,
+              withImage: false,
+              primaryTimeoutMs: 28000,
+              callRole: "ai",
+              callCategory: "videoLesson",
+              itemCountHint: 1,
+            });
+            const repairedObj =
+              repairedWrap.slide && typeof repairedWrap.slide === "object"
+                ? (repairedWrap.slide as Record<string, unknown>)
+                : repairedWrap;
+            const normRepaired = normalizeSlidePayload(repairedObj, rIdx, targetSlide.id);
+            const autoRepaired = autoFixSlide(normRepaired as unknown as MathSlide);
+            const checked = enforceLessonDomainGuardrails([autoRepaired], mathDomain)[0];
+            if (checked && getSlideErrorMessages(checked).length <= errMsgs.length) {
+              slides[rIdx] = checked;
+            }
+          } catch (repairErr) {
+            console.warn(`[generate-lesson] auto-repair skipped slide ${rIdx}:`, repairErr);
+          }
+        }
       }
 
-      return res.json({
-        title: String(parsed.title || topic || "حل المسألة"),
-        hashtags: String(parsed.hashtags || "#رياضيات #تعليم #maths #shorts"),
-        description: String(parsed.description || ""),
+      emitProgress(98, "اللمسات النهائية للدرس...");
+      const finalPayload = {
+        title: String(parsedMeta.title || topic || "حل المسألة"),
+        hashtags: String(parsedMeta.hashtags || "#رياضيات #تعليم #maths #shorts"),
+        description: String(parsedMeta.description || ""),
         slides,
-        visualDirection: normalizeVisualDirection(parsed.visualDirection),
-      });
+        visualDirection: normalizeVisualDirection(parsedMeta.visualDirection),
+        questionAnalysis: sanitizeQuestionAnalysis(rawQuestionAnalysis),
+      };
+
+      if (streamProgress) {
+        emitStream({ type: "result", data: finalPayload });
+        return res.end();
+      }
+      return res.json(finalPayload);
     } catch (err) {
+      if (reqAbortController.signal.aborted) {
+        if (streamProgress && !res.writableEnded) {
+          emitStream({ type: "error", error: "تم إلغاء التوليد." });
+          return res.end();
+        }
+        return res.status(499).json({ error: "تم إلغاء التوليد." });
+      }
       const info = getErrorInfo(err);
-      return res.status(info.status).json({ error: info.message, ...(info.retryAfterSec ? { retryAfterSec: info.retryAfterSec } : {}) });
+      if (streamProgress && res.headersSent) {
+        emitStream({
+          type: "error",
+          error: info.message,
+          ...(info.retryAfterSec ? { retryAfterSec: info.retryAfterSec } : {}),
+        });
+        return res.end();
+      }
+      return res
+        .status(info.status)
+        .json({ error: info.message, ...(info.retryAfterSec ? { retryAfterSec: info.retryAfterSec } : {}) });
     }
   });
 
@@ -571,7 +883,7 @@ async function startServer() {
         const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
         const canFallback = isTransientErrorText(msg) || msg.includes("EMPTY_MODEL_RESPONSE");
         if (!canFallback) throw primaryErr;
-        improvedRaw = await invokeImprove("gemini-3.1-flash-lite", null, 30000);
+        improvedRaw = await invokeImprove("gemini-3.5-flash-lite", null, 30000);
       }
 
       const normalized = normalizeSlidePayload(
@@ -708,7 +1020,7 @@ async function startServer() {
         const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
         const canFallback = isTransientErrorText(msg) || msg.includes("EMPTY_MODEL_RESPONSE");
         if (!canFallback) throw primaryErr;
-        parsed = await invokePlanChat("gemini-3.1-flash-lite", null, 30000);
+        parsed = await invokePlanChat("gemini-3.5-flash-lite", null, 30000);
       }
 
       return res.json({

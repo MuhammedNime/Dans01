@@ -433,3 +433,155 @@ export function enforceLessonDomainGuardrails(
     };
   });
 }
+
+/**
+ * Deterministic sub-domain classifier for smart auto-routing and UI domain hints.
+ */
+export function inferMathDomainFromTopic(topicRaw: string): MathDomain {
+  const topic = (topicRaw || "").trim();
+  if (!topic) return "auto";
+
+  // 1. Sticks & Japanese visual mental math
+  if (
+    /عصي|عصا|الضرب\s*الياباني|الطريق[هة]\s*الياباني[هة]|خطوط\s*متقاطع[هة]|حيل[هة]?\s*ذهني|حساب\s*ذهن|الضرب\s*في\s*11|sticks/i.test(
+      topic
+    )
+  ) {
+    return "sticks_mental";
+  }
+
+  // 2. Long division
+  if (
+    /قسم[هة]\s*طويل[هة]|خوارزمي[هة]\s*(?:ال)?كرسي|المقسوم|القاسم|long\s*division|\d+\s*÷\s*\d+/i.test(
+      topic
+    )
+  ) {
+    return "division_long";
+  }
+
+  // 3. Calculus / Functions / Graphing / Derivatives / Integrals / Limits
+  if (
+    /اشتقاق|مشتق|تفاضل|تكامل|مماس|نهاي[هة]|رسم\s*بيان|تمثيل\s*بيان|منحن[ىي]|دوال|دال[هة]|متجه|لوغاريتم|أسي[هة]|derivative|integral|calculus|\\lim|f\(x\)|y\s*=/i.test(
+      topic
+    )
+  ) {
+    return "functions_calculus";
+  }
+
+  // 4. Vertical arithmetic
+  if (
+    /عمود[يى]|بالحمل|الاستلاف|إعاد[هة]\s*التجميع|طرح\s*مع\s*الأصفار|جمع\s*وطرح|جمع\s*بسيط|طرح\s*بسيط|ضرب\s*عمود/i.test(
+      topic
+    ) ||
+    (/^\s*\d{2,}\s*[+\-−×*]\s*\d{2,}\s*$/.test(topic) && !/[xXyYzZسصع]/.test(topic))
+  ) {
+    return "arithmetic_vertical";
+  }
+
+  // 5. Sets, Venn, Probability & Sequences
+  if (
+    /متتالي|متسلسل|حدود\s*المتتالي|اكتشف\s*النمط|الرقم\s*الناقص|أشكال\s*فن|تقاطع|اتحاد|احتمال|مجموعات|venn|sequence/i.test(
+      topic
+    )
+  ) {
+    return "sets_sequences";
+  }
+
+  // 6. Geometry & Trigonometry
+  if (
+    /فيثاغورس|مثلث|زوايا|زاوي[هة]|توازي|متوازي|قاطع|دائر[هة]|محيط|نصف\s*قطر|وتر|مقابل|مجاور|دائر[هة]\s*الوحدة|مضلع|هندس|sin|cos|tan|°/i.test(
+      topic
+    )
+  ) {
+    return "geometry_trig";
+  }
+
+  // 7. Fractions, Percentages & Ratios
+  if (
+    /كسر|كسور|نسب[هة]\s*مئوي|المئوي|توحيد\s*المقام|فراش[هة]|بسط\s*ومقام|نسبة|تناسب|\d+\s*\/\s*\d+|\d+\s*%/i.test(
+      topic
+    )
+  ) {
+    return "fractions_ratios";
+  }
+
+  // 8. Algebra, Equations, Factoring & Inequalities
+  if (
+    /معادل[هة]|متباين[هة]|تحليل|مقص|تربيعي|فرق\s*بين\s*مربعين|مربع\s*كامل|فك\s*الأقواس|أسس|جذر|جذور|جبر|مجهول|[a-zA-Zسصع]\s*[\^²³=]|[=<>≤≥]/i.test(
+      topic
+    )
+  ) {
+    return "algebra_equations";
+  }
+
+  return "auto";
+}
+
+/**
+ * Prevents monotonous 3+ consecutive `step_equation` or `steps_list` runs in the middle of a lesson
+ * when richer structural conversions are safely possible without losing data.
+ */
+export function diversifyConsecutiveLayouts(slides: MathSlide[]): MathSlide[] {
+  if (slides.length < 4) return slides;
+  const out = slides.map((s) => ({ ...s }));
+  let sameRun = 1;
+
+  for (let i = 1; i < out.length - 1; i++) {
+    const cur = out[i];
+    const prev = out[i - 1];
+    if (cur.layout === prev.layout) {
+      sameRun++;
+    } else {
+      sameRun = 1;
+    }
+
+    if (sameRun >= 3 && cur.layout === "step_equation") {
+      if (cur.steps && cur.steps.length >= 2) {
+        out[i] = {
+          ...cur,
+          layout: "live_solve",
+          visualData: {
+            ...(cur.visualData || {}),
+            liveSolveQuestion: cur.mainExpression || cur.title || "",
+            liveSolveSteps: cur.steps.map((st, idx, arr) => ({
+              expr: st.expr,
+              propertyLabel: st.note,
+              note: st.note,
+              spokenCue: st.spokenCue,
+              isFinalAnswer: idx === arr.length - 1,
+            })),
+          },
+        };
+        sameRun = 1;
+      } else if (cur.mainExpression && cur.secondaryExpression && cur.secondaryExpression !== cur.mainExpression) {
+        out[i] = {
+          ...cur,
+          layout: "equation_morph",
+          visualData: {
+            ...(cur.visualData || {}),
+            morphStages: [
+              {
+                expr: cur.mainExpression,
+                movingToken: cur.accentPart || "",
+                toToken: "",
+                motionType: "cross_equals",
+                note: cur.title || "نطبّق الخطوة",
+              },
+              {
+                expr: cur.secondaryExpression,
+                movingToken: "",
+                toToken: "",
+                motionType: "cancel_merge",
+                note: cur.badgeText || "النتيجة",
+              },
+            ],
+          },
+        };
+        sameRun = 1;
+      }
+    }
+  }
+
+  return out;
+}
+

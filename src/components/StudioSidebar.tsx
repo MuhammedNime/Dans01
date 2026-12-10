@@ -24,8 +24,12 @@ import {
   CARD_STYLE_OPTIONS,
   FONT_PRESET_OPTIONS,
   PROGRESS_STYLE_OPTIONS,
+  STAGE_MOTION_OPTIONS,
   TRANSITION_OPTIONS,
+  buildBrandPatchForPresentationPack,
   generateUniqueVisualLook,
+  stepPresentationStylePack,
+  type PresentationStyleCategory,
 } from "../engine/visualDirector";
 import { EXTRA_PRESETS } from "../presets";
 import type {
@@ -34,10 +38,12 @@ import type {
   NotationMode,
   ProgressBarStyle,
   SlideTransitionType,
+  StageMotionPreset,
   TemplateCategory,
   VoiceName,
 } from "../types";
 import { BrandLogoStudio } from "./BrandLogoStudio";
+import { PresentationStyleGallery } from "./PresentationStyleGallery";
 
 export type SidebarSection = "presets" | "saved" | "brand";
 type CategoryFilter = "all" | TemplateCategory;
@@ -516,6 +522,47 @@ export function StudioSidebar({
                 )}
               </div>
 
+              <PresentationStyleGallery
+                brand={project.brand}
+                compact
+                onSelectPack={(packId) => {
+                  const res = buildBrandPatchForPresentationPack(project.brand, packId);
+                  if (res) {
+                    onUpdateBrand(res.brandPatch);
+                    setLastLookSummary(res.pack.name);
+                  }
+                }}
+                onStepPack={(delta: 1 | -1, category: PresentationStyleCategory) => {
+                  const res = stepPresentationStylePack(project.brand, delta, category);
+                  onUpdateBrand(res.brandPatch);
+                  setLastLookSummary(res.pack.name);
+                }}
+                onRandomLook={() => {
+                  const bundle = generateUniqueVisualLook(project.brand);
+                  onUpdateBrand({
+                    customTheme: bundle.customTheme,
+                    visualStyle: bundle.visualStyle,
+                    overlaySettings: {
+                      ...project.brand.overlaySettings,
+                      ...bundle.overlayPatch,
+                    },
+                  });
+                  setLastLookSummary(bundle.labelSummary);
+                }}
+                onChangeMotionStyle={(motionStyle: StageMotionPreset) => {
+                  onUpdateBrand({
+                    visualStyle: {
+                      ...project.brand.visualStyle,
+                      presentationPackId: undefined,
+                      motionStyle,
+                    },
+                  });
+                  setLastLookSummary(
+                    STAGE_MOTION_OPTIONS.find((m) => m.id === motionStyle)?.label || "حركة مخصّصة"
+                  );
+                }}
+              />
+
               {/* 16 Palettes + Custom Color Toggle */}
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
@@ -761,6 +808,47 @@ export function StudioSidebar({
                         }`}
                       >
                         {cs.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 6 Stage Motion & Animation Personalities */}
+              <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+                <span className="text-xs font-semibold text-slate-700">
+                  شخصية الحركة والأنيميشن (6 أنماط)
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {STAGE_MOTION_OPTIONS.map((m) => {
+                    const selected = (project.brand.visualStyle?.motionStyle || "smooth_glide") === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...project.brand.visualStyle,
+                              presentationPackId: undefined,
+                              motionStyle: m.id,
+                            },
+                          })
+                        }
+                        className={`min-h-[40px] px-2.5 py-1.5 rounded-lg border text-right transition-colors flex flex-col justify-center ${
+                          selected
+                            ? "border-slate-900 bg-slate-900 text-white"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span className="text-[11px] font-bold leading-tight truncate">{m.label}</span>
+                        <span
+                          className={`text-[9px] truncate ${
+                            selected ? "text-slate-300" : "text-slate-400"
+                          }`}
+                        >
+                          {m.desc}
+                        </span>
                       </button>
                     );
                   })}

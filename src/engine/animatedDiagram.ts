@@ -1447,3 +1447,142 @@ export function detectAnimatedDiagramContextMismatch(input: {
   return { mismatch: false, recovery: "step_equation" };
 }
 
+/**
+ * Auto-calibrates xMin/xMax/yMin/yMax of an AnimatedDiagramData board so curves,
+ * tangent tracks, shaded areas, and geometric elements remain nicely framed without clipping
+ * or blowing up on asymptotic spikes (e.g. 1/x, tan(x)).
+ */
+export function calibrateAnimatedDiagramBounds(rawData: AnimatedDiagramData): AnimatedDiagramData {
+  const xMinRaw = sanitizeBound(rawData.xMin, -5);
+  let xMaxRaw = sanitizeBound(rawData.xMax, xMinRaw + 10);
+  if (xMaxRaw - xMinRaw < 0.5 || xMaxRaw - xMinRaw > 200) {
+    xMaxRaw = xMinRaw + 10;
+  }
+  const xMin = xMinRaw;
+  const xMax = xMaxRaw;
+
+  const functions = (rawData.functions || []).map((fn) => {
+    const outFn = { ...fn };
+    if (outFn.trackFromX !== undefined) {
+      outFn.trackFromX = Math.max(xMin, Math.min(xMax, sanitizeBound(outFn.trackFromX, xMin + (xMax - xMin) * 0.18)));
+    }
+    if (outFn.trackToX !== undefined) {
+      outFn.trackToX = Math.max(xMin, Math.min(xMax, sanitizeBound(outFn.trackToX, xMax - (xMax - xMin) * 0.18)));
+    }
+    if (outFn.areaFromX !== undefined) {
+      outFn.areaFromX = Math.max(xMin, Math.min(xMax, sanitizeBound(outFn.areaFromX, xMin + (xMax - xMin) * 0.2)));
+    }
+    if (outFn.areaToX !== undefined) {
+      outFn.areaToX = Math.max(xMin, Math.min(xMax, sanitizeBound(outFn.areaToX, xMax - (xMax - xMin) * 0.2)));
+    }
+    return outFn;
+  });
+
+  const elements = rawData.elements || [];
+
+  const fnSamples: number[] = [];
+  const stepCount = 44;
+  for (const fn of functions) {
+    for (let i = 0; i <= stepCount; i++) {
+      const mx = xMin + ((xMax - xMin) * i) / stepCount;
+      const val = evaluateMathExpr(fn.expr, mx);
+      if (val !== null && Number.isFinite(val) && Math.abs(val) <= 200) {
+        fnSamples.push(val);
+      }
+      if (fn.areaToExpr?.trim()) {
+        const lowVal = evaluateMathExpr(fn.areaToExpr, mx);
+        if (lowVal !== null && Number.isFinite(lowVal) && Math.abs(lowVal) <= 200) {
+          fnSamples.push(lowVal);
+        }
+      }
+    }
+  }
+
+  const elemYs: number[] = [];
+  for (const el of elements) {
+    const r = Number.isFinite(el.radius) ? Math.abs(Number(el.radius)) : 0;
+    if (Number.isFinite(el.y)) {
+      elemYs.push(el.y - r, el.y + r);
+    }
+    if (el.y2 !== undefined && Number.isFinite(el.y2)) elemYs.push(el.y2);
+    if (el.toY !== undefined && Number.isFinite(el.toY)) elemYs.push(el.toY);
+    if (el.toY2 !== undefined && Number.isFinite(el.toY2)) elemYs.push(el.toY2);
+    if (Array.isArray(el.points)) {
+      for (const p of el.points) {
+        if (Number.isFinite(p?.y)) elemYs.push(p.y);
+      }
+    }
+  }
+
+  // Trim asymptotic outliers from function samples if needed
+  let filteredFnYs = fnSamples;
+  if (fnSamples.length >= 12) {
+    const sorted = [...fnSamples].sort((a, b) => a - b);
+    const fullMin = sorted[0];
+    const fullMax = sorted[sorted.length - 1];
+    const loIdx = Math.floor(sorted.length * 0.08);
+    const hiIdx = Math.ceil(sorted.length * 0.92) - 1;
+    const innerMin = sorted[loIdx];
+    const innerMax = sorted[hiIdx];
+    const fullSpan = fullMax - fullMin;
+    const innerSpan = Math.max(1, innerMax - innerMin);
+    if (fullSpan > 25 && fullSpan > innerSpan * 2.8) {
+      filteredFnYs = sorted.slice(loIdx, hiIdx + 1);
+    }
+  }
+
+  const allYs = [...filteredFnYs, ...elemYs].filter((v) => Number.isFinite(v) && Math.abs(v) <= 100);
+
+  const curYMin = Number(rawData.yMin);
+  const curYMax = Number(rawData.yMax);
+  const hasValidY =
+    Number.isFinite(curYMin) &&
+    Number.isFinite(curYMax) &&
+    Math.abs(curYMin) <= 100 &&
+    Math.abs(curYMax) <= 100 &&
+    curYMax - curYMin >= 0.5 &&
+    curYMax - curYMin <= 200;
+
+  let yMin = hasValidY ? curYMin : -4;
+  let yMax = hasValidY ? curYMax : 4;
+
+  if (allYs.length > 0) {
+    let minSample = Math.min(...allYs);
+    let maxSample = Math.max(...allYs);
+    if (minSample > 0 && minSample <= 2) minSample = 0;
+    if (maxSample < 0 && maxSample >= -2) maxSample = 0;
+    const sampleSpan = Math.max(1.5, maxSample - minSample);
+
+    if (!hasValidY) {
+      const pad = Math.max(0.8, sampleSpan * 0.18);
+      yMin = Math.max(-100, Math.floor((minSample - pad) * 2) / 2);
+      yMax = Math.min(100, Math.ceil((maxSample + pad) * 2) / 2);
+    } else {
+      const visibleCount = allYs.filter((y) => y >= curYMin - 0.1 && y <= curYMax + 0.1).length;
+      const clippedRatio = 1 - visibleCount / allYs.length;
+      const curSpan = curYMax - curYMin;
+      const occupiesRatio = sampleSpan / Math.max(0.5, curSpan);
+
+      if (clippedRatio > 0.32 || occupiesRatio < 0.16) {
+        const pad = Math.max(0.75, sampleSpan * 0.18);
+        yMin = Math.max(-100, Math.floor((minSample - pad) * 2) / 2);
+        yMax = Math.min(100, Math.ceil((maxSample + pad) * 2) / 2);
+      }
+    }
+  }
+
+  if (yMax - yMin < 1) {
+    yMax = yMin + 4;
+  }
+
+  return {
+    ...rawData,
+    xMin,
+    xMax,
+    yMin,
+    yMax,
+    functions,
+  };
+}
+
+

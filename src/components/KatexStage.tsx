@@ -26,6 +26,7 @@ import { getEffectiveSlideDuration, getSpeechWindowRatio } from "../engine/slide
 import { isHexLight, resolveSlidePalette } from "../engine/themePalette";
 import {
   resolveEffectiveBackgroundPattern,
+  resolveEffectiveMotionStyle,
   resolveFontFamilies,
 } from "../engine/visualDirector";
 import type { ChannelBrand, DiagramColorRole, MathSlide, VideoAspectRatio } from "../types";
@@ -177,6 +178,8 @@ export function KatexStage({
   const fontPair = resolveFontFamilies(visualStyle?.fontPreset);
   const bgPattern = resolveEffectiveBackgroundPattern(slide.theme, visualStyle);
   const cardStyle = visualStyle?.cardStyle || "auto";
+  const motionStyle = resolveEffectiveMotionStyle(slide.theme, visualStyle);
+  const ambientT = globalElapsedSec ?? slideElapsedSec;
   const isDarkStage = brand.customTheme?.enabled
     ? !isHexLight(palette.bg)
     : slide.theme === "dark" || slide.theme === "navy" || slide.theme === "chalkboard";
@@ -194,10 +197,20 @@ export function KatexStage({
 
   const duration = getEffectiveSlideDuration(slide, brand.audioSettings);
   const progress = Math.max(0, Math.min(1, slideElapsedSec / duration));
-  const enter = easeOutCubic(Math.min(1, slideElapsedSec / 0.45));
-  const pop = easeOutBack(Math.min(1, slideElapsedSec / 0.55));
+  const enter =
+    motionStyle === "kinetic_pop"
+      ? easeOutCubic(Math.min(1, slideElapsedSec / 0.34))
+      : easeOutCubic(Math.min(1, slideElapsedSec / 0.45));
+  const pop = easeOutBack(Math.min(1, slideElapsedSec / (motionStyle === "kinetic_pop" ? 0.44 : 0.55)));
   const crossActive = slideElapsedSec >= 0.55;
-  const slideOffsetY = (1 - enter) * 44;
+  const slideOffsetX = motionStyle === "handwriting_flow" ? (1 - enter) * 28 : 0;
+  const slideOffsetY =
+    motionStyle === "kinetic_pop"
+      ? (1 - enter) * 30
+      : motionStyle === "handwriting_flow"
+        ? (1 - enter) * 14
+        : (1 - enter) * 44;
+  const stageMotionScale = motionStyle === "kinetic_pop" ? 0.94 + 0.06 * pop : 1;
 
   const transType = overlay.transition || "none";
   const transP = easeOutCubic(Math.min(1, slideElapsedSec / 0.38));
@@ -348,8 +361,12 @@ export function KatexStage({
       };
     }
     if (bgPattern === "aurora_mesh") {
+      const orb1XPct = (80 + 6 * Math.sin(ambientT * 0.55)).toFixed(2);
+      const orb1YPct = (18 + 5 * Math.cos(ambientT * 0.45)).toFixed(2);
+      const orb2XPct = (18 + 6 * Math.cos(ambientT * 0.5)).toFixed(2);
+      const orb2YPct = (80 + 5 * Math.sin(ambientT * 0.42)).toFixed(2);
       return {
-        backgroundImage: `radial-gradient(circle at 82% 18%, ${palette.accentSoft} 0%, transparent 48%), radial-gradient(circle at 18% 80%, ${palette.secondaryAccent}22 0%, transparent 52%), ${baseGrad}`,
+        backgroundImage: `radial-gradient(circle at ${orb1XPct}% ${orb1YPct}%, ${palette.accentSoft} 0%, transparent 48%), radial-gradient(circle at ${orb2XPct}% ${orb2YPct}%, ${palette.secondaryAccent}26 0%, transparent 52%), ${baseGrad}`,
         backgroundSize: "100% 100%, 100% 100%, 100% 100%",
       };
     }
@@ -407,17 +424,22 @@ export function KatexStage({
             style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
           >
             {bgPattern === "concentric" &&
-              Array.from({ length: 8 }).map((_, ringIdx) => (
-                <circle
-                  key={ringIdx}
-                  cx={spec.width * 0.5}
-                  cy={spec.height * 0.45}
-                  r={130 * (ringIdx + 1)}
-                  fill="none"
-                  stroke={palette.gridLine}
-                  strokeWidth={2}
-                />
-              ))}
+              Array.from({ length: 9 }).map((_, ringIdx) => {
+                const pulseOffset = (ambientT * 20) % 130;
+                const r = 130 * ringIdx + pulseOffset;
+                if (r < 24) return null;
+                return (
+                  <circle
+                    key={ringIdx}
+                    cx={spec.width * 0.5}
+                    cy={spec.height * 0.45}
+                    r={r}
+                    fill="none"
+                    stroke={palette.gridLine}
+                    strokeWidth={2}
+                  />
+                );
+              })}
 
             {bgPattern === "isometric" &&
               Array.from({ length: 28 }).map((_, idx) => {
@@ -435,8 +457,10 @@ export function KatexStage({
                 Array.from({ length: 4 }).map((__, col) => {
                   const idx = row * 4 + col;
                   const sym = mathWatermarkSymbols[idx % mathWatermarkSymbols.length];
+                  const driftY = Math.sin(ambientT * 0.85 + idx * 0.9) * 14;
+                  const tilt = Math.sin(ambientT * 0.55 + idx * 1.1) * 4;
                   const sx = ((col + 0.55) / 4) * spec.width + (row % 2 === 0 ? -24 : 24);
-                  const sy = ((row + 0.5) / 5) * spec.height;
+                  const sy = ((row + 0.5) / 5) * spec.height + driftY;
                   return (
                     <text
                       key={`${row}-${col}`}
@@ -445,10 +469,10 @@ export function KatexStage({
                       textAnchor="middle"
                       dominantBaseline="middle"
                       fill={palette.ink}
-                      opacity={isDarkStage ? 0.045 : 0.055}
+                      opacity={isDarkStage ? 0.048 : 0.058}
                       fontSize={72}
                       fontWeight={800}
-                      transform={`rotate(${(idx % 2 === 0 ? -1 : 1) * 14} ${sx} ${sy})`}
+                      transform={`rotate(${(idx % 2 === 0 ? -1 : 1) * 14 + tilt} ${sx} ${sy})`}
                     >
                       {sym}
                     </text>
@@ -488,15 +512,18 @@ export function KatexStage({
             <span style={{ position: "absolute", bottom: -2, right: -2, width: 28, height: 28, borderBottom: `4px solid ${palette.accent}`, borderRight: `4px solid ${palette.accent}` }} />
           </div>
         )}
-        {cardStyle === "neon_glow" && (
+        {(cardStyle === "neon_glow" || motionStyle === "neon_pulse") && (
           <div
             style={{
               position: "absolute",
               inset: "20px",
               borderRadius: "28px",
-              border: `2px solid ${palette.accent}`,
-              boxShadow: `inset 0 0 28px ${palette.accentSoft}, 0 0 24px ${palette.accentSoft}`,
-              opacity: 0.65,
+              border: `${motionStyle === "neon_pulse" ? 2 + 1.2 * (0.5 + 0.5 * Math.sin(ambientT * 3.1)) : 2}px solid ${palette.accent}`,
+              boxShadow: `inset 0 0 ${motionStyle === "neon_pulse" ? 28 + 14 * (0.5 + 0.5 * Math.sin(ambientT * 3.1)) : 28}px ${palette.accentSoft}, 0 0 ${motionStyle === "neon_pulse" ? 22 + 16 * (0.5 + 0.5 * Math.sin(ambientT * 3.1)) : 24}px ${palette.accentSoft}`,
+              opacity:
+                motionStyle === "neon_pulse"
+                  ? Math.min(0.95, 0.48 + 0.28 * (0.5 + 0.5 * Math.sin(ambientT * 3.1)) + 0.22 * liveVoicePulse)
+                  : 0.65,
               pointerEvents: "none",
             }}
           />
@@ -624,6 +651,28 @@ export function KatexStage({
                 >
                   {slide.title}
                 </div>
+              )}
+              {(motionStyle === "manim_glow" ||
+                motionStyle === "chalk_sketch" ||
+                motionStyle === "handwriting_flow") && (
+                <div
+                  style={{
+                    width: `${Math.round(240 * easeOutCubic(Math.min(1, slideElapsedSec / 0.55)))}px`,
+                    height: motionStyle === "chalk_sketch" ? "4px" : "3px",
+                    marginTop: "14px",
+                    borderRadius: "9999px",
+                    background:
+                      motionStyle === "chalk_sketch"
+                        ? `repeating-linear-gradient(to right, ${palette.accent} 0px, ${palette.accent} 12px, transparent 12px, transparent 20px)`
+                        : motionStyle === "manim_glow"
+                          ? palette.secondaryAccent
+                          : palette.accent,
+                    boxShadow:
+                      motionStyle === "manim_glow"
+                        ? `0 0 14px ${palette.secondaryAccent}`
+                        : undefined,
+                  }}
+                />
               )}
             </div>
           );
@@ -837,8 +886,8 @@ export function KatexStage({
             top: `${spec.stageOffsetY}px`,
             width: "1080px",
             height: "1920px",
-            transform: `scale(${spec.stageScale}) translateY(${slideOffsetY}px)`,
-            transformOrigin: "top left",
+            transform: `scale(${spec.stageScale}) translate(${slideOffsetX}px, ${slideOffsetY}px) scale(${stageMotionScale})`,
+            transformOrigin: "center 44.8%",
             opacity: enter,
           }}
           className="pointer-events-none"

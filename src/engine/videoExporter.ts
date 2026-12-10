@@ -10,9 +10,16 @@ function easeOutCubicFade(x: number): number {
   return 1 - Math.pow(1 - c, 3);
 }
 
-function renderFrameWithCrossFade(
+function easeOutBackTransition(x: number): number {
+  const c = Math.max(0, Math.min(1, x));
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(c - 1, 3) + c1 * Math.pow(c - 1, 2);
+}
+
+function renderFrameWithTransition(
   ctx: CanvasRenderingContext2D,
-  fadeScratchCanvas: HTMLCanvasElement | null,
+  transitionScratchCanvas: HTMLCanvasElement | null,
   dims: { width: number; height: number; scaleX: number; scaleY: number },
   project: MathProject,
   slideTimings: SlideTiming[],
@@ -21,13 +28,14 @@ function renderFrameWithCrossFade(
   totalElapsed: number,
   avatarImage: HTMLImageElement | null
 ) {
-  const isFade =
-    (project.brand.overlaySettings?.transition || "none") === "fade" &&
+  const transition = project.brand.overlaySettings?.transition || "none";
+  const hasTransition =
+    transition !== "none" &&
     activeIdx > 0 &&
     localElapsed < 0.38 &&
-    fadeScratchCanvas !== null;
+    transitionScratchCanvas !== null;
 
-  if (isFade && fadeScratchCanvas) {
+  if (hasTransition && transitionScratchCanvas) {
     const prevIdx = activeIdx - 1;
     const prevDur = slideTimings[prevIdx]?.duration ?? project.slides[prevIdx].durationSec ?? 4;
     ctx.save();
@@ -46,7 +54,7 @@ function renderFrameWithCrossFade(
     );
     ctx.restore();
 
-    const sCtx = fadeScratchCanvas.getContext("2d");
+    const sCtx = transitionScratchCanvas.getContext("2d");
     if (sCtx) {
       sCtx.clearRect(0, 0, dims.width, dims.height);
       sCtx.save();
@@ -65,10 +73,33 @@ function renderFrameWithCrossFade(
       );
       sCtx.restore();
 
-      const alpha = easeOutCubicFade(localElapsed / 0.38);
+      const rawP = Math.max(0, Math.min(1, localElapsed / 0.38));
+      const transP = easeOutCubicFade(rawP);
+      const popP = easeOutBackTransition(rawP);
+
       ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.drawImage(fadeScratchCanvas, 0, 0);
+      if (transition === "fade") {
+        ctx.globalAlpha = transP;
+      } else if (transition === "slide_up") {
+        ctx.globalAlpha = Math.min(1, transP * 1.18);
+        ctx.translate(0, (1 - transP) * dims.height * 0.12);
+      } else if (transition === "slide_right") {
+        ctx.globalAlpha = Math.min(1, transP * 1.18);
+        ctx.translate((1 - transP) * dims.width * 0.16, 0);
+      } else if (transition === "zoom") {
+        const sc = 0.93 + 0.07 * transP;
+        ctx.globalAlpha = transP;
+        ctx.translate(dims.width / 2, dims.height / 2);
+        ctx.scale(sc, sc);
+        ctx.translate(-dims.width / 2, -dims.height / 2);
+      } else if (transition === "flip_pop") {
+        const sc = 0.88 + 0.12 * popP;
+        ctx.globalAlpha = Math.min(1, transP * 1.25);
+        ctx.translate(dims.width / 2, dims.height / 2);
+        ctx.scale(sc, sc);
+        ctx.translate(-dims.width / 2, -dims.height / 2);
+      }
+      ctx.drawImage(transitionScratchCanvas, 0, 0);
       ctx.restore();
       return;
     }
@@ -426,7 +457,9 @@ async function exportWithWebCodecsMp4(
   }
 
   const fadeScratchCanvas =
-    project.brand.overlaySettings?.transition === "fade" ? document.createElement("canvas") : null;
+    (project.brand.overlaySettings?.transition || "none") !== "none"
+      ? document.createElement("canvas")
+      : null;
   if (fadeScratchCanvas) {
     fadeScratchCanvas.width = dims.width;
     fadeScratchCanvas.height = dims.height;
@@ -445,7 +478,7 @@ async function exportWithWebCodecsMp4(
     }
     const localElapsed = t - slideTimings[activeIdx].start;
 
-    renderFrameWithCrossFade(
+    renderFrameWithTransition(
       ctx,
       fadeScratchCanvas,
       dims,
@@ -656,7 +689,9 @@ async function exportWithMediaRecorder(
   }
 
   const fadeScratchCanvas =
-    project.brand.overlaySettings?.transition === "fade" ? document.createElement("canvas") : null;
+    (project.brand.overlaySettings?.transition || "none") !== "none"
+      ? document.createElement("canvas")
+      : null;
   if (fadeScratchCanvas) {
     fadeScratchCanvas.width = dims.width;
     fadeScratchCanvas.height = dims.height;
@@ -696,7 +731,7 @@ async function exportWithMediaRecorder(
         if (elapsed >= slideTimings[i].start) activeIdx = i;
       }
       const localElapsed = elapsed - slideTimings[activeIdx].start;
-      renderFrameWithCrossFade(
+      renderFrameWithTransition(
         ctx,
         fadeScratchCanvas,
         dims,

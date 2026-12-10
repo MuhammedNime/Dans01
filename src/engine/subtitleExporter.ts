@@ -1,4 +1,5 @@
 import type { MathProject } from "../types";
+import { sanitizeDisplayNarration } from "./lessonSchema";
 import { saveOrDownloadBlob } from "./nativeExport";
 import { getEffectiveSlideDuration } from "./slideTiming";
 
@@ -52,7 +53,7 @@ export function buildProjectSrt(project: MathProject): string {
     const endSec = cursorSec + Math.max(0.5, dur - 0.05);
     cursorSec += dur;
 
-    const text = (slide.narration || "").trim();
+    const text = sanitizeDisplayNarration(slide.narration || "").trim();
     if (!text) continue;
 
     entries.push(

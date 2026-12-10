@@ -70,12 +70,14 @@ export interface MorphStage {
   toToken?: string;
   motionType?: MorphMotionType;
   note?: string;
+  spokenCue?: string;
 }
 
 export interface LiveSolveStep {
   expr: string;
   propertyLabel?: string;
   note?: string;
+  spokenCue?: string;
   accentPart?: string;
   crossOutPart?: string;
   isFinalAnswer?: boolean;
@@ -207,6 +209,7 @@ export interface PlanChatMessage {
 export interface SlideStep {
   expr: string;
   note: string;
+  spokenCue?: string;
 }
 
 export interface StripItem {
@@ -424,10 +427,20 @@ export type CardStylePreset =
   | "neon_glow"
   | "glass";
 
+export type StageMotionPreset =
+  | "smooth_glide"
+  | "kinetic_pop"
+  | "manim_glow"
+  | "neon_pulse"
+  | "chalk_sketch"
+  | "handwriting_flow";
+
 export interface BrandVisualStyle {
+  presentationPackId?: string;
   backgroundPattern?: BackgroundPattern;
   fontPreset?: FontStylePreset;
   cardStyle?: CardStylePreset;
+  motionStyle?: StageMotionPreset;
   patternOpacity?: number; // 0.4 to 1.6 multiplier
 }
 
@@ -519,6 +532,14 @@ export interface ChannelBrandKit {
 export type VideoAspectRatio = "9:16" | "16:9" | "1:1";
 export type ExportQuality = "1080p" | "720p";
 
+export interface QuestionAnalysisSummary {
+  coreQuestion: string;
+  mathDomain: string;
+  solvedStepsCheck: string;
+  exactFinalAnswer: string;
+  strictScopeRule?: string;
+}
+
 export interface MathProject {
   id: string;
   title: string;
@@ -528,6 +549,7 @@ export interface MathProject {
   hashtags: string;
   description: string;
   createdAt: string;
+  questionAnalysis?: QuestionAnalysisSummary;
   brand: ChannelBrand;
   slides: MathSlide[];
 }

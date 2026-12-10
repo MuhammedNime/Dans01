@@ -41,6 +41,7 @@ import {
   type StudioPreferencesPayload,
 } from "./engine/cloudSync";
 import { BrandLogoStudio } from "./components/BrandLogoStudio";
+import { PresentationStyleGallery } from "./components/PresentationStyleGallery";
 import { QuotaCounterModal } from "./components/QuotaCounterModal";
 import { SlideEditor, type SlideImproveMode } from "./components/SlideEditor";
 import { type PreviewSeekSignal, StagePreview } from "./components/StagePreview";
@@ -57,7 +58,12 @@ import {
   planLessonChatDirect,
 } from "./engine/geminiDirect";
 import { detectAnimatedDiagramContextMismatch } from "./engine/animatedDiagram";
-import { getMathDomainSpec, MATH_DOMAIN_OPTIONS, resolveMathDomain } from "./engine/mathDomains";
+import {
+  getMathDomainSpec,
+  inferMathDomainFromTopic,
+  MATH_DOMAIN_OPTIONS,
+  resolveMathDomain,
+} from "./engine/mathDomains";
 import { autoFixAllSlides, autoFixSlide } from "./engine/mathValidator";
 import { saveOrDownloadBlob, saveOrDownloadDataUrl } from "./engine/nativeExport";
 import {
@@ -80,9 +86,14 @@ import {
   BACKGROUND_PATTERN_OPTIONS,
   CAPTION_STYLE_OPTIONS,
   FONT_PRESET_OPTIONS,
+  PRESENTATION_STYLE_PACKS,
   PROGRESS_STYLE_OPTIONS,
+  STAGE_MOTION_OPTIONS,
   TRANSITION_OPTIONS,
+  buildBrandPatchForPresentationPack,
   generateUniqueVisualLook,
+  stepPresentationStylePack,
+  type PresentationStyleCategory,
   type VisualDirectionHint,
 } from "./engine/visualDirector";
 import { decodeWavDuration, exportProjectVideo } from "./engine/videoExporter";
@@ -102,10 +113,12 @@ import type {
   NotationMode,
   OverlaySettings,
   PlanChatMessage,
+  QuestionAnalysisSummary,
   QuotaStatusSnapshot,
   SlideHeaderAlign,
   SlideTheme,
   SlideTransitionType,
+  StageMotionPreset,
   VideoAspectRatio,
   VideoFormatStyle,
   VideoPlanProposal,
@@ -305,6 +318,7 @@ export default function App() {
   const [slideCountMode, setSlideCountMode] = useState<string>("10");
   const [customSlideCount, setCustomSlideCount] = useState<number>(35);
   const [styleMode, setStyleMode] = useState<StyleMode>("smart_unique");
+  const [selectedPackId, setSelectedPackId] = useState<string>("auto");
   const [formatStyle, setFormatStyle] = useState<VideoFormatStyle>("live_solve");
   const [mathDomain, setMathDomain] = useState<MathDomain>("auto");
   const [gradeLevel, setGradeLevel] = useState<GradeLevel>("general");
@@ -321,9 +335,14 @@ export default function App() {
   const [accuracyMode, setAccuracyMode] = useState<MathAccuracyMode>("deep");
   const [includeVisualDiagrams, setIncludeVisualDiagrams] = useState(true);
   const [includeChallengeOutro, setIncludeChallengeOutro] = useState(true);
+  const [autoGenerateTts, setAutoGenerateTts] = useState(false);
   const [isGeneratingLesson, setIsGeneratingLesson] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState<{ percent: number; stage: string } | null>(null);
+  const lessonAbortRef = useRef<AbortController | null>(null);
   const [seriesCount, setSeriesCount] = useState<number>(3);
   const [seriesProgress, setSeriesProgress] = useState<{ current: number; total: number } | null>(null);
+  const inferredTopicDomain =
+    mathDomain === "auto" && topicInput.trim() ? inferMathDomainFromTopic(topicInput) : null;
 
   const [generateTab, setGenerateTab] = useState<"quick" | "discuss">("quick");
   const [planMessages, setPlanMessages] = useState<PlanChatMessage[]>([]);
@@ -802,19 +821,26 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
+  const handleCancelLessonGeneration = () => {
+    lessonAbortRef.current?.abort();
+    ttsCancelRef.current = true;
+  };
+
   const requestLessonGeneration = async (
     query: string,
     chosenFormat: VideoFormatStyle,
     requestedSlideCount: number | "auto",
     attachedImage?: ProblemImagePayload | null,
     approvedPlanText?: string,
-    chosenDomain?: MathDomain
+    chosenDomain?: MathDomain,
+    signal?: AbortSignal
   ): Promise<{
     slides: MathSlide[];
     title: string;
     hashtags: string;
     description: string;
     visualDirection?: VisualDirectionHint;
+    questionAnalysis?: QuestionAnalysisSummary;
   }> => {
     const activeDomain = resolveMathDomain(chosenDomain ?? mathDomain);
     if (isStandaloneClientAiMode()) {
@@ -836,12 +862,20 @@ export default function App() {
         includeVisualDiagrams,
         includeChallengeOutro,
         ...(approvedPlanText ? { approvedPlan: approvedPlanText } : {}),
+        signal,
+        onProgress: (percent, stage) => {
+          setGenerationProgress({
+            percent: Math.max(0, Math.min(100, Math.round(percent))),
+            stage,
+          });
+        },
       });
     }
 
     const res = await fetch("/api/generate-lesson", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal,
       body: JSON.stringify({
         topic: query,
         ...(attachedImage?.base64
@@ -859,9 +893,84 @@ export default function App() {
         accuracyMode,
         includeVisualDiagrams,
         includeChallengeOutro,
+        streamProgress: true,
         ...(approvedPlanText ? { approvedPlan: approvedPlanText } : {}),
       }),
     });
+
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.includes("application/x-ndjson") && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalPayload: Record<string, unknown> | null = null;
+      let streamError: string | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let newlineIdx = buffer.indexOf("\n");
+        while (newlineIdx >= 0) {
+          const line = buffer.slice(0, newlineIdx).trim();
+          buffer = buffer.slice(newlineIdx + 1);
+          if (line) {
+            try {
+              const evt = JSON.parse(line) as {
+                type?: string;
+                percent?: number;
+                stage?: string;
+                data?: Record<string, unknown>;
+                error?: string;
+              };
+              if (evt.type === "progress" && typeof evt.percent === "number") {
+                setGenerationProgress({
+                  percent: Math.max(0, Math.min(100, Math.round(evt.percent))),
+                  stage: String(evt.stage || "جارٍ التوليد..."),
+                });
+              } else if (evt.type === "result" && evt.data) {
+                finalPayload = evt.data;
+              } else if (evt.type === "error") {
+                streamError = String(evt.error || "تعذّر توليد السيناريو.");
+              }
+            } catch {
+              // ignore malformed partial chunk
+            }
+          }
+          newlineIdx = buffer.indexOf("\n");
+        }
+      }
+
+      if (buffer.trim()) {
+        try {
+          const evt = JSON.parse(buffer.trim()) as {
+            type?: string;
+            data?: Record<string, unknown>;
+            error?: string;
+          };
+          if (evt.type === "result" && evt.data) finalPayload = evt.data;
+          else if (evt.type === "error") streamError = String(evt.error || "تعذّر توليد السيناريو.");
+        } catch {
+          // ignore
+        }
+      }
+
+      void refreshQuotaStatus();
+      if (streamError) throw new Error(streamError);
+      if (!finalPayload) {
+        throw new Error("لم يتم استلام النتيجة النهائية من الخادم.");
+      }
+      return {
+        slides: Array.isArray(finalPayload.slides) ? (finalPayload.slides as MathSlide[]) : [],
+        title: String(finalPayload.title || ""),
+        hashtags: String(finalPayload.hashtags || ""),
+        description: String(finalPayload.description || ""),
+        visualDirection: (finalPayload.visualDirection as VisualDirectionHint | undefined) || undefined,
+        questionAnalysis:
+          (finalPayload.questionAnalysis as QuestionAnalysisSummary | undefined) || undefined,
+      };
+    }
+
     const rawText = await res.text();
     let data: Record<string, unknown> = {};
     try {
@@ -880,7 +989,111 @@ export default function App() {
       hashtags: String(data.hashtags || ""),
       description: String(data.description || ""),
       visualDirection: (data.visualDirection as VisualDirectionHint | undefined) || undefined,
+      questionAnalysis: (data.questionAnalysis as QuestionAnalysisSummary | undefined) || undefined,
     };
+  };
+
+  const synthesizeTtsForSlidesBatch = async (
+    targetSlides: MathSlide[],
+    voiceName: string,
+    audioSettings: AudioSettings,
+    signal?: AbortSignal
+  ): Promise<{ slides: MathSlide[]; generatedCount: number; aborted: boolean; errorMessage: string | null }> => {
+    const working = [...targetSlides];
+    const indices = working
+      .map((s, idx) => (!s.audioBase64 && s.narration.trim() ? idx : -1))
+      .filter((idx) => idx >= 0);
+
+    if (indices.length === 0) {
+      return {
+        slides: balanceLessonPacing(working, audioSettings),
+        generatedCount: 0,
+        aborted: false,
+        errorMessage: null,
+      };
+    }
+
+    ttsCancelRef.current = false;
+    setTtsLoadingIdx("missing");
+    setTtsBatchProgress({ done: 0, total: indices.length });
+    let cursor = 0;
+    let completed = 0;
+    let generatedCount = 0;
+    let firstError: string | null = null;
+    const concurrency = Math.min(2, indices.length);
+
+    const worker = async (workerOffset: number) => {
+      if (workerOffset > 0) {
+        await new Promise((r) => setTimeout(r, workerOffset * 260));
+      }
+      while (!ttsCancelRef.current && !signal?.aborted && !firstError) {
+        const pos = cursor++;
+        if (pos >= indices.length) break;
+        const slideIdx = indices[pos];
+        try {
+          let updated: MathSlide | null = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              updated = await generateTtsForSlide(slideIdx, working, voiceName);
+              break;
+            } catch (slideErr) {
+              const e = slideErr as Error & { status?: number; retryAfterSec?: number };
+              const isRateLimit =
+                e?.status === 429 ||
+                (e?.message || "").includes("429") ||
+                (e?.message || "").includes("حد الطلبات");
+              const waitSec = Math.min(Math.max(e?.retryAfterSec || 10, 4), 22);
+              if (
+                isRateLimit &&
+                attempt < 2 &&
+                !ttsCancelRef.current &&
+                !signal?.aborted &&
+                waitSec <= 22
+              ) {
+                setGenerationProgress({
+                  percent: 82 + Math.round((completed / indices.length) * 16),
+                  stage: `انتظار ${waitSec}ث لتخفيف ضغط الصوت ثم إكمال الباقي...`,
+                });
+                await new Promise((r) => setTimeout(r, waitSec * 1000));
+                continue;
+              }
+              throw slideErr;
+            }
+          }
+          if (updated) {
+            working[slideIdx] = updated;
+            generatedCount++;
+          }
+          await new Promise((r) => setTimeout(r, 160));
+        } catch (err) {
+          firstError = err instanceof Error ? err.message : "توقف توليد الصوت التلقائي.";
+          break;
+        } finally {
+          completed++;
+          setTtsBatchProgress({ done: completed, total: indices.length });
+          setGenerationProgress({
+            percent: 82 + Math.round((completed / indices.length) * 16),
+            stage: `توليد التعليق الصوتي (${completed}/${indices.length})...`,
+          });
+        }
+      }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: concurrency }, (_, idx) => worker(idx)));
+      const balanced = balanceLessonPacing(working, audioSettings);
+      return {
+        slides: balanced,
+        generatedCount,
+        aborted: ttsCancelRef.current || Boolean(signal?.aborted),
+        errorMessage: firstError,
+      };
+    } finally {
+      setTtsLoadingIdx(null);
+      setTtsBatchProgress(null);
+      ttsCancelRef.current = false;
+      void refreshQuotaStatus();
+    }
   };
 
   const handleGenerateLesson = async (
@@ -899,9 +1112,12 @@ export default function App() {
       return;
     }
 
+    const abortController = new AbortController();
+    lessonAbortRef.current = abortController;
     setErrorMsg(null);
     setNoticeMsg(null);
     setIsGeneratingLesson(true);
+    setGenerationProgress({ percent: 6, stage: "تحليل الطلب وبناء خطة المشاهد..." });
     const requestedSlideCount =
       overrideSlideCount ??
       (slideCountMode === "auto"
@@ -917,7 +1133,8 @@ export default function App() {
         requestedSlideCount,
         hasAttachedImg ? problemImage : null,
         customApprovedPlan,
-        chosenDomain
+        chosenDomain,
+        abortController.signal
       );
 
       if (payload.slides.length === 0) {
@@ -925,24 +1142,68 @@ export default function App() {
       }
 
       const nextTitle = String(payload.title || query || "حل المسألة من الصورة");
-      const visualBundle =
-        styleMode === "smart_unique"
+      const explicitPack =
+        styleMode === "smart_unique" && selectedPackId !== "auto"
+          ? buildBrandPatchForPresentationPack(project.brand, selectedPackId)
+          : null;
+      const autoVisualBundle =
+        styleMode === "smart_unique" && !explicitPack
           ? generateUniqueVisualLook(project.brand, payload.visualDirection)
           : null;
-      const nextBrand: ChannelBrand = visualBundle
+      const chosenVisualSummary = explicitPack
+        ? explicitPack.pack.name
+        : autoVisualBundle?.labelSummary || null;
+      const chosenSlideTheme = explicitPack
+        ? explicitPack.suggestedSlideTheme
+        : autoVisualBundle?.suggestedSlideTheme || null;
+      const nextBrand: ChannelBrand = explicitPack
         ? {
             ...project.brand,
-            customTheme: visualBundle.customTheme,
-            visualStyle: visualBundle.visualStyle,
-            overlaySettings: {
-              ...project.brand.overlaySettings,
-              ...visualBundle.overlayPatch,
-            },
+            ...explicitPack.brandPatch,
           }
-        : project.brand;
-      const styledSlides = visualBundle
-        ? payload.slides.map((s) => ({ ...s, theme: visualBundle.suggestedSlideTheme }))
+        : autoVisualBundle
+          ? {
+              ...project.brand,
+              customTheme: autoVisualBundle.customTheme,
+              visualStyle: autoVisualBundle.visualStyle,
+              overlaySettings: {
+                ...project.brand.overlaySettings,
+                ...autoVisualBundle.overlayPatch,
+              },
+            }
+          : project.brand;
+      const styledSlides = chosenSlideTheme
+        ? payload.slides.map((s) => ({
+            ...s,
+            theme: chosenSlideTheme,
+            visualData:
+              (s.layout === "hero_hook" || s.layout === "challenge_outro") &&
+              !s.visualData?.cardTone
+                ? { ...(s.visualData || {}), cardTone: "bold_accent" as const }
+                : s.visualData,
+          }))
         : payload.slides;
+
+      let finalSlides = styledSlides;
+      let autoTtsSummary = "";
+
+      if (autoGenerateTts && !abortController.signal.aborted) {
+        setGenerationProgress({ percent: 82, stage: "توليد التعليق الصوتي وموازنة الإيقاع..." });
+        const ttsResult = await synthesizeTtsForSlidesBatch(
+          styledSlides,
+          nextBrand.voiceName,
+          nextBrand.audioSettings,
+          abortController.signal
+        );
+        finalSlides = ttsResult.slides;
+        if (ttsResult.errorMessage) {
+          autoTtsSummary = ` (تم توليد ${ttsResult.generatedCount} مقاطع صوتية وتوقف الباقي: ${ttsResult.errorMessage})`;
+        } else if (ttsResult.aborted) {
+          autoTtsSummary = ` (تم توليد ${ttsResult.generatedCount} مقاطع صوتية قبل الإلغاء)`;
+        } else if (ttsResult.generatedCount > 0) {
+          autoTtsSummary = ` مع ${ttsResult.generatedCount} تعليقاً صوتياً وموازنة الإيقاع`;
+        }
+      }
 
       const nextProject: MathProject = {
         id: `proj-${Date.now()}`,
@@ -951,9 +1212,10 @@ export default function App() {
         exportQuality: activeExportQuality,
         hashtags: payload.hashtags,
         description: payload.description,
+        questionAnalysis: payload.questionAnalysis,
         createdAt: new Date().toISOString(),
         brand: nextBrand,
-        slides: styledSlides,
+        slides: finalSlides,
       };
       setProject(nextProject);
       resetHistory();
@@ -969,14 +1231,25 @@ export default function App() {
           .catch(() => {});
       }
       setNoticeMsg(
-        visualBundle
-          ? `تم توليد ${payload.slides.length} مشهداً بمظهر فريد (${visualBundle.labelSummary}).`
-          : `تم توليد وحفظ ${payload.slides.length} مشهداً بعنوان «${nextTitle}».`
+        chosenVisualSummary
+          ? `تم توليد ${finalSlides.length} مشهداً بأسلوب (${chosenVisualSummary})${autoTtsSummary}.`
+          : `تم توليد وحفظ ${finalSlides.length} مشهداً بعنوان «${nextTitle}»${autoTtsSummary}.`
       );
       setActiveScreen(window.innerWidth < 1024 ? "preview" : "editor");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "حدث خطأ أثناء التوليد.");
+      const e = err as { name?: string; message?: string };
+      const isAborted =
+        abortController.signal.aborted ||
+        e?.name === "AbortError" ||
+        (e?.message || "").includes("REQUEST_ABORTED");
+      if (isAborted) {
+        setNoticeMsg("تم إلغاء توليد الدرس.");
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "حدث خطأ أثناء التوليد.");
+      }
     } finally {
+      lessonAbortRef.current = null;
+      setGenerationProgress(null);
       setIsGeneratingLesson(false);
     }
   };
@@ -1120,11 +1393,20 @@ export default function App() {
         if (payload.slides.length === 0) {
           throw new Error(`تعذّر توليد الحلقة ${ep}.`);
         }
+        const epExplicitPack =
+          styleMode === "smart_unique" && selectedPackId !== "auto"
+            ? buildBrandPatchForPresentationPack(rollingBrand, selectedPackId)
+            : null;
         const epVisual =
-          styleMode === "smart_unique"
+          styleMode === "smart_unique" && !epExplicitPack
             ? generateUniqueVisualLook(rollingBrand, payload.visualDirection)
             : null;
-        if (epVisual) {
+        if (epExplicitPack) {
+          rollingBrand = {
+            ...rollingBrand,
+            ...epExplicitPack.brandPatch,
+          };
+        } else if (epVisual) {
           rollingBrand = {
             ...rollingBrand,
             customTheme: epVisual.customTheme,
@@ -1135,8 +1417,11 @@ export default function App() {
             },
           };
         }
-        const epSlides = epVisual
-          ? payload.slides.map((s) => ({ ...s, theme: epVisual.suggestedSlideTheme }))
+        const epSlideTheme = epExplicitPack
+          ? epExplicitPack.suggestedSlideTheme
+          : epVisual?.suggestedSlideTheme || null;
+        const epSlides = epSlideTheme
+          ? payload.slides.map((s) => ({ ...s, theme: epSlideTheme }))
           : payload.slides;
 
         const epProject: MathProject = {
@@ -1310,16 +1595,21 @@ export default function App() {
     }
   };
 
-  const generateTtsForSlide = async (idx: number, slidesSnapshot?: MathSlide[]): Promise<MathSlide | null> => {
+  const generateTtsForSlide = async (
+    idx: number,
+    slidesSnapshot?: MathSlide[],
+    voiceNameOverride?: string
+  ): Promise<MathSlide | null> => {
     const targetSlides = slidesSnapshot || project.slides;
     const slide = targetSlides[idx];
     if (!slide || !slide.narration.trim()) return null;
+    const chosenVoiceName = voiceNameOverride || project.brand.voiceName;
 
     let audioBase64 = "";
     if (isStandaloneClientAiMode()) {
       const ttsRes = await generateTtsDirect({
         text: slide.narration,
-        voiceName: project.brand.voiceName,
+        voiceName: chosenVoiceName,
       });
       audioBase64 = ttsRes.audioBase64;
     } else {
@@ -1328,7 +1618,7 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: slide.narration,
-          voiceName: project.brand.voiceName,
+          voiceName: chosenVoiceName,
         }),
       });
       const rawText = await res.text();
@@ -2511,6 +2801,23 @@ export default function App() {
                       placeholder="مثلاً: شرح نظرية فيثاغورس من الصفر، أو حل معادلة (x+3)² = 25، أو ارفع صورة مسألة من الكتاب..."
                       className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
                     />
+                    {inferredTopicDomain && inferredTopicDomain !== "auto" && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-900">
+                        <span>
+                          القسم المكتشف تلقائياً للموضوع:{" "}
+                          <strong className="font-bold">
+                            {getMathDomainSpec(inferredTopicDomain).badge}
+                          </strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setMathDomain(inferredTopicDomain)}
+                          className="font-bold text-[#0284C7] hover:underline whitespace-nowrap"
+                        >
+                          تثبيت هذا القسم
+                        </button>
+                      </div>
+                    )}
                     {problemImage && (
                       <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-sky-50 border border-sky-200">
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -2624,53 +2931,93 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Quick Visual Diversity Lab Bar (Anti-Repetition Controls) */}
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                        <Palette className="w-3.5 h-3.5 text-[#DC2626]" />
-                        <span>تخصيص المظهر ومنع التكرار</span>
-                      </span>
-                      <span className="text-[11px] text-slate-500 truncate">
-                        الخلفية:{" "}
-                        {BACKGROUND_PATTERN_OPTIONS.find(
-                          (b) => b.id === (project.brand.visualStyle?.backgroundPattern || "auto")
-                        )?.label || "تلقائي"}{" "}
-                        · الخط:{" "}
-                        {FONT_PRESET_OPTIONS.find(
-                          (f) => f.id === (project.brand.visualStyle?.fontPreset || "cairo")
-                        )?.previewName || "القاهرة"}
-                      </span>
+                  {/* Upfront Presentation & Animation Style Gallery + Anti-Repetition Lab */}
+                  <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                          <Palette className="w-3.5 h-3.5 text-[#DC2626]" />
+                          <span>طريقة العرض والأنيميشن ({PRESENTATION_STYLE_PACKS.length} حزمة جاهزة)</span>
+                        </span>
+                        <span className="text-[11px] text-slate-500 truncate">
+                          {styleMode === "smart_unique" && selectedPackId === "auto"
+                            ? "الوضع الحالي: تنوع ذكي تلقائي يبتكر أسلوباً مختلفاً لكل فيديو"
+                            : `الوضع الحالي: ${
+                                PRESENTATION_STYLE_PACKS.find((p) => p.id === selectedPackId)?.name ||
+                                "أسلوب مخصّص"
+                              } · ${
+                                STAGE_MOTION_OPTIONS.find(
+                                  (m) => m.id === (project.brand.visualStyle?.motionStyle || "smooth_glide")
+                                )?.label || "حركة متزنة"
+                              }`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {selectedPackId !== "auto" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPackId("auto");
+                              setStyleMode("smart_unique");
+                              setNoticeMsg("تم تفعيل الاختيار الذكي التلقائي للأسلوب عند التوليد.");
+                            }}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg border border-sky-200 bg-sky-50 text-sky-900 text-[11px] font-bold hover:bg-sky-100 transition-colors whitespace-nowrap"
+                          >
+                            تلقائي عند التوليد
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={openVisualLabSidebar}
+                          className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 text-[11px] font-bold hover:bg-slate-100 transition-colors flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <Palette className="w-3.5 h-3.5" />
+                          <span>الخلفيات والخطوط</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const bundle = generateUniqueVisualLook(project.brand);
-                          handleUpdateBrand({
-                            customTheme: bundle.customTheme,
-                            visualStyle: bundle.visualStyle,
-                            overlaySettings: {
-                              ...project.brand.overlaySettings,
-                              ...bundle.overlayPatch,
-                            },
-                          });
-                          setNoticeMsg(`تم تطبيق مظهر فريد: ${bundle.labelSummary}`);
-                        }}
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 transition-colors flex items-center gap-1 whitespace-nowrap"
-                      >
-                        <Shuffle className="w-3.5 h-3.5 text-amber-400" />
-                        <span>مظهر فريد 🎲</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={openVisualLabSidebar}
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 text-[11px] font-bold hover:bg-slate-100 transition-colors flex items-center gap-1 whitespace-nowrap"
-                      >
-                        <Palette className="w-3.5 h-3.5" />
-                        <span>الخلفيات والخطوط 🎨</span>
-                      </button>
-                    </div>
+
+                    <PresentationStyleGallery
+                      brand={project.brand}
+                      onSelectPack={(packId) => {
+                        const res = buildBrandPatchForPresentationPack(project.brand, packId);
+                        if (res) {
+                          handleUpdateBrand(res.brandPatch);
+                          setSelectedPackId(res.pack.id);
+                          setStyleMode("smart_unique");
+                          setNoticeMsg(`تم اختيار أسلوب العرض: ${res.pack.name}`);
+                        }
+                      }}
+                      onStepPack={(delta: 1 | -1, category: PresentationStyleCategory) => {
+                        const res = stepPresentationStylePack(project.brand, delta, category);
+                        handleUpdateBrand(res.brandPatch);
+                        setSelectedPackId(res.pack.id);
+                        setStyleMode("smart_unique");
+                      }}
+                      onRandomLook={() => {
+                        const bundle = generateUniqueVisualLook(project.brand);
+                        handleUpdateBrand({
+                          customTheme: bundle.customTheme,
+                          visualStyle: bundle.visualStyle,
+                          overlaySettings: {
+                            ...project.brand.overlaySettings,
+                            ...bundle.overlayPatch,
+                          },
+                        });
+                        setSelectedPackId("auto");
+                        setStyleMode("smart_unique");
+                        setNoticeMsg(`تم تطبيق مظهر فريد: ${bundle.labelSummary}`);
+                      }}
+                      onChangeMotionStyle={(motionStyle: StageMotionPreset) => {
+                        handleUpdateBrand({
+                          visualStyle: {
+                            ...project.brand.visualStyle,
+                            presentationPackId: undefined,
+                            motionStyle,
+                          },
+                        });
+                      }}
+                    />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2744,6 +3091,15 @@ export default function App() {
                       />
                       <span>إضافة مشهد تحدي ختامي</span>
                     </label>
+                    <label className="flex items-center gap-2 min-h-[36px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoGenerateTts}
+                        onChange={(e) => setAutoGenerateTts(e.target.checked)}
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span>توليد التعليق الصوتي وموازنة الإيقاع تلقائياً</span>
+                    </label>
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-2 min-w-0">
@@ -2762,6 +3118,17 @@ export default function App() {
                           : "توليد المشاهد الآن"}
                       </span>
                     </button>
+
+                    {isGeneratingLesson && !seriesProgress && (
+                      <button
+                        type="button"
+                        onClick={handleCancelLessonGeneration}
+                        className="min-h-[48px] px-4 rounded-xl border border-red-300 bg-red-50 text-red-700 text-xs font-bold hover:bg-red-100 transition-colors flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+                      >
+                        <X className="w-4 h-4" />
+                        <span>إلغاء</span>
+                      </button>
+                    )}
 
                     <div className="flex items-center justify-between sm:justify-start gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1 shrink-0 max-w-full">
                       <select
@@ -2790,6 +3157,24 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+
+                  {isGeneratingLesson && generationProgress && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-800 truncate">
+                          {generationProgress.stage}
+                        </span>
+                        <span className="font-mono-num font-bold text-[#DC2626] shrink-0">
+                          {generationProgress.percent}%
+                        </span>
+                      </div>
+                      <progress
+                        value={Math.max(4, Math.min(100, generationProgress.percent))}
+                        max={100}
+                        className="w-full h-2 rounded-full overflow-hidden bg-slate-200 accent-[#DC2626] [&::-webkit-progress-bar]:bg-slate-200 [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-value]:bg-[#DC2626] [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:transition-all [&::-moz-progress-bar]:bg-[#DC2626]"
+                      />
+                    </div>
+                  )}
                 </div>
                 )}
 
@@ -2920,6 +3305,7 @@ export default function App() {
                   onBalancePacing={handleBalancePacing}
                   onExtendLesson={handleExtendLesson}
                   isExtendingLesson={isExtendingLesson}
+                  questionAnalysis={project.questionAnalysis}
                 />
               </div>
             )}

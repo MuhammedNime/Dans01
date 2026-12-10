@@ -31,6 +31,7 @@ import { getEffectiveSlideDuration, getSpeechWindowRatio } from "./slideTiming";
 import { isHexLight, resolveSlidePalette, type ThemePalette } from "./themePalette";
 import {
   resolveEffectiveBackgroundPattern,
+  resolveEffectiveMotionStyle,
   resolveFontFamilies,
 } from "./visualDirector";
 import type { CaptionHighlightStyle } from "../types";
@@ -728,14 +729,19 @@ export function renderSlideFrame(
   const spec = getAspectRatioSpec(aspectRatio);
   const duration = getEffectiveSlideDuration(slide, brand.audioSettings);
   const progress = Math.max(0, Math.min(1, slideElapsedSec / duration));
-  const enter = easeOutCubic(Math.min(1, slideElapsedSec / 0.45));
-  const pop = easeOutBack(Math.min(1, slideElapsedSec / 0.55));
-  const crossProgress = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.55) / 0.4)));
   const visualStyle = brand.visualStyle;
   const palette = resolveSlidePalette(slide.theme, brand.customTheme, visualStyle);
   const fontPair = resolveFontFamilies(visualStyle?.fontPreset);
   const bgPattern = resolveEffectiveBackgroundPattern(slide.theme, visualStyle);
   const cardStyle = visualStyle?.cardStyle || "auto";
+  const motionStyle = resolveEffectiveMotionStyle(slide.theme, visualStyle);
+  const ambientT = globalElapsedSec ?? slideElapsedSec;
+  const enter =
+    motionStyle === "kinetic_pop"
+      ? easeOutCubic(Math.min(1, slideElapsedSec / 0.34))
+      : easeOutCubic(Math.min(1, slideElapsedSec / 0.45));
+  const pop = easeOutBack(Math.min(1, slideElapsedSec / (motionStyle === "kinetic_pop" ? 0.44 : 0.55)));
+  const crossProgress = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.55) / 0.4)));
   const isDarkStage = brand.customTheme?.enabled
     ? !isHexLight(palette.bg)
     : slide.theme === "dark" || slide.theme === "navy" || slide.theme === "chalkboard";
@@ -819,9 +825,12 @@ export function renderSlideFrame(
   } else if (bgPattern === "concentric") {
     ctx.strokeStyle = palette.gridLine;
     ctx.lineWidth = 2;
-    for (let ringIdx = 1; ringIdx <= 8; ringIdx++) {
+    const pulseOffset = (ambientT * 20) % 130;
+    for (let ringIdx = 0; ringIdx <= 8; ringIdx++) {
+      const r = 130 * ringIdx + pulseOffset;
+      if (r < 24) continue;
       ctx.beginPath();
-      ctx.arc(spec.width * 0.5, spec.height * 0.45, 130 * ringIdx, 0, Math.PI * 2);
+      ctx.arc(spec.width * 0.5, spec.height * 0.45, r, 0, Math.PI * 2);
       ctx.stroke();
     }
   } else if (bgPattern === "diagonal") {
@@ -837,30 +846,34 @@ export function renderSlideFrame(
   } else if (bgPattern === "math_watermark") {
     const syms = ["π", "∑", "√", "∞", "∫", "Δ", "θ", "≈", "÷", "×"];
     ctx.fillStyle = palette.ink;
-    ctx.globalAlpha = isDarkStage ? 0.045 : 0.055;
+    ctx.globalAlpha = isDarkStage ? 0.048 : 0.058;
     ctx.font = `800 72px ${fontPair.canvasDisplay}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (let row = 0; row < 5; row++) {
       for (let col = 0; col < 4; col++) {
         const idx = row * 4 + col;
+        const driftY = Math.sin(ambientT * 0.85 + idx * 0.9) * 14;
+        const tilt = Math.sin(ambientT * 0.55 + idx * 1.1) * 4;
         const sx = ((col + 0.55) / 4) * spec.width + (row % 2 === 0 ? -24 : 24);
-        const sy = ((row + 0.5) / 5) * spec.height;
+        const sy = ((row + 0.5) / 5) * spec.height + driftY;
         ctx.save();
         ctx.translate(sx, sy);
-        ctx.rotate((((idx % 2 === 0 ? -1 : 1) * 14) * Math.PI) / 180);
+        ctx.rotate((((idx % 2 === 0 ? -1 : 1) * 14 + tilt) * Math.PI) / 180);
         ctx.fillText(syms[idx % syms.length], 0, 0);
         ctx.restore();
       }
     }
     ctx.globalAlpha = 1;
   } else if (bgPattern === "aurora_mesh") {
+    const orb1X = spec.width * (0.8 + 0.06 * Math.sin(ambientT * 0.55));
+    const orb1Y = spec.height * (0.18 + 0.05 * Math.cos(ambientT * 0.45));
     const g1 = ctx.createRadialGradient(
-      spec.width * 0.82,
-      spec.height * 0.18,
+      orb1X,
+      orb1Y,
       20,
-      spec.width * 0.82,
-      spec.height * 0.18,
+      orb1X,
+      orb1Y,
       Math.max(spec.width, spec.height) * 0.52
     );
     g1.addColorStop(0, palette.accentSoft);
@@ -868,17 +881,19 @@ export function renderSlideFrame(
     ctx.fillStyle = g1;
     ctx.fillRect(0, 0, spec.width, spec.height);
 
+    const orb2X = spec.width * (0.18 + 0.06 * Math.cos(ambientT * 0.5));
+    const orb2Y = spec.height * (0.8 + 0.05 * Math.sin(ambientT * 0.42));
     const g2 = ctx.createRadialGradient(
-      spec.width * 0.18,
-      spec.height * 0.8,
+      orb2X,
+      orb2Y,
       20,
-      spec.width * 0.18,
-      spec.height * 0.8,
+      orb2X,
+      orb2Y,
       Math.max(spec.width, spec.height) * 0.52
     );
     g2.addColorStop(0, palette.secondaryAccent);
     g2.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.globalAlpha = 0.14;
+    ctx.globalAlpha = 0.16;
     ctx.fillStyle = g2;
     ctx.fillRect(0, 0, spec.width, spec.height);
     ctx.globalAlpha = 1;
@@ -892,7 +907,11 @@ export function renderSlideFrame(
     const spot = ctx.createRadialGradient(spotX, spotY, 20, spotX, spotY, spotR);
     spot.addColorStop(0, palette.accentSoft);
     spot.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.globalAlpha = 0.34;
+    const breathAlpha =
+      motionStyle === "manim_glow" || motionStyle === "neon_pulse"
+        ? 0.28 + 0.14 * (0.5 + 0.5 * Math.sin(ambientT * 2.1)) + 0.1 * liveVoicePulse
+        : 0.34;
+    ctx.globalAlpha = breathAlpha;
     ctx.fillStyle = spot;
     ctx.fillRect(0, 0, spec.width, spec.height);
   }
@@ -909,14 +928,14 @@ export function renderSlideFrame(
     ctx.fillRect(0, 0, spec.width, spec.height);
   }
 
-  // Card Style Stage Architectural Frame Accents
+  // Card Style & Motion Style Architectural Frame Accents
   if (cardStyle === "sharp_editorial") {
     ctx.strokeStyle = palette.cardBorder;
     ctx.lineWidth = 1.5;
     ctx.strokeRect(22, 22, spec.width - 44, spec.height - 44);
     ctx.strokeStyle = palette.accent;
     ctx.lineWidth = 4;
-    const bLen = 28;
+    const bLen = motionStyle === "kinetic_pop" ? Math.round(28 + 6 * pop) : 28;
     const corners = [
       [22, 22, 1, 1],
       [spec.width - 22, 22, -1, 1],
@@ -930,14 +949,19 @@ export function renderSlideFrame(
       ctx.lineTo(cx0 + dx * bLen, cy0);
       ctx.stroke();
     }
-  } else if (cardStyle === "neon_glow") {
+  } else if (cardStyle === "neon_glow" || motionStyle === "neon_pulse") {
+    const pulseOsc = 0.5 + 0.5 * Math.sin(ambientT * 3.1);
+    const neonAlpha =
+      motionStyle === "neon_pulse"
+        ? Math.min(0.95, 0.48 + 0.28 * pulseOsc + 0.22 * liveVoicePulse)
+        : 0.65;
     ctx.save();
-    ctx.globalAlpha = 0.65;
+    ctx.globalAlpha = neonAlpha;
     drawRoundedRect(ctx, 20, 20, spec.width - 40, spec.height - 40, 28);
     ctx.strokeStyle = palette.accent;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = motionStyle === "neon_pulse" ? 2.5 + 1.2 * pulseOsc : 2.5;
     ctx.shadowColor = palette.accent;
-    ctx.shadowBlur = 22;
+    ctx.shadowBlur = motionStyle === "neon_pulse" ? 20 + 16 * pulseOsc : 22;
     ctx.stroke();
     ctx.restore();
   } else if (cardStyle === "glass") {
@@ -1029,6 +1053,31 @@ export function renderSlideFrame(
       ctx.textBaseline = "middle";
       ctx.direction = "rtl";
       ctx.fillText(slide.title, 0, curY);
+      curY += 38;
+    }
+    if (
+      motionStyle === "manim_glow" ||
+      motionStyle === "chalk_sketch" ||
+      motionStyle === "handwriting_flow"
+    ) {
+      const ruleSweep = easeOutCubic(Math.min(1, slideElapsedSec / 0.55));
+      const ruleW = 240 * ruleSweep;
+      const startX =
+        headerAlign === "center" ? -ruleW / 2 : headerAlign === "left" ? 0 : -ruleW;
+      ctx.save();
+      ctx.strokeStyle = motionStyle === "manim_glow" ? palette.secondaryAccent : palette.accent;
+      ctx.lineWidth = motionStyle === "chalk_sketch" ? 4.5 : 3.5;
+      ctx.lineCap = "round";
+      if (motionStyle === "chalk_sketch") ctx.setLineDash([12, 8]);
+      if (motionStyle === "manim_glow") {
+        ctx.shadowColor = palette.secondaryAccent;
+        ctx.shadowBlur = 14;
+      }
+      ctx.beginPath();
+      ctx.moveTo(startX, curY);
+      ctx.lineTo(startX + ruleW, curY);
+      ctx.stroke();
+      ctx.restore();
     }
     ctx.restore();
   }
@@ -1053,12 +1102,24 @@ export function renderSlideFrame(
   // 3. Central Motion Graphics Stage (virtual 1080x1920 scaled & centered into target canvas)
   const centerX = CANVAS_WIDTH / 2;
   const stageCenterY = 860;
-  const slideOffsetY = (1 - enter) * 44;
+  const slideOffsetX = motionStyle === "handwriting_flow" ? (1 - enter) * 28 : 0;
+  const slideOffsetY =
+    motionStyle === "kinetic_pop"
+      ? (1 - enter) * 30
+      : motionStyle === "handwriting_flow"
+        ? (1 - enter) * 14
+        : (1 - enter) * 44;
+  const stageMotionScale = motionStyle === "kinetic_pop" ? 0.94 + 0.06 * pop : 1;
 
   ctx.save();
   ctx.translate(spec.stageOffsetX, spec.stageOffsetY);
   ctx.scale(spec.stageScale, spec.stageScale);
-  ctx.translate(0, slideOffsetY);
+  ctx.translate(slideOffsetX, slideOffsetY);
+  if (stageMotionScale !== 1) {
+    ctx.translate(centerX, stageCenterY);
+    ctx.scale(stageMotionScale, stageMotionScale);
+    ctx.translate(-centerX, -stageCenterY);
+  }
 
   if (slide.layout === "hero_hook") {
     const hookStyle = resolveHookStyle(slide, slideIndex);

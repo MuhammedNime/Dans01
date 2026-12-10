@@ -259,9 +259,36 @@ export function computeMorphFrame(
   const N = stages.length;
   const M = Math.max(1, N - 1);
   const progress = Math.max(0, Math.min(0.9999, slideElapsedSec / Math.max(1.5, duration)));
-  const span = 1 / M;
-  const transIdx = Math.min(M - 1, Math.floor(progress / span));
-  const localP = clamp01((progress - transIdx * span) / span);
+
+  const hasAnyCue = stages.some((st) => Boolean(st.spokenCue && st.spokenCue.trim()));
+  let transIdx = 0;
+  let localP = 0;
+
+  if (!hasAnyCue) {
+    const span = 1 / M;
+    transIdx = Math.min(M - 1, Math.floor(progress / span));
+    localP = clamp01((progress - transIdx * span) / span);
+  } else {
+    const transWeights = Array.from({ length: M }, (_, idx) => {
+      const aCue = (stages[idx]?.spokenCue || "").trim().split(/\s+/).filter(Boolean).length;
+      const bCue = (stages[idx + 1]?.spokenCue || "").trim().split(/\s+/).filter(Boolean).length;
+      const cueScore = aCue * 0.7 + bCue * 0.55;
+      const noteScore = ((stages[idx]?.note || "").trim().length + (stages[idx + 1]?.expr || "").trim().length) * 0.15;
+      return Math.max(4, cueScore * 2.2 + noteScore);
+    });
+    const totalW = transWeights.reduce((acc, w) => acc + w, 0) || 1;
+    let accum = 0;
+    for (let i = 0; i < M; i++) {
+      const startFrac = accum / totalW;
+      accum += transWeights[i];
+      const endFrac = i === M - 1 ? 1 : accum / totalW;
+      if (progress >= startFrac && (progress < endFrac || i === M - 1)) {
+        transIdx = i;
+        localP = clamp01((progress - startFrac) / Math.max(0.0001, endFrac - startFrac));
+        break;
+      }
+    }
+  }
 
   const fromStage = stages[transIdx];
   const toStage = stages[transIdx + 1] || stages[transIdx];

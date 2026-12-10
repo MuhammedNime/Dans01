@@ -67,6 +67,7 @@ export function resolveLiveSolveSteps(slide: MathSlide): LiveSolveStep[] {
       expr: m.expr,
       propertyLabel: m.note || "",
       note: m.note || "",
+      spokenCue: m.spokenCue || "",
       accentPart: m.toToken || m.movingToken || "",
       crossOutPart: m.motionType === "cancel_merge" ? m.movingToken || "" : "",
       isFinalAnswer: idx === morphs.length - 1,
@@ -79,6 +80,7 @@ export function resolveLiveSolveSteps(slide: MathSlide): LiveSolveStep[] {
       expr: st.expr,
       propertyLabel: st.note,
       note: st.note,
+      spokenCue: st.spokenCue || "",
       isFinalAnswer: idx === slide.steps!.length - 1,
     }));
   }
@@ -133,7 +135,12 @@ export function computeLiveSolveFrame(
   const weights = steps.map((st) => {
     const hasProp = Boolean((st.propertyLabel || st.note || "").trim());
     const hasCross = Boolean((st.crossOutPart || "").trim());
-    return Math.max(12, st.expr.trim().length * 0.9 + (hasProp ? 12 : 0) + (hasCross ? 8 : 0));
+    const cueWords = (st.spokenCue || "").trim().split(/\s+/).filter(Boolean).length;
+    const cueWeight = cueWords > 0 ? cueWords * 4.5 : 0;
+    return Math.max(
+      12,
+      st.expr.trim().length * 0.85 + (hasProp ? 10 : 0) + (hasCross ? 8 : 0) + cueWeight
+    );
   });
   const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
 

@@ -10,6 +10,7 @@ import type {
   ProgressBarStyle,
   SlideTheme,
   SlideTransitionType,
+  StageMotionPreset,
 } from "../types";
 import { CUSTOM_THEME_PRESETS, generateRandomHarmonyPalette } from "./themePalette";
 
@@ -138,6 +139,352 @@ export const PROGRESS_STYLE_OPTIONS: {
   { id: "top_line", label: "علوي رفيع متصل" },
 ];
 
+export const STAGE_MOTION_OPTIONS: {
+  id: StageMotionPreset;
+  label: string;
+  desc: string;
+}[] = [
+  { id: "smooth_glide", label: "انسياب ناعم", desc: "دخول سلس ومتزن لكل العناصر" },
+  { id: "kinetic_pop", label: "قفزة حركية (Reels)", desc: "إيقاع سريع ونبض مرن لشد الانتباه" },
+  { id: "manim_glow", label: "مانيم الهندسي (3B1B)", desc: "توهّج هندسي ومسح ضوئي متقن" },
+  { id: "neon_pulse", label: "نبض نيون ليلي", desc: "أطر مضيئة تنبض مع الصوت" },
+  { id: "chalk_sketch", label: "رسم طباشيري", desc: "تسطير وتأشير سبوري حي" },
+  { id: "handwriting_flow", label: "انسياب قلم ودفتر", desc: "تدرّج كتابة سلس على الورق" },
+];
+
+export type PresentationStyleCategory =
+  | "all"
+  | "kinetic"
+  | "dark_neon"
+  | "board_paper"
+  | "editorial_glass";
+
+export const PRESENTATION_STYLE_CATEGORY_TABS: {
+  id: PresentationStyleCategory;
+  label: string;
+}[] = [
+  { id: "all", label: "كل الأساليب (14)" },
+  { id: "kinetic", label: "سريع وحماسي (Shorts)" },
+  { id: "dark_neon", label: "مانيم ونيون ليلي" },
+  { id: "board_paper", label: "سبورة ودفتر قلم" },
+  { id: "editorial_glass", label: "زجاجي وتحريري" },
+];
+
+export interface PresentationStylePack {
+  id: string;
+  name: string;
+  category: Exclude<PresentationStyleCategory, "all">;
+  tagline: string;
+  suggestedSlideTheme: SlideTheme;
+  palette: CustomThemePalette;
+  visualStyle: BrandVisualStyle;
+  overlayPatch: Partial<OverlaySettings>;
+}
+
+function pickPaletteById(id: string): CustomThemePalette {
+  const found = CUSTOM_THEME_PRESETS.find((p) => p.id === id);
+  return found
+    ? { ...found.palette, enabled: true }
+    : { ...CUSTOM_THEME_PRESETS[0].palette, enabled: true };
+}
+
+export const PRESENTATION_STYLE_PACKS: PresentationStylePack[] = [
+  {
+    id: "ai_toolkit_shorts",
+    name: "أسلوب ai.toolkit السريع",
+    category: "kinetic",
+    tagline: "تباين قرمزي حاد · نقاط شبكية · قفزة ريلز سريعة",
+    suggestedSlideTheme: "light",
+    palette: pickPaletteById("crimson_editorial"),
+    visualStyle: {
+      presentationPackId: "ai_toolkit_shorts",
+      backgroundPattern: "dots",
+      fontPreset: "cairo",
+      cardStyle: "sharp_editorial",
+      motionStyle: "kinetic_pop",
+      patternOpacity: 1.05,
+    },
+    overlayPatch: {
+      transition: "flip_pop",
+      progressBarStyle: "segments",
+      captionHighlightStyle: "pill",
+    },
+  },
+  {
+    id: "manim_3b1b",
+    name: "مانيم الهندسي (3Blue1Brown)",
+    category: "dark_neon",
+    tagline: "مخطط أزرق عميق · توهّج هندسي · انتقال سينمائي",
+    suggestedSlideTheme: "navy",
+    palette: pickPaletteById("blueprint_cobalt"),
+    visualStyle: {
+      presentationPackId: "manim_3b1b",
+      backgroundPattern: "grid",
+      fontPreset: "readex",
+      cardStyle: "glass",
+      motionStyle: "manim_glow",
+      patternOpacity: 1.1,
+    },
+    overlayPatch: {
+      transition: "fade",
+      progressBarStyle: "top_line",
+      captionHighlightStyle: "glow",
+    },
+  },
+  {
+    id: "dark_neon_reels",
+    name: "النيون السينمائي الداكن",
+    category: "dark_neon",
+    tagline: "إضاءة نيون متوهّجة · خلفية ضوئية مزدوجة · تكبير سلس",
+    suggestedSlideTheme: "dark",
+    palette: pickPaletteById("cyber_violet"),
+    visualStyle: {
+      presentationPackId: "dark_neon_reels",
+      backgroundPattern: "aurora_mesh",
+      fontPreset: "changa",
+      cardStyle: "neon_glow",
+      motionStyle: "neon_pulse",
+      patternOpacity: 1.15,
+    },
+    overlayPatch: {
+      transition: "zoom",
+      progressBarStyle: "continuous",
+      captionHighlightStyle: "glow",
+    },
+  },
+  {
+    id: "chalkboard_master",
+    name: "السبورة التفاعلية (Chalkboard)",
+    category: "board_paper",
+    tagline: "سبورة خضراء · رموز رياضية عائمة · خط طباشيري حي",
+    suggestedSlideTheme: "chalkboard",
+    palette: pickPaletteById("chalk_classic"),
+    visualStyle: {
+      presentationPackId: "chalkboard_master",
+      backgroundPattern: "math_watermark",
+      fontPreset: "amiri",
+      cardStyle: "paper_stack",
+      motionStyle: "chalk_sketch",
+      patternOpacity: 1.0,
+    },
+    overlayPatch: {
+      transition: "slide_up",
+      progressBarStyle: "continuous",
+      captionHighlightStyle: "underline",
+    },
+  },
+  {
+    id: "notebook_handwrite",
+    name: "الدفتر الورقي والقلم",
+    category: "board_paper",
+    tagline: "دفتر مسطّر بهامش · ورق دافئ · انسياب كتابة بالقلم",
+    suggestedSlideTheme: "paper",
+    palette: pickPaletteById("warm_paper"),
+    visualStyle: {
+      presentationPackId: "notebook_handwrite",
+      backgroundPattern: "notebook",
+      fontPreset: "tajawal",
+      cardStyle: "paper_stack",
+      motionStyle: "handwriting_flow",
+      patternOpacity: 1.1,
+    },
+    overlayPatch: {
+      transition: "slide_right",
+      progressBarStyle: "top_line",
+      captionHighlightStyle: "underline",
+    },
+  },
+  {
+    id: "isometric_3d_arch",
+    name: "الهندسة الأيزومترية 3D",
+    category: "dark_neon",
+    tagline: "شبكة مثلثات معمارية · تركواز ليلي · توهّج ثلاثي الأبعاد",
+    suggestedSlideTheme: "navy",
+    palette: pickPaletteById("midnight_teal"),
+    visualStyle: {
+      presentationPackId: "isometric_3d_arch",
+      backgroundPattern: "isometric",
+      fontPreset: "readex",
+      cardStyle: "sharp_editorial",
+      motionStyle: "manim_glow",
+      patternOpacity: 1.05,
+    },
+    overlayPatch: {
+      transition: "zoom",
+      progressBarStyle: "segments",
+      captionHighlightStyle: "pill",
+    },
+  },
+  {
+    id: "obsidian_gold_quiz",
+    name: "الملكي الذهبي (للتحديات)",
+    category: "kinetic",
+    tagline: "أسود ملكي · حلقات رادار متحركة · إطارات ذهبية متوهّجة",
+    suggestedSlideTheme: "dark",
+    palette: pickPaletteById("obsidian_gold"),
+    visualStyle: {
+      presentationPackId: "obsidian_gold_quiz",
+      backgroundPattern: "concentric",
+      fontPreset: "almarai",
+      cardStyle: "neon_glow",
+      motionStyle: "kinetic_pop",
+      patternOpacity: 1.15,
+    },
+    overlayPatch: {
+      transition: "flip_pop",
+      progressBarStyle: "segments",
+      captionHighlightStyle: "glow",
+    },
+  },
+  {
+    id: "nordic_frosted_glass",
+    name: "الزجاج الجليدي (Apple Style)",
+    category: "editorial_glass",
+    tagline: "صفاء سماوي · بطاقات زجاجية شفافة · انسياب فائق النعومة",
+    suggestedSlideTheme: "light",
+    palette: pickPaletteById("nordic_ice"),
+    visualStyle: {
+      presentationPackId: "nordic_frosted_glass",
+      backgroundPattern: "aurora_mesh",
+      fontPreset: "tajawal",
+      cardStyle: "glass",
+      motionStyle: "smooth_glide",
+      patternOpacity: 0.95,
+    },
+    overlayPatch: {
+      transition: "fade",
+      progressBarStyle: "top_line",
+      captionHighlightStyle: "pill",
+    },
+  },
+  {
+    id: "graphite_lime_turbo",
+    name: "الجرافيت والليموني السريع",
+    category: "kinetic",
+    tagline: "خطوط مائلة ديناميكية · تباين ليموني رياضي · قفزات حماسية",
+    suggestedSlideTheme: "dark",
+    palette: pickPaletteById("graphite_lime"),
+    visualStyle: {
+      presentationPackId: "graphite_lime_turbo",
+      backgroundPattern: "diagonal",
+      fontPreset: "changa",
+      cardStyle: "sharp_editorial",
+      motionStyle: "kinetic_pop",
+      patternOpacity: 1.1,
+    },
+    overlayPatch: {
+      transition: "flip_pop",
+      progressBarStyle: "segments",
+      captionHighlightStyle: "pill",
+    },
+  },
+  {
+    id: "ocean_calculus_deep",
+    name: "المحيط العميق (تفاضل وبراهين)",
+    category: "editorial_glass",
+    tagline: "أزرق محيطي · حلقات تركيز · انسياب هادئ ومريح للعين",
+    suggestedSlideTheme: "navy",
+    palette: pickPaletteById("ocean_cyan"),
+    visualStyle: {
+      presentationPackId: "ocean_calculus_deep",
+      backgroundPattern: "concentric",
+      fontPreset: "cairo",
+      cardStyle: "glass",
+      motionStyle: "smooth_glide",
+      patternOpacity: 1.0,
+    },
+    overlayPatch: {
+      transition: "slide_up",
+      progressBarStyle: "continuous",
+      captionHighlightStyle: "glow",
+    },
+  },
+  {
+    id: "royal_social_pop",
+    name: "الأرجواني الإبداعي (Social)",
+    category: "kinetic",
+    tagline: "أرجواني جريء · لمسات وردية وسماوية · حركة نشطة",
+    suggestedSlideTheme: "dark",
+    palette: pickPaletteById("royal_purple"),
+    visualStyle: {
+      presentationPackId: "royal_social_pop",
+      backgroundPattern: "dots",
+      fontPreset: "readex",
+      cardStyle: "rounded",
+      motionStyle: "kinetic_pop",
+      patternOpacity: 1.1,
+    },
+    overlayPatch: {
+      transition: "zoom",
+      progressBarStyle: "segments",
+      captionHighlightStyle: "pill",
+    },
+  },
+  {
+    id: "desert_olympiad_serif",
+    name: "الرقعة الأكاديمية (أولمبياد)",
+    category: "board_paper",
+    tagline: "دفتر رملي دافئ · خط أميري رصين · انسياب كتابة هادئ",
+    suggestedSlideTheme: "paper",
+    palette: pickPaletteById("desert_sand"),
+    visualStyle: {
+      presentationPackId: "desert_olympiad_serif",
+      backgroundPattern: "math_watermark",
+      fontPreset: "amiri",
+      cardStyle: "paper_stack",
+      motionStyle: "handwriting_flow",
+      patternOpacity: 1.0,
+    },
+    overlayPatch: {
+      transition: "fade",
+      progressBarStyle: "top_line",
+      captionHighlightStyle: "underline",
+    },
+  },
+  {
+    id: "emerald_stem_matrix",
+    name: "الزمرد الرقمي (STEM)",
+    category: "dark_neon",
+    tagline: "أخضر زمردي عميق · شبكة إحداثيات · نبض نيون دافئ",
+    suggestedSlideTheme: "chalkboard",
+    palette: pickPaletteById("forest_emerald"),
+    visualStyle: {
+      presentationPackId: "emerald_stem_matrix",
+      backgroundPattern: "grid",
+      fontPreset: "almarai",
+      cardStyle: "neon_glow",
+      motionStyle: "neon_pulse",
+      patternOpacity: 1.15,
+    },
+    overlayPatch: {
+      transition: "slide_right",
+      progressBarStyle: "continuous",
+      captionHighlightStyle: "glow",
+    },
+  },
+  {
+    id: "minimal_lavender_focus",
+    name: "تركيز نقي بدون تشتيت",
+    category: "editorial_glass",
+    tagline: "خلفية صافية · لافندر هادئ · تركيز كامل على المعادلات",
+    suggestedSlideTheme: "light",
+    palette: pickPaletteById("lavender_mist"),
+    visualStyle: {
+      presentationPackId: "minimal_lavender_focus",
+      backgroundPattern: "clean",
+      fontPreset: "cairo",
+      cardStyle: "rounded",
+      motionStyle: "smooth_glide",
+      patternOpacity: 0.85,
+    },
+    overlayPatch: {
+      transition: "fade",
+      progressBarStyle: "top_line",
+      captionHighlightStyle: "text",
+    },
+  },
+];
+
 export function resolveFontFamilies(fontPreset?: FontStylePreset) {
   return (
     FONT_PRESET_OPTIONS.find((f) => f.id === fontPreset) || FONT_PRESET_OPTIONS[0]
@@ -154,11 +501,95 @@ export function resolveEffectiveBackgroundPattern(
   return "grid";
 }
 
+export function resolveEffectiveMotionStyle(
+  theme: SlideTheme,
+  visualStyle?: BrandVisualStyle
+): StageMotionPreset {
+  if (visualStyle?.motionStyle) return visualStyle.motionStyle;
+  if (theme === "chalkboard") return "chalk_sketch";
+  if (theme === "paper") return "handwriting_flow";
+  if (theme === "navy") return "manim_glow";
+  if (visualStyle?.cardStyle === "neon_glow") return "neon_pulse";
+  return "smooth_glide";
+}
+
+export function resolveActivePresentationPack(brand?: ChannelBrand): PresentationStylePack | null {
+  const packId = brand?.visualStyle?.presentationPackId;
+  if (!packId) return null;
+  return PRESENTATION_STYLE_PACKS.find((p) => p.id === packId) || null;
+}
+
+export function buildBrandPatchForPresentationPack(
+  currentBrand: ChannelBrand,
+  packId: string
+): {
+  pack: PresentationStylePack;
+  suggestedSlideTheme: SlideTheme;
+  brandPatch: Partial<ChannelBrand>;
+} | null {
+  const pack = PRESENTATION_STYLE_PACKS.find((p) => p.id === packId);
+  if (!pack) return null;
+  return {
+    pack,
+    suggestedSlideTheme: pack.suggestedSlideTheme,
+    brandPatch: {
+      customTheme: { ...pack.palette, enabled: true },
+      visualStyle: { ...pack.visualStyle },
+      overlaySettings: {
+        ...currentBrand.overlaySettings,
+        ...pack.overlayPatch,
+      },
+    },
+  };
+}
+
+export function stepPresentationStylePack(
+  currentBrand: ChannelBrand,
+  delta: 1 | -1,
+  category: PresentationStyleCategory = "all"
+): {
+  pack: PresentationStylePack;
+  indexInPool: number;
+  poolLength: number;
+  suggestedSlideTheme: SlideTheme;
+  brandPatch: Partial<ChannelBrand>;
+} {
+  const pool =
+    category === "all"
+      ? PRESENTATION_STYLE_PACKS
+      : PRESENTATION_STYLE_PACKS.filter((p) => p.category === category);
+  const effectivePool = pool.length > 0 ? pool : PRESENTATION_STYLE_PACKS;
+  const activeId = currentBrand.visualStyle?.presentationPackId;
+  const curIdx = effectivePool.findIndex((p) => p.id === activeId);
+  const nextIdx =
+    curIdx < 0
+      ? delta > 0
+        ? 0
+        : effectivePool.length - 1
+      : (curIdx + delta + effectivePool.length) % effectivePool.length;
+  const pack = effectivePool[nextIdx];
+  return {
+    pack,
+    indexInPool: nextIdx,
+    poolLength: effectivePool.length,
+    suggestedSlideTheme: pack.suggestedSlideTheme,
+    brandPatch: {
+      customTheme: { ...pack.palette, enabled: true },
+      visualStyle: { ...pack.visualStyle },
+      overlaySettings: {
+        ...currentBrand.overlaySettings,
+        ...pack.overlayPatch,
+      },
+    },
+  };
+}
+
 export interface VisualDirectionHint {
   paletteId?: string;
   backgroundPattern?: BackgroundPattern;
   fontPreset?: FontStylePreset;
   cardStyle?: CardStylePreset;
+  motionStyle?: StageMotionPreset;
   progressBarStyle?: ProgressBarStyle;
   transition?: SlideTransitionType;
   captionHighlightStyle?: CaptionHighlightStyle;
@@ -299,6 +730,14 @@ export function generateUniqueVisualLook(
   const captionHighlightStyle =
     validAiCap && validAiCap !== prevCap ? validAiCap : pickRandomExcluding(capStyles, prevCap);
 
+  const motionIds = STAGE_MOTION_OPTIONS.map((m) => m.id);
+  const validAiMotion =
+    aiHint?.motionStyle && motionIds.includes(aiHint.motionStyle) ? aiHint.motionStyle : undefined;
+  const motionStyle =
+    validAiMotion && validAiMotion !== currentBrand?.visualStyle?.motionStyle
+      ? validAiMotion
+      : pickRandomExcluding(motionIds, currentBrand?.visualStyle?.motionStyle);
+
   const bgLabel = BACKGROUND_PATTERN_OPTIONS.find((b) => b.id === backgroundPattern)?.label || backgroundPattern;
   const fontLabel = FONT_PRESET_OPTIONS.find((f) => f.id === fontPreset)?.previewName || fontPreset;
 
@@ -307,9 +746,11 @@ export function generateUniqueVisualLook(
     suggestedSlideTheme,
     customTheme,
     visualStyle: {
+      presentationPackId: undefined,
       backgroundPattern,
       fontPreset,
       cardStyle,
+      motionStyle,
       patternOpacity: 1,
     },
     overlayPatch: {
@@ -317,6 +758,6 @@ export function generateUniqueVisualLook(
       progressBarStyle,
       captionHighlightStyle,
     },
-    signature: `${customTheme.paletteId}|${backgroundPattern}|${fontPreset}|${cardStyle}|${transition}`,
+    signature: `${customTheme.paletteId}|${backgroundPattern}|${fontPreset}|${cardStyle}|${motionStyle}|${transition}`,
   };
 }
