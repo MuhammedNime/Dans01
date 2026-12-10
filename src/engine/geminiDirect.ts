@@ -1,4 +1,11 @@
-import type { MathSlide, QuestionAnalysisSummary, VideoPlanProposal } from "../types";
+import type {
+  MathSlide,
+  QuestionAnalysisSummary,
+  QuotaCategoryId,
+  QuotaStatusSnapshot,
+  VideoPlanProposal,
+} from "../types";
+import { clientQuotaTracker } from "./clientQuota";
 import {
   ALLOWED_VOICES,
   batchSlidesSchema,
@@ -44,18 +51,17 @@ const roleRoundRobin: Record<ApiKeyRole, number> = {
   tts: 0,
 };
 
-const keyCooldownUntil = new Map<string, number>();
-
 function getEnvKeys(role: ApiKeyRole): string[] {
-  const env = import.meta.env as Record<string, string | undefined>;
-  const roleKeys =
-    role === "vision"
-      ? parseApiKeyList(env.VITE_GEMINI_VISION_KEYS)
-      : role === "tts"
-        ? parseApiKeyList(env.VITE_GEMINI_TTS_KEYS)
-        : parseApiKeyList(env.VITE_GEMINI_AI_KEYS);
-  const sharedKeys = parseApiKeyList(env.VITE_GEMINI_API_KEYS, env.VITE_GEMINI_API_KEY);
-  return parseApiKeyList(...roleKeys, ...sharedKeys);
+  return clientQuotaTracker.getPoolCandidates(role).map((c) => c.apiKey);
+}
+
+export function getClientQuotaSnapshot(): QuotaStatusSnapshot {
+  return clientQuotaTracker.getSnapshot();
+}
+
+export function resetClientQuotaCooldowns(resetCounts = false): QuotaStatusSnapshot {
+  clientQuotaTracker.resetCooldowns(resetCounts);
+  return clientQuotaTracker.getSnapshot();
 }
 
 export function hasClientGeminiKeys(role?: ApiKeyRole): boolean {
@@ -77,52 +83,123 @@ export function isStandaloneClientAiMode(): boolean {
   return hasClientGeminiKeys();
 }
 
-function getOrderedKeys(role: ApiKeyRole): string[] {
-  const all = getEnvKeys(role);
-  if (all.length === 0) return [];
-  const now = Date.now();
-  const startIdx = roleRoundRobin[role] % all.length;
-  roleRoundRobin[role] = (startIdx + 1) % all.length;
-
-  const rotated = [...all.slice(startIdx), ...all.slice(0, startIdx)];
-  const ready = rotated.filter((k) => (keyCooldownUntil.get(k) || 0) <= now);
-  const cooled = rotated.filter((k) => (keyCooldownUntil.get(k) || 0) > now);
-  return [...ready, ...cooled];
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(new Error("REQUEST_ABORTED"));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new Error("REQUEST_ABORTED"));
+    };
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
-function markKeyFailure(key: string, errText: string) {
-  const now = Date.now();
-  if (errText.includes("API_KEY_INVALID") || errText.includes("PERMISSION_DENIED") || errText.includes("403")) {
-    keyCooldownUntil.set(key, now + 10 * 60_000);
-  } else if (errText.includes("429") || errText.includes("RESOURCE_EXHAUSTED") || errText.includes("quota")) {
-    keyCooldownUntil.set(key, now + 65_000);
-  } else if (isTransientErrorText(errText)) {
-    keyCooldownUntil.set(key, now + 8_000);
+class ClientQuotaError extends Error {
+  retryAfterSec: number;
+  isDaily: boolean;
+  constructor(message: string, retryAfterSec: number, isDaily: boolean) {
+    super(message);
+    this.retryAfterSec = retryAfterSec;
+    this.isDaily = isDaily;
   }
 }
 
-async function runWithKeyRotation<T>(role: ApiKeyRole, fn: (apiKey: string) => Promise<T>): Promise<T> {
-  const keys = getOrderedKeys(role);
-  if (keys.length === 0) {
+async function runWithKeyRotation<T>(
+  role: ApiKeyRole,
+  category: QuotaCategoryId,
+  fn: (apiKey: string, slotId: string) => Promise<T>,
+  options?: {
+    signal?: AbortSignal;
+    onWait?: (msg: string) => void;
+    allowShortWait?: boolean;
+  }
+): Promise<T> {
+  let ordered = clientQuotaTracker.getOrderedCandidates(role, roleRoundRobin[role]);
+  roleRoundRobin[role] = ordered.nextRoundRobinIdx;
+
+  if (ordered.candidates.length === 0) {
     throw new Error(
       "لم يتم تضمين مفاتيح Gemini API داخل التطبيق. أضف المفاتيح في GitHub Secrets قبل بناء APK."
     );
   }
 
+  // If all usable keys are in short RPM cooldown (<= 22s), wait cleanly instead of failing immediately
+  if (
+    ordered.minCooldownRemainingMs > 0 &&
+    ordered.minCooldownRemainingMs <= 22_000 &&
+    options?.allowShortWait !== false
+  ) {
+    const waitSec = Math.max(2, Math.ceil(ordered.minCooldownRemainingMs / 1000));
+    options?.onWait?.(`انتظار تبريد حصة الدقيقة (~${waitSec} ثانية) ثم الاستكمال...`);
+    await sleepAbortable(ordered.minCooldownRemainingMs + 350, options?.signal);
+    ordered = clientQuotaTracker.getOrderedCandidates(role, roleRoundRobin[role]);
+  }
+
+  const snapshot = clientQuotaTracker.getSnapshot();
+  const statusBySlot = new Map(snapshot.pools[role].keys.map((k) => [k.slotId, k]));
+
+  const usable = ordered.candidates.filter((c) => {
+    const info = statusBySlot.get(c.slotId);
+    if (!info) return true;
+    return info.status !== "invalid" && info.status !== "daily_exhausted";
+  });
+
+  const targetCandidates = usable.length > 0 ? usable : ordered.candidates;
+
   let lastErr: unknown = null;
-  for (const key of keys) {
+  let minRetrySec = 0;
+  let sawDaily = false;
+
+  for (const cand of targetCandidates) {
+    if (options?.signal?.aborted) {
+      throw new Error("REQUEST_ABORTED");
+    }
+    clientQuotaTracker.recordAttempt(category, cand.slotId);
     try {
-      return await fn(key);
+      return await fn(cand.apiKey, cand.slotId);
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
-      markKeyFailure(key, msg);
+      if (msg.includes("REQUEST_ABORTED")) {
+        throw err;
+      }
+      const failure = clientQuotaTracker.recordFailure({
+        category,
+        role,
+        slotId: cand.slotId,
+        errText: msg,
+      });
+      if (failure.kind === "rpd") sawDaily = true;
+      if (failure.cooldownMs > 0) {
+        const sec = Math.ceil(failure.cooldownMs / 1000);
+        if (minRetrySec === 0 || sec < minRetrySec) minRetrySec = sec;
+      }
       if (msg.includes("DEADLINE_EXCEEDED") || !isRotatableKeyErrorText(msg)) {
         throw err;
       }
     }
   }
-  throw lastErr instanceof Error ? lastErr : new Error("تعذّر الاتصال بخدمة الذكاء الاصطناعي عبر المفاتيح المتاحة.");
+
+  const lastMsg = lastErr instanceof Error ? lastErr.message : String(lastErr || "");
+  if (
+    lastMsg.includes("429") ||
+    lastMsg.includes("RESOURCE_EXHAUSTED") ||
+    lastMsg.toLowerCase().includes("quota")
+  ) {
+    throw new ClientQuotaError(
+      lastMsg,
+      Math.max(5, Math.min(minRetrySec || 30, 90)),
+      sawDaily
+    );
+  }
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error("تعذّر الاتصال بخدمة الذكاء الاصطناعي عبر المفاتيح المتاحة.");
 }
 
 async function callGeminiRest(
@@ -185,6 +262,20 @@ function extractRestText(data: Record<string, unknown>): string {
     : [];
   const raw = parts.map((p) => (typeof p.text === "string" ? p.text : "")).join("").trim();
   return raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+}
+
+function extractRestUsage(data: Record<string, unknown>): {
+  promptTokens?: number;
+  outputTokens?: number;
+} {
+  const usage = data.usageMetadata as
+    | { promptTokenCount?: number; candidatesTokenCount?: number }
+    | undefined;
+  return {
+    promptTokens: typeof usage?.promptTokenCount === "number" ? usage.promptTokenCount : undefined,
+    outputTokens:
+      typeof usage?.candidatesTokenCount === "number" ? usage.candidatesTokenCount : undefined,
+  };
 }
 
 function pcm16ToWavBase64(pcmBase64: string, sampleRate = 24000): string {
@@ -315,12 +406,19 @@ function mergeClientWavPcmChunks(
 }
 
 function formatUserError(err: unknown): Error {
+  if (err instanceof ClientQuotaError) {
+    return new Error(
+      err.isDaily
+        ? "انتهت الحصة اليومية للمفاتيح المضافة في هذا القسم. راجع عداد الحصص أو تأكد من استخدام مفاتيح من مشاريع مستقلة."
+        : `تم بلوغ حد الدقيقة المؤقت (RPM) — انتظر ~${err.retryAfterSec} ثانية وحاول مجدداً، أو افتح عداد الحصص لمعرفة التفاصيل.`
+    );
+  }
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes("API_KEY_INVALID") || raw.includes("403") || raw.includes("PERMISSION_DENIED")) {
     return new Error("مفتاح الذكاء الاصطناعي غير صالح أو مرفوض. تأكد من مفاتيح GitHub Secrets.");
   }
   if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes("429")) {
-    return new Error("تم بلوغ الحد المجاني المؤقت لجميع المفاتيح المضافة. انتظر لحظة وحاول مجدداً.");
+    return new Error("تم بلوغ الحد المجاني المؤقت لجميع المفاتيح المضافة. انتظر 30 ثانية وحاول مجدداً أو افتح عداد الحصص.");
   }
   if (isTransientErrorText(raw)) {
     return new Error("ضغط مؤقت على الشبكة أو خوادم Gemini رغم تبديل المفاتيح. أعد المحاولة بعد ثوانٍ.");
@@ -364,15 +462,22 @@ export async function generateLessonDirect(params: {
     params.onProgress?.(Math.round(percent), stage);
   };
 
+  const lessonCategory: QuotaCategoryId = hasImage ? "visionLesson" : "videoLesson";
   const isComprehensiveTopic =
     /من\s*(?:ال)?تعريف|من\s*الصفر|كل\s*(?:ال)?دوال|جميع\s*(?:ال)?قواعد|شامل|متكامل|حتى\s*الاحتراف|للاحتراف/i.test(
       params.topic || ""
     );
+  // Keep 3..12 slide lessons single-shot (1 API call instead of 3-7) to preserve free quota RPM/TPM.
   const useTwoStage =
     isAutoSlideCount ||
-    numericCount > 10 ||
-    isComprehensiveTopic ||
-    (isDeep && numericCount >= 8);
+    numericCount > 12 ||
+    (isComprehensiveTopic && (isAutoSlideCount || numericCount > 12));
+
+  let lastProgressPct = 10;
+  const setStageProgress = (pct: number, msg: string) => {
+    lastProgressPct = pct;
+    emitProgress(pct, msg);
+  };
 
   const runDirectJson = async (callParams: {
     promptText: string;
@@ -382,46 +487,73 @@ export async function generateLessonDirect(params: {
     thinkingLevel: "LOW" | "MEDIUM" | "HIGH" | null;
     timeoutMs: number;
     callRole: ApiKeyRole;
-  }): Promise<Record<string, unknown>> =>
-    runWithKeyRotation(callParams.callRole, async (apiKey) => {
-      const parts =
-        callParams.withImage && hasImage
-          ? [
-              { inlineData: { mimeType: params.imageMimeType!, data: params.imageBase64! } },
-              { text: callParams.promptText },
-            ]
-          : [{ text: callParams.promptText }];
-      const execute = async (withSchema: boolean) =>
-        callGeminiRest(
-          apiKey,
-          callParams.model,
-          {
-            systemInstruction: { parts: [{ text: LESSON_SYSTEM_INSTRUCTION }] },
-            contents: [{ role: "user", parts }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              ...(withSchema ? { responseSchema: callParams.schema } : {}),
-              ...(callParams.thinkingLevel ? { thinkingConfig: { thinkingLevel: callParams.thinkingLevel } } : {}),
+    callCategory?: QuotaCategoryId;
+    itemCountHint?: number;
+    allowShortWait?: boolean;
+  }): Promise<Record<string, unknown>> => {
+    const callCategory = callParams.callCategory ?? lessonCategory;
+    return runWithKeyRotation(
+      callParams.callRole,
+      callCategory,
+      async (apiKey, slotId) => {
+        const parts =
+          callParams.withImage && hasImage
+            ? [
+                { inlineData: { mimeType: params.imageMimeType!, data: params.imageBase64! } },
+                { text: callParams.promptText },
+              ]
+            : [{ text: callParams.promptText }];
+        const execute = async (withSchema: boolean) =>
+          callGeminiRest(
+            apiKey,
+            callParams.model,
+            {
+              systemInstruction: { parts: [{ text: LESSON_SYSTEM_INSTRUCTION }] },
+              contents: [{ role: "user", parts }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                ...(withSchema ? { responseSchema: callParams.schema } : {}),
+                ...(callParams.thinkingLevel
+                  ? { thinkingConfig: { thinkingLevel: callParams.thinkingLevel } }
+                  : {}),
+              },
             },
-          },
-          callParams.timeoutMs,
-          params.signal
-        );
-      let resp;
-      try {
-        resp = await execute(true);
-      } catch (schemaErr) {
-        const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
-        if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
-          resp = await execute(false);
-        } else {
-          throw schemaErr;
+            callParams.timeoutMs,
+            params.signal
+          );
+        let resp;
+        try {
+          resp = await execute(true);
+        } catch (schemaErr) {
+          const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+          if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+            resp = await execute(false);
+          } else {
+            throw schemaErr;
+          }
         }
+        const rawText = extractRestText(resp);
+        if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
+        const parsedObj = JSON.parse(rawText) as Record<string, unknown>;
+        const usage = extractRestUsage(resp);
+        clientQuotaTracker.recordSuccess({
+          category: callCategory,
+          role: callParams.callRole,
+          slotId,
+          model: callParams.model,
+          promptTokens: usage.promptTokens,
+          outputTokens: usage.outputTokens,
+          itemsGenerated: callParams.itemCountHint ?? 1,
+        });
+        return parsedObj;
+      },
+      {
+        signal: params.signal,
+        allowShortWait: callParams.allowShortWait,
+        onWait: (msg) => setStageProgress(lastProgressPct, msg),
       }
-      const rawText = extractRestText(resp);
-      if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-      return JSON.parse(rawText) as Record<string, unknown>;
-    });
+    );
+  };
 
   const runWithDirectLadder = async (callParams: {
     promptText: string;
@@ -429,13 +561,17 @@ export async function generateLessonDirect(params: {
     withImage: boolean;
     primaryTimeoutMs: number;
     callRole?: ApiKeyRole;
+    callCategory?: QuotaCategoryId;
+    itemCountHint?: number;
   }): Promise<Record<string, unknown>> => {
     const callRole = callParams.callRole ?? role;
+    const callCategory = callParams.callCategory ?? lessonCategory;
     const firstThinking: "LOW" | "MEDIUM" = isDeep ? "MEDIUM" : "LOW";
     try {
       return await runDirectJson({
         ...callParams,
         callRole,
+        callCategory,
         model: "gemini-4-hydrogen",
         thinkingLevel: firstThinking,
         timeoutMs: callParams.primaryTimeoutMs,
@@ -443,17 +579,24 @@ export async function generateLessonDirect(params: {
     } catch (err1) {
       const msg1 = err1 instanceof Error ? err1.message : String(err1);
       if (params.signal?.aborted || msg1.includes("REQUEST_ABORTED")) throw err1;
+      const isQuotaErr1 =
+        err1 instanceof ClientQuotaError ||
+        msg1.includes("429") ||
+        msg1.includes("RESOURCE_EXHAUSTED");
       const canFallback =
-        isTransientErrorText(msg1) || msg1.includes("EMPTY_MODEL_RESPONSE") || msg1.includes("429");
+        isQuotaErr1 || isTransientErrorText(msg1) || msg1.includes("EMPTY_MODEL_RESPONSE");
       if (!canFallback) throw err1;
-      if (firstThinking === "MEDIUM") {
+
+      // Only retry same flagship model at LOW thinking for transient/timeout/empty errors (never slam same bucket on 429)
+      if (!isQuotaErr1 && firstThinking === "MEDIUM") {
         try {
           return await runDirectJson({
             ...callParams,
             callRole,
+            callCategory,
             model: "gemini-4-hydrogen",
             thinkingLevel: "LOW",
-            timeoutMs: Math.min(callParams.primaryTimeoutMs, 48000),
+            timeoutMs: Math.min(callParams.primaryTimeoutMs, 42000),
           });
         } catch (err2) {
           const msg2 = err2 instanceof Error ? err2.message : String(err2);
@@ -463,12 +606,16 @@ export async function generateLessonDirect(params: {
           }
         }
       }
+
+      // Fallback to separate lightweight model bucket (skip short wait here only if daily-exhausted)
       return await runDirectJson({
         ...callParams,
         callRole,
+        callCategory,
         model: "gemini-3.5-flash-lite",
         thinkingLevel: null,
-        timeoutMs: Math.min(60000, callParams.primaryTimeoutMs),
+        timeoutMs: Math.min(55000, callParams.primaryTimeoutMs),
+        allowShortWait: !(err1 instanceof ClientQuotaError && err1.isDaily),
       });
     }
   };
@@ -497,6 +644,7 @@ export async function generateLessonDirect(params: {
 
     if (useTwoStage) {
       emitProgress(10, "تحليل المسألة وتخطيط المنهج البيداغوجي...");
+      lastProgressPct = 10;
       try {
         const architectPrompt = buildLessonArchitectPrompt({
           topic: params.topic,
@@ -518,6 +666,7 @@ export async function generateLessonDirect(params: {
           schema: lessonArchitectSchema as Record<string, unknown>,
           withImage: hasImage,
           primaryTimeoutMs: hasImage ? 48000 : 42000,
+          itemCountHint: 1,
         });
         const planned = Array.isArray(arch.plannedSlides)
           ? (arch.plannedSlides as PlannedSlideOutline[]).filter(
@@ -539,7 +688,7 @@ export async function generateLessonDirect(params: {
             const startIdx = bIdx * batchSize;
             const endIdx = Math.min(planned.length - 1, startIdx + batchSize - 1);
             const pct = 28 + ((bIdx + 0.5) / totalBatches) * 48;
-            emitProgress(pct, `توليد المشاهد ${startIdx + 1} إلى ${endIdx + 1} من ${planned.length}...`);
+            setStageProgress(pct, `توليد المشاهد ${startIdx + 1} إلى ${endIdx + 1} من ${planned.length}...`);
             const batchPrompt = buildBatchSlidesPrompt({
               topic: params.topic || String(rawQuestionAnalysis.coreQuestion || "حل المسألة"),
               questionAnalysis: rawQuestionAnalysis,
@@ -560,6 +709,8 @@ export async function generateLessonDirect(params: {
               withImage: hasImage && bIdx === 0,
               primaryTimeoutMs: 52000,
               callRole: bIdx === 0 ? role : "ai",
+              callCategory: bIdx === 0 ? lessonCategory : "videoLesson",
+              itemCountHint: endIdx - startIdx + 1,
             });
             const batchArr = Array.isArray(batchRes.slides)
               ? (batchRes.slides as Record<string, unknown>[])
@@ -575,12 +726,20 @@ export async function generateLessonDirect(params: {
       } catch (twoStageErr) {
         const msg = twoStageErr instanceof Error ? twoStageErr.message : String(twoStageErr);
         if (params.signal?.aborted || msg.includes("REQUEST_ABORTED")) throw twoStageErr;
+        if (
+          twoStageErr instanceof ClientQuotaError ||
+          msg.includes("429") ||
+          msg.includes("RESOURCE_EXHAUSTED")
+        ) {
+          // Do not immediately double-spend quota on a giant single-shot right after a rate limit
+          throw twoStageErr;
+        }
         rawSlides = [];
       }
     }
 
     if (rawSlides.length === 0) {
-      emitProgress(26, "توليد مشاهد الدرس وحل المسألة بدقة...");
+      setStageProgress(26, "توليد مشاهد الدرس وحل المسألة بدقة...");
       const prompt = buildLessonPrompt({
         topic: params.topic,
         hasImage,
@@ -597,12 +756,13 @@ export async function generateLessonDirect(params: {
         mathDomain: effectiveDomain,
       });
       const isLarge = isAutoSlideCount || numericCount > 15;
-      const primaryTimeoutMs = isLarge ? 85000 : isDeep ? 68000 : hasImage ? 50000 : 45000;
+      const primaryTimeoutMs = isLarge ? 85000 : isDeep ? 62000 : hasImage ? 50000 : 45000;
       const single = await runWithDirectLadder({
         promptText: prompt,
         schema: lessonResponseSchema as Record<string, unknown>,
         withImage: hasImage,
         primaryTimeoutMs,
+        itemCountHint: numericCount || 10,
       });
       parsedMeta = single;
       rawQuestionAnalysis =
@@ -616,7 +776,7 @@ export async function generateLessonDirect(params: {
 
     if (rawSlides.length === 0) throw new Error("EMPTY_SLIDES_ARRAY");
 
-    emitProgress(82, "معايرة الرسوم البيانية والتحقق الرياضي...");
+    setStageProgress(82, "معايرة الرسوم البيانية والتحقق الرياضي...");
     const normalizedSlides = rawSlides
       .map((s, idx) => normalizeSlidePayload(s, idx))
       .filter((s) => Boolean(s.title || s.mainExpression || s.narration || s.steps.length > 0));
@@ -629,8 +789,8 @@ export async function generateLessonDirect(params: {
       if (getSlideErrorMessages(sl).length > 0) flaggedIndices.push(idx);
     });
     if (flaggedIndices.length > 0 && !params.signal?.aborted) {
-      const repairTargets = flaggedIndices.slice(0, 4);
-      emitProgress(90, `مراجعة وتصحيح ${repairTargets.length} مشهد لضمان الدقة الرياضية...`);
+      const repairTargets = flaggedIndices.slice(0, 2);
+      setStageProgress(90, `مراجعة وتصحيح ${repairTargets.length} مشهد لضمان الدقة الرياضية...`);
       for (const rIdx of repairTargets) {
         if (params.signal?.aborted) break;
         const targetSlide = slides[rIdx];
@@ -647,8 +807,10 @@ export async function generateLessonDirect(params: {
             promptText: repairPrompt,
             schema: repairSlideSchema as Record<string, unknown>,
             withImage: false,
-            primaryTimeoutMs: 28000,
+            primaryTimeoutMs: 26000,
             callRole: "ai",
+            callCategory: "videoLesson",
+            itemCountHint: 1,
           });
           const repairedObj =
             repairedWrap.slide && typeof repairedWrap.slide === "object"
@@ -697,7 +859,7 @@ export async function improveSlideDirect(params: {
   );
 
   const invoke = async (model: string, thinkingLevel: "LOW" | "MEDIUM" | "HIGH" | null, timeoutMs: number) =>
-    runWithKeyRotation("ai", async (apiKey) => {
+    runWithKeyRotation("ai", "slideImprove", async (apiKey, slotId) => {
       const execute = async (withSchema: boolean) =>
         callGeminiRest(
           apiKey,
@@ -732,19 +894,30 @@ export async function improveSlideDirect(params: {
       }
       const rawText = extractRestText(resp);
       if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-      return JSON.parse(rawText) as Record<string, unknown>;
+      const parsedObj = JSON.parse(rawText) as Record<string, unknown>;
+      const usage = extractRestUsage(resp);
+      clientQuotaTracker.recordSuccess({
+        category: "slideImprove",
+        role: "ai",
+        slotId,
+        model,
+        promptTokens: usage.promptTokens,
+        outputTokens: usage.outputTokens,
+        itemsGenerated: 1,
+      });
+      return parsedObj;
     });
 
   try {
     let improvedRaw: Record<string, unknown>;
     try {
-      improvedRaw = await invoke("gemini-4-hydrogen", "MEDIUM", 28000);
+      improvedRaw = await invoke("gemini-4-hydrogen", "LOW", 20000);
     } catch (primaryErr) {
       const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
       if (!isTransientErrorText(msg) && !msg.includes("EMPTY_MODEL_RESPONSE") && !msg.includes("429")) {
         throw primaryErr;
       }
-      improvedRaw = await invoke("gemini-3.5-flash-lite", null, 30000);
+      improvedRaw = await invoke("gemini-3.5-flash-lite", null, 22000);
     }
     const normalized = normalizeSlidePayload(
       improvedRaw,
@@ -789,8 +962,9 @@ export async function planLessonChatDirect(params: {
       ]
     : [{ text: prompt }];
 
+  const chatCategory: QuotaCategoryId = hasImage ? "visionLesson" : "planChat";
   const invoke = async (model: string, thinkingLevel: "LOW" | "MEDIUM" | "HIGH" | null, timeoutMs: number) =>
-    runWithKeyRotation(role, async (apiKey) => {
+    runWithKeyRotation(role, chatCategory, async (apiKey, slotId) => {
       const execute = async (withSchema: boolean) =>
         callGeminiRest(
           apiKey,
@@ -820,19 +994,30 @@ export async function planLessonChatDirect(params: {
       }
       const rawText = extractRestText(resp);
       if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-      return JSON.parse(rawText) as Record<string, unknown>;
+      const parsedObj = JSON.parse(rawText) as Record<string, unknown>;
+      const usage = extractRestUsage(resp);
+      clientQuotaTracker.recordSuccess({
+        category: chatCategory,
+        role,
+        slotId,
+        model,
+        promptTokens: usage.promptTokens,
+        outputTokens: usage.outputTokens,
+        itemsGenerated: 1,
+      });
+      return parsedObj;
     });
 
   try {
     let parsed: Record<string, unknown>;
     try {
-      parsed = await invoke("gemini-4-hydrogen", "MEDIUM", 30000);
+      parsed = await invoke("gemini-4-hydrogen", "LOW", 16000);
     } catch (primaryErr) {
       const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
       if (!isTransientErrorText(msg) && !msg.includes("EMPTY_MODEL_RESPONSE") && !msg.includes("429")) {
         throw primaryErr;
       }
-      parsed = await invoke("gemini-3.5-flash-lite", null, 30000);
+      parsed = await invoke("gemini-3.5-flash-lite", null, 18000);
     }
     return {
       reply: String(parsed.reply || "إليك مقترح الخطة بناءً على نقاشنا:"),
@@ -866,7 +1051,7 @@ export async function generateTtsDirect(params: {
 
     for (const chunkText of chunks) {
       const spokenChunk = normalizeNarrationForTts(chunkText) || chunkText;
-      const singleWav = await runWithKeyRotation("tts", async (apiKey) => {
+      const singleWav = await runWithKeyRotation("tts", "ttsAudio", async (apiKey, slotId) => {
         const resp = await callGeminiRest(
           apiKey,
           "gemini-3.8-flash-lite-tts",
@@ -897,6 +1082,17 @@ export async function generateTtsDirect(params: {
         if (!rawData) {
           throw new Error("EMPTY_MODEL_RESPONSE");
         }
+
+        const usage = extractRestUsage(resp);
+        clientQuotaTracker.recordSuccess({
+          category: "ttsAudio",
+          role: "tts",
+          slotId,
+          model: "gemini-3.8-flash-lite-tts",
+          promptTokens: usage.promptTokens,
+          outputTokens: usage.outputTokens,
+          itemsGenerated: 1,
+        });
 
         const mime = String(inlineData?.mimeType || "audio/wav").toLowerCase();
         return mime.includes("l16") || mime.includes("pcm") ? pcm16ToWavBase64(rawData) : rawData;

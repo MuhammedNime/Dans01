@@ -378,9 +378,8 @@ async function startServer() {
       const isDeep = accuracyMode === "deep";
       const useTwoStage =
         isAutoSlideCount ||
-        slideCount > 10 ||
-        isComprehensiveTopic ||
-        (isDeep && slideCount >= 8);
+        slideCount > 12 ||
+        (isComprehensiveTopic && (isAutoSlideCount || slideCount > 12));
 
       const lessonCategory: QuotaCategoryId = hasImage ? "visionLesson" : "videoLesson";
 
@@ -503,12 +502,16 @@ async function startServer() {
         } catch (err1) {
           const msg1 = err1 instanceof Error ? err1.message : String(err1);
           if (reqAbortController.signal.aborted || msg1.includes("REQUEST_ABORTED")) throw err1;
+          const isQuotaErr1 =
+            err1 instanceof QuotaExhaustedError ||
+            msg1.includes("429") ||
+            msg1.includes("RESOURCE_EXHAUSTED");
           const shouldRetryLow =
-            isTransientErrorText(msg1) || msg1.includes("EMPTY_MODEL_RESPONSE");
-          if (!shouldRetryLow) throw err1;
+            !isQuotaErr1 && (isTransientErrorText(msg1) || msg1.includes("EMPTY_MODEL_RESPONSE"));
+          if (!isQuotaErr1 && !shouldRetryLow) throw err1;
 
-          // Step 2: retry flagship at LOW thinking before dropping to flash-lite
-          if (firstThinking === ThinkingLevel.MEDIUM) {
+          // Step 2: retry flagship at LOW thinking only for transient/timeout/empty (never re-hit same bucket on 429)
+          if (!isQuotaErr1 && firstThinking === ThinkingLevel.MEDIUM) {
             try {
               return await runStructuredJsonCall({
                 ...callParams,
@@ -516,12 +519,16 @@ async function startServer() {
                 callCategory,
                 model: "gemini-4-hydrogen",
                 thinkingLevel: ThinkingLevel.LOW,
-                timeoutMs: Math.min(callParams.primaryTimeoutMs, 48000),
+                timeoutMs: Math.min(callParams.primaryTimeoutMs, 42000),
               });
             } catch (err2) {
               const msg2 = err2 instanceof Error ? err2.message : String(err2);
               if (reqAbortController.signal.aborted || msg2.includes("REQUEST_ABORTED")) throw err2;
-              if (!isTransientErrorText(msg2) && !msg2.includes("EMPTY_MODEL_RESPONSE")) {
+              if (
+                !isTransientErrorText(msg2) &&
+                !msg2.includes("EMPTY_MODEL_RESPONSE") &&
+                !msg2.includes("429")
+              ) {
                 throw err2;
               }
             }
@@ -533,7 +540,7 @@ async function startServer() {
             callCategory,
             model: "gemini-3.5-flash-lite",
             thinkingLevel: null,
-            timeoutMs: Math.min(60000, callParams.primaryTimeoutMs),
+            timeoutMs: Math.min(55000, callParams.primaryTimeoutMs),
           });
         }
       };
@@ -716,7 +723,7 @@ async function startServer() {
       });
 
       if (flaggedIndices.length > 0 && !reqAbortController.signal.aborted) {
-        const repairTargets = flaggedIndices.slice(0, 4);
+        const repairTargets = flaggedIndices.slice(0, 2);
         emitProgress(90, `مراجعة وتصحيح ${repairTargets.length} مشهد لضمان الدقة الرياضية...`);
         for (const rIdx of repairTargets) {
           if (reqAbortController.signal.aborted) break;

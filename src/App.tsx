@@ -53,9 +53,11 @@ import { resolveLogoSettings } from "./engine/brandLogoLayout";
 import {
   generateLessonDirect,
   generateTtsDirect,
+  getClientQuotaSnapshot,
   improveSlideDirect,
   isStandaloneClientAiMode,
   planLessonChatDirect,
+  resetClientQuotaCooldowns,
 } from "./engine/geminiDirect";
 import { detectAnimatedDiagramContextMismatch } from "./engine/animatedDiagram";
 import {
@@ -374,7 +376,10 @@ export default function App() {
   const [isLoadingQuota, setIsLoadingQuota] = useState(false);
 
   const refreshQuotaStatus = async () => {
-    if (isStandaloneClientAiMode()) return;
+    if (isStandaloneClientAiMode()) {
+      setQuotaStatus(getClientQuotaSnapshot());
+      return;
+    }
     setIsLoadingQuota(true);
     try {
       const res = await fetch("/api/quota-status");
@@ -390,7 +395,15 @@ export default function App() {
   };
 
   const handleResetQuotaCooldowns = async (resetCounts = false) => {
-    if (isStandaloneClientAiMode()) return;
+    if (isStandaloneClientAiMode()) {
+      setQuotaStatus(resetClientQuotaCooldowns(resetCounts));
+      setNoticeMsg(
+        resetCounts
+          ? "تم تصفير عداد الحصص وإحصائيات اليوم."
+          : "تم فك التبريد المؤقت عن جميع المفاتيح لإعادة الفحص."
+      );
+      return;
+    }
     setIsLoadingQuota(true);
     try {
       const res = await fetch("/api/quota-reset", {
@@ -844,32 +857,36 @@ export default function App() {
   }> => {
     const activeDomain = resolveMathDomain(chosenDomain ?? mathDomain);
     if (isStandaloneClientAiMode()) {
-      return await generateLessonDirect({
-        topic: query,
-        ...(attachedImage?.base64
-          ? {
-              imageBase64: attachedImage.base64,
-              imageMimeType: attachedImage.mimeType,
-            }
-          : {}),
-        slideCount: requestedSlideCount,
-        aspectRatio: activeAspectRatio,
-        styleMode,
-        formatStyle: chosenFormat,
-        mathDomain: activeDomain,
-        gradeLevel,
-        accuracyMode,
-        includeVisualDiagrams,
-        includeChallengeOutro,
-        ...(approvedPlanText ? { approvedPlan: approvedPlanText } : {}),
-        signal,
-        onProgress: (percent, stage) => {
-          setGenerationProgress({
-            percent: Math.max(0, Math.min(100, Math.round(percent))),
-            stage,
-          });
-        },
-      });
+      try {
+        return await generateLessonDirect({
+          topic: query,
+          ...(attachedImage?.base64
+            ? {
+                imageBase64: attachedImage.base64,
+                imageMimeType: attachedImage.mimeType,
+              }
+            : {}),
+          slideCount: requestedSlideCount,
+          aspectRatio: activeAspectRatio,
+          styleMode,
+          formatStyle: chosenFormat,
+          mathDomain: activeDomain,
+          gradeLevel,
+          accuracyMode,
+          includeVisualDiagrams,
+          includeChallengeOutro,
+          ...(approvedPlanText ? { approvedPlan: approvedPlanText } : {}),
+          signal,
+          onProgress: (percent, stage) => {
+            setGenerationProgress({
+              percent: Math.max(0, Math.min(100, Math.round(percent))),
+              stage,
+            });
+          },
+        });
+      } finally {
+        void refreshQuotaStatus();
+      }
     }
 
     const res = await fetch("/api/generate-lesson", {
@@ -2305,30 +2322,28 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {!isStandaloneClientAiMode() && (
-              <button
-                type="button"
-                onClick={() => setIsQuotaModalOpen(true)}
-                title="عداد الحصص المجانية وحالة المفاتيح"
-                className={`min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
-                  quotaStatus && quotaStatus.uniqueKeysCount === 0
-                    ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
-                    : quotaStatus &&
-                        quotaStatus.pools.ai.readyKeys === 0 &&
-                        quotaStatus.pools.tts.readyKeys === 0
-                      ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                      : "border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100"
-                }`}
-              >
-                <Activity className="w-3.5 h-3.5 shrink-0 text-[#0284C7]" />
-                <span className="hidden sm:inline">الحصص</span>
-                {quotaStatus && (
-                  <span className="font-mono-num text-[11px] text-slate-600">
-                    {quotaStatus.pools.ai.readyKeys}/{quotaStatus.pools.ai.totalKeys}
-                  </span>
-                )}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setIsQuotaModalOpen(true)}
+              title="عداد الحصص المجانية وحالة المفاتيح"
+              className={`min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                quotaStatus && quotaStatus.uniqueKeysCount === 0
+                  ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                  : quotaStatus &&
+                      quotaStatus.pools.ai.readyKeys === 0 &&
+                      quotaStatus.pools.tts.readyKeys === 0
+                    ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                    : "border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100"
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5 shrink-0 text-[#0284C7]" />
+              <span className="hidden sm:inline">الحصص</span>
+              {quotaStatus && (
+                <span className="font-mono-num text-[11px] text-slate-600">
+                  {quotaStatus.pools.ai.readyKeys}/{quotaStatus.pools.ai.totalKeys}
+                </span>
+              )}
+            </button>
             {authReady && (
               cloudUser ? (
                 <button

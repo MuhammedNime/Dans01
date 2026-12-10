@@ -384,7 +384,7 @@ export function QuotaCounterModal({
                   </div>
                   {activePool.keys.length === 0 ? (
                     <div className="p-4 text-xs text-red-700 bg-red-50">
-                      لا توجد مفاتيح مضافة لهذا القسم في الخادم (Settings &gt; Secrets).
+                      لا توجد مفاتيح مضافة لهذا القسم في الخادم (Settings &gt; Secrets) أو في إعدادات بناء التطبيق (GitHub Secrets).
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
