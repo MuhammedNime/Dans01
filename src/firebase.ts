@@ -1,5 +1,14 @@
+import { Capacitor } from "@capacitor/core";
+import { SocialLogin } from "@capgo/capacitor-social-login";
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithCredential,
+  signInWithPopup,
+  signOut,
+  type UserCredential,
+} from "firebase/auth";
 import { doc, getDocFromServer, getFirestore } from "firebase/firestore";
 import firebaseConfig from "../firebase-applet-config.json";
 
@@ -11,6 +20,64 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({
   prompt: "select_account",
 });
+
+let nativeSocialLoginInitPromise: Promise<void> | null = null;
+
+async function ensureNativeGoogleLoginInitialized(): Promise<void> {
+  if (!nativeSocialLoginInitPromise) {
+    const webClientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId || "";
+    if (!webClientId) {
+      throw new Error("NATIVE_MISSING_WEB_CLIENT_ID");
+    }
+    nativeSocialLoginInitPromise = SocialLogin.initialize({
+      google: {
+        webClientId,
+        mode: "online",
+      },
+    }).catch((err) => {
+      nativeSocialLoginInitPromise = null;
+      throw err;
+    });
+  }
+  await nativeSocialLoginInitPromise;
+}
+
+export async function signInWithGoogleUnified(): Promise<UserCredential> {
+  if (!Capacitor.isNativePlatform()) {
+    return signInWithPopup(auth, googleProvider);
+  }
+
+  await ensureNativeGoogleLoginInitialized();
+  const response = await SocialLogin.login({
+    provider: "google",
+    options: {
+      scopes: ["email", "profile"],
+      style: "standard",
+    },
+  });
+
+  if (response.result.responseType !== "online" || !response.result.idToken) {
+    throw new Error("NATIVE_GOOGLE_NO_ID_TOKEN");
+  }
+
+  const credential = GoogleAuthProvider.credential(
+    response.result.idToken,
+    response.result.accessToken?.token || undefined
+  );
+  return signInWithCredential(auth, credential);
+}
+
+export async function signOutUnified(): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await ensureNativeGoogleLoginInitialized();
+      await SocialLogin.logout({ provider: "google" });
+    } catch {
+      // Ignore native logout errors when already cleared
+    }
+  }
+  await signOut(auth);
+}
 
 export enum OperationType {
   CREATE = "create",

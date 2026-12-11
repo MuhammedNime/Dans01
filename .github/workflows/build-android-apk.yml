@@ -57,6 +57,36 @@ jobs:
           VITE_GEMINI_TTS_KEYS: ${{ secrets.GEMINI_TTS_KEYS }}
         run: npm run build
 
+      - name: Configure Google Services & Signing Secrets (if provided)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "Wrote android/app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+            echo "Wrote android/app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ -f "android/app/google-services.json" ]; then
+            echo "Using repository android/app/google-services.json."
+          else
+            echo "Notice: android/app/google-services.json not found; native Google Sign-In requires it."
+          fi
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release-keystore.jks
+            echo "ANDROID_KEYSTORE_PATH=$(pwd)/android/app/release-keystore.jks" >> "$GITHUB_ENV"
+            echo "BUILD_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
+            echo "=== Release Signing Certificate Fingerprints (for Firebase SHA-1 / SHA-256) ==="
+            keytool -list -v -keystore android/app/release-keystore.jks -alias "${ANDROID_KEY_ALIAS}" -storepass "${ANDROID_KEYSTORE_PASSWORD}" | grep -E "SHA1:|SHA256:" || true
+          else
+            echo "BUILD_SIGNED_RELEASE=false" >> "$GITHUB_ENV"
+          fi
+
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
@@ -64,15 +94,30 @@ jobs:
         env:
           APP_VERSION_CODE: ${{ github.run_number }}
           APP_VERSION_NAME: "2.0.${{ github.run_number }}"
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ "$BUILD_SIGNED_RELEASE" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+            if [ -f "$HOME/.android/debug.keystore" ]; then
+              echo "=== Current Debug Keystore Fingerprints (changes per runner unless release keystore secrets are set) ==="
+              keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+            fi
+          fi
 
       - name: Prepare APK file for Release
         run: |
           mkdir -p release-output
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release-output/MathReels-Pro-v2.0.${{ github.run_number }}.apk"
+          if [ "$BUILD_SIGNED_RELEASE" = "true" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "release-output/MathReels-Pro-v2.0.${{ github.run_number }}.apk"
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk "release-output/MathReels-Pro-v2.0.${{ github.run_number }}.apk"
+          fi
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4

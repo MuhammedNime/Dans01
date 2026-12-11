@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
+import { onAuthStateChanged, type User } from "firebase/auth";
 import {
   Activity,
   Camera,
@@ -30,7 +30,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { auth, googleProvider } from "./firebase";
+import { auth, signInWithGoogleUnified, signOutUnified } from "./firebase";
 import {
   buildActiveDraftCloudPayload,
   buildBrandKitCloudPayload,
@@ -743,25 +743,44 @@ export default function App() {
 
   const handleSignInGoogle = async () => {
     setErrorMsg(null);
-    if (Capacitor.isNativePlatform()) {
-      setIsSidebarOpen(false);
-      setErrorMsg(
-        "تسجيل الدخول عبر نافذة Google غير مدعوم داخل تطبيق Android APK حالياً لأن محرك WebView يحظر نوافذ Google OAuth المنبثقة بدون ربط بصمة SHA-1 وملف google-services.json وإضافة تسجيل دخول أصيل. كل أعمالك تُحفظ تلقائياً في ذاكرة الجهاز ويمكنك تصديرها كملف .mathshort.json أو استخدام نسخة الويب للمزامنة السحابية."
-      );
-      return;
-    }
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogleUnified();
     } catch (err) {
       const code =
         err && typeof err === "object" && "code" in err
           ? String((err as { code?: unknown }).code || "")
           : "";
-      const msg = err instanceof Error ? err.message : "";
-      if (code === "auth/popup-closed-by-user" || msg.includes("popup-closed-by-user")) {
+      const msg = err instanceof Error ? err.message : String(err || "");
+      const lower = msg.toLowerCase();
+      if (
+        code === "auth/popup-closed-by-user" ||
+        lower.includes("popup-closed-by-user") ||
+        lower.includes("cancel") ||
+        lower.includes("12501") ||
+        lower.includes("user denied")
+      ) {
         return;
       }
       setIsSidebarOpen(false);
+      if (Capacitor.isNativePlatform()) {
+        if (
+          lower.includes("10") ||
+          lower.includes("developer_error") ||
+          lower.includes("no credentials available") ||
+          lower.includes("cannot find a matching credential") ||
+          lower.includes("google_services") ||
+          lower.includes("missing") ||
+          lower.includes("16") ||
+          lower.includes("28444")
+        ) {
+          setErrorMsg(
+            "تسجيل دخول Google الأصلي مفعّل بالكود، لكن نسخة الـ APK هذه غير مربوطة ببصمة SHA-1 وملف google-services.json في مشروع Firebase أو لا يوجد حساب Google مسجّل على الهاتف."
+          );
+          return;
+        }
+        setErrorMsg(`تعذّر تسجيل الدخول الأصلي بحساب Google${msg ? `: ${msg}` : ""}.`);
+        return;
+      }
       if (code === "auth/unauthorized-domain" || msg.includes("unauthorized-domain")) {
         setErrorMsg(
           `نطاق التطبيق الحالي (${window.location.hostname}) غير مضاف في النطاقات المصرح بها (Authorized Domains) بمشروع Firebase.`
@@ -793,7 +812,7 @@ export default function App() {
 
   const handleSignOutGoogle = async () => {
     try {
-      await signOut(auth);
+      await signOutUnified();
       cloudBootstrapUidRef.current = null;
       setLastSyncedAt(null);
       setNoticeMsg("تم تسجيل الخروج من الحساب السحابي.");
