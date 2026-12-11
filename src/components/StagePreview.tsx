@@ -3,8 +3,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileText,
   Pause,
   Play,
+  Presentation,
   RotateCcw,
   Shield,
   Shuffle,
@@ -69,6 +71,8 @@ interface StagePreviewProps {
   onUpdateAudioSettings: (patch: Partial<AudioSettings>) => void;
   onUpdateOverlaySettings: (patch: Partial<OverlaySettings>) => void;
   onExportVideo: () => void;
+  onExportPdf?: () => void;
+  onExportPptx?: () => void;
   isExporting: boolean;
   exportProgress: number;
   exportStatus: string;
@@ -100,6 +104,8 @@ export function StagePreview({
   onUpdateAudioSettings,
   onUpdateOverlaySettings,
   onExportVideo,
+  onExportPdf,
+  onExportPptx,
   isExporting,
   exportProgress,
   exportStatus,
@@ -1415,14 +1421,40 @@ export function StagePreview({
                 </div>
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={onExportVideo}
-                className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#DC2626] text-white text-sm font-semibold hover:bg-red-700 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Download className="w-4 h-4" />
-                <span>تصدير الفيديو بالخيارات المختارة</span>
-              </button>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={onExportVideo}
+                  className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#DC2626] text-white text-sm font-semibold hover:bg-red-700 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>تصدير الفيديو بالخيارات المختارة</span>
+                </button>
+                {(onExportPdf || onExportPptx) && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {onExportPdf && (
+                      <button
+                        type="button"
+                        onClick={onExportPdf}
+                        className="min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50 transition-colors whitespace-nowrap"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                        <span>ملف PDF</span>
+                      </button>
+                    )}
+                    {onExportPptx && (
+                      <button
+                        type="button"
+                        onClick={onExportPptx}
+                        className="min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50 transition-colors whitespace-nowrap"
+                      >
+                        <Presentation className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>PowerPoint</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
             {exportedUrl && !isExporting && (

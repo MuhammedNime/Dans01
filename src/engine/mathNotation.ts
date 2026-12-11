@@ -209,37 +209,89 @@ function readSimpleAtomForward(str: string, start: number): { content: string; e
 function normalizeLatexForCanvas(expr: string): string {
   return (expr || "")
     .replace(/\\placeholder(?:\[[^\]]*\])?\{([^}]*)\}/g, (_, inner) => (inner && inner.trim() ? inner : "?"))
-    .replace(/\\left([(\[{|.])/g, "$1")
-    .replace(/\\right([)\]}|.])/g, "$1")
+    .replace(/\\frac\s*([0-9A-Za-z])\s*([0-9A-Za-z])(?![A-Za-z0-9{])/g, "\\frac{$1}{$2}")
+    .replace(/\\(?:left|right|big|Big|bigg|Bigg)(?:l|r)?\./g, "")
+    .replace(/\\(?:left|right|big|Big|bigg|Bigg)(?:l|r)?([()[\]|{}])/g, "$1")
+    .replace(/\\([{}])/g, "$1")
     .replace(/\\text\{([^}]*)\}/g, "$1")
+    .replace(/\\textbf\{([^}]*)\}/g, "$1")
+    .replace(/\\textit\{([^}]*)\}/g, "$1")
     .replace(/\\mathrm\{([^}]*)\}/g, "$1")
+    .replace(/\\mathbf\{([^}]*)\}/g, "$1")
+    .replace(/\\operatorname\{([^}]*)\}/g, "$1")
+    .replace(/\\mathbb\{R\}/g, "ℝ")
+    .replace(/\\mathbb\{N\}/g, "ℕ")
+    .replace(/\\mathbb\{Z\}/g, "ℤ")
+    .replace(/\\mathbb\{Q\}/g, "ℚ")
+    .replace(/\\mathbb\{C\}/g, "ℂ")
     .replace(/\\boxed\{([^}]*)\}/g, "[$1]")
     .replace(/\\underline\{([^}]*)\}/g, "$1")
-    .replace(/\\cancel\{([^}]*)\}/g, "$1")
+    .replace(/\\(?:cdots|ldots|dots)\b/g, "...")
+    .replace(/\\vdots\b/g, "⋮")
+    .replace(/\\ddots\b/g, "⋱")
+    .replace(/\\qquad/g, "  ")
+    .replace(/\\quad/g, " ")
+    .replace(/\\[,;:!]/g, " ")
     .replace(/\^\{\\circ\}|\\circ|\\degree/g, "°")
-    .replace(/\\cdot/g, "·")
-    .replace(/\\times/g, "×")
-    .replace(/\\div/g, "÷")
-    .replace(/\\pm/g, "±")
-    .replace(/\\mp/g, "∓")
-    .replace(/\\neq/g, "≠")
-    .replace(/\\approx/g, "≈")
-    .replace(/\\equiv/g, "≡")
-    .replace(/\\le/g, "≤")
-    .replace(/\\ge/g, "≥")
-    .replace(/\\pi/g, "π")
-    .replace(/\\infty/g, "∞")
-    .replace(/\\theta/g, "θ")
-    .replace(/\\alpha/g, "α")
-    .replace(/\\beta/g, "β")
-    .replace(/\\gamma/g, "γ")
-    .replace(/\\Delta/g, "Δ")
+    .replace(/\\prime\b/g, "′")
+    .replace(/\\cdot\b/g, "·")
+    .replace(/\\times\b/g, "×")
+    .replace(/\\div\b/g, "÷")
+    .replace(/\\pm\b/g, "±")
+    .replace(/\\mp\b/g, "∓")
+    .replace(/\\neq\b|\\ne\b/g, "≠")
+    .replace(/\\approx\b/g, "≈")
+    .replace(/\\equiv\b/g, "≡")
+    .replace(/\\leq\b|\\le\b/g, "≤")
+    .replace(/\\geq\b|\\ge\b/g, "≥")
+    .replace(/\\propto\b/g, "∝")
+    .replace(/\\pi\b/g, "π")
+    .replace(/\\infty\b/g, "∞")
+    .replace(/\\theta\b/g, "θ")
+    .replace(/\\alpha\b/g, "α")
+    .replace(/\\beta\b/g, "β")
+    .replace(/\\gamma\b/g, "γ")
+    .replace(/\\Delta\b/g, "Δ")
+    .replace(/\\sigma\b/g, "σ")
+    .replace(/\\mu\b/g, "μ")
+    .replace(/\\lambda\b/g, "λ")
+    .replace(/\\phi\b/g, "φ")
+    .replace(/\\omega\b/g, "ω")
+    .replace(/\\Omega\b/g, "Ω")
     .replace(/\\in\b/g, "∈")
     .replace(/\\notin\b/g, "∉")
-    .replace(/\\rightarrow|\\to\b|->/g, "→")
-    .replace(/\\leftarrow/g, "←")
-    .replace(/\\Rightarrow/g, "⇒")
-    .replace(/\\checkmark/g, "✓")
+    .replace(/\\subseteq\b/g, "⊆")
+    .replace(/\\subset\b/g, "⊂")
+    .replace(/\\supseteq\b/g, "⊇")
+    .replace(/\\supset\b/g, "⊃")
+    .replace(/\\cup\b/g, "∪")
+    .replace(/\\cap\b/g, "∩")
+    .replace(/\\emptyset\b|\\varnothing\b/g, "∅")
+    .replace(/\\setminus\b/g, "∖")
+    .replace(/\\forall\b/g, "∀")
+    .replace(/\\exists\b/g, "∃")
+    .replace(/\\therefore\b/g, "∴")
+    .replace(/\\because\b/g, "∵")
+    .replace(/\\angle\b/g, "∠")
+    .replace(/\\triangle\b/g, "△")
+    .replace(/\\perp\b/g, "⊥")
+    .replace(/\\parallel\b/g, "∥")
+    .replace(/\\cong\b/g, "≅")
+    .replace(/\\sim\b/g, "∼")
+    .replace(/\\lfloor\b/g, "⌊")
+    .replace(/\\rfloor\b/g, "⌋")
+    .replace(/\\lceil\b/g, "⌈")
+    .replace(/\\rceil\b/g, "⌉")
+    .replace(/\\mid\b/g, "|")
+    .replace(/\\\|/g, "‖")
+    .replace(/\\leftrightarrow\b/g, "↔")
+    .replace(/\\Leftrightarrow\b|\\iff\b/g, "⇔")
+    .replace(/\\Rightarrow\b|\\implies\b/g, "⇒")
+    .replace(/\\rightarrow\b|\\to\b|->/g, "→")
+    .replace(/\\leftarrow\b/g, "←")
+    .replace(/\\bullet\b/g, "•")
+    .replace(/\\ast\b/g, "∗")
+    .replace(/\\checkmark\b/g, "✓")
     .replace(/\\(arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|sin|cos|tan|sec|csc|cot|exp)\b/g, "$1")
     .replace(/\\%/g, "%")
     .replace(/\s+/g, " ")
@@ -354,6 +406,20 @@ export function parseMathNodes(
           root: rootNodes,
         });
         i = innerGrp.end;
+        continue;
+      }
+    }
+
+    // Handle \cancel{...}
+    if (rawExpr.startsWith("\\cancel", i)) {
+      let cursor = i + 7;
+      while (rawExpr[cursor] === " ") cursor++;
+      const grp = readBalanced(rawExpr, cursor);
+      if (grp.end > cursor) {
+        const markCross = (list: MathNode[]): MathNode[] =>
+          list.map((n) => ({ ...n, crossOut: true }));
+        nodes.push(...markCross(parseMathNodes(grp.content || " ", accentPart, crossOutPart)));
+        i = grp.end;
         continue;
       }
     }
@@ -479,6 +545,7 @@ export function parseMathNodes(
       rawExpr[j] !== "Σ" &&
       !rawExpr.startsWith("\\frac", j) &&
       !rawExpr.startsWith("\\sqrt", j) &&
+      !rawExpr.startsWith("\\cancel", j) &&
       !rawExpr.startsWith("\\vec", j) &&
       !rawExpr.startsWith("\\overline", j) &&
       !rawExpr.startsWith("\\hat", j) &&
@@ -1062,7 +1129,7 @@ export function hasRichMathTokens(raw: string): boolean {
   const trimmed = (raw || "").trim();
   if (!trimmed || isPureArabicText(trimmed)) return false;
   if (
-    /\\(?:frac|sqrt|vec|overline|hat|int|sum|prod|lim|to|rightarrow|leftarrow|Rightarrow|infty|Delta|alpha|beta|gamma|arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|ln|log|exp|begin|cdot|times|div|pi|theta|approx|neq|le|ge|pm)\b/.test(
+    /\\(?:frac|sqrt|cancel|vec|overline|hat|int|sum|prod|lim|to|rightarrow|leftarrow|Rightarrow|leftrightarrow|Leftrightarrow|implies|iff|infty|Delta|alpha|beta|gamma|sigma|mu|lambda|phi|omega|Omega|arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|ln|log|exp|begin|cdot|times|div|pi|theta|approx|neq|ne|le|leq|ge|geq|pm|dots|cdots|ldots|mathbb|subset|subseteq|cup|cap|angle|triangle|perp|parallel|in|notin)\b/.test(
       trimmed
     )
   ) {

@@ -1099,28 +1099,11 @@ export function renderSlideFrame(
     transition: "none",
   };
 
-  const transType = overlay.transition || "none";
-  const transP = easeOutCubic(Math.min(1, slideElapsedSec / 0.38));
-  const transPop = easeOutBack(Math.min(1, slideElapsedSec / 0.42));
-  ctx.save();
-  if (transType !== "none") {
-    ctx.globalAlpha = transP;
-  }
-  if (transType === "slide_up") {
-    ctx.translate(0, (1 - transP) * 70);
-  } else if (transType === "slide_right") {
-    ctx.translate((1 - transP) * 90, 0);
-  } else if (transType === "zoom" || transType === "flip_pop") {
-    const sc = transType === "flip_pop" ? 0.86 + 0.14 * transPop : 0.92 + 0.08 * transP;
-    ctx.translate(spec.width / 2, spec.height / 2);
-    ctx.scale(sc, sc);
-    ctx.translate(-spec.width / 2, -spec.height / 2);
-  }
-
   const showCounter = overlay.showCounter !== false;
   const showKicker = overlay.showKicker !== false;
   const showSlideTitle = overlay.showSlideTitle !== false;
   const headerAlign = overlay.slideHeaderAlign || "right";
+  const maxHeaderTextW = Math.max(260, spec.headerMaxWidth / spec.headerScale);
   const headerAnchorX =
     headerAlign === "center"
       ? spec.width / 2
@@ -1151,7 +1134,7 @@ export function renderSlideFrame(
       ctx.textAlign = headerAlign;
       ctx.textBaseline = "middle";
       ctx.direction = "rtl";
-      ctx.fillText(slide.kicker, 0, curY);
+      ctx.fillText(slide.kicker, 0, curY, maxHeaderTextW);
       curY += 67;
     }
 
@@ -1161,7 +1144,7 @@ export function renderSlideFrame(
       ctx.textAlign = headerAlign;
       ctx.textBaseline = "middle";
       ctx.direction = "rtl";
-      ctx.fillText(slide.title, 0, curY);
+      ctx.fillText(slide.title, 0, curY, maxHeaderTextW);
       curY += 38;
     }
     if (
@@ -1788,16 +1771,17 @@ export function renderSlideFrame(
     });
     const mainLeft = centerX - mainBox.width / 2;
     const mainCy = stageCenterY - 212;
-    if (pen1.enabled) {
+    if (pen1.enabled && pen1.revealP < 0.995) {
       const revealW1 = mainBox.width * pen1.revealP;
-      const clipTop1 = mainCy - Math.max(54, mainBox.height * 0.85);
-      const clipH1 = Math.max(108, mainBox.height * 1.7);
+      const halfClip1 = Math.max(76, mainBox.height * 1.15);
+      const clipTop1 = mainCy - halfClip1;
+      const clipH1 = halfClip1 * 2;
       ctx.save();
       ctx.beginPath();
       if (mainBox.isRtl) {
-        ctx.rect(mainLeft + mainBox.width - revealW1 - 20, clipTop1, revealW1 + 40, clipH1);
+        ctx.rect(mainLeft + mainBox.width - revealW1 - 36, clipTop1, revealW1 + 72, clipH1);
       } else {
-        ctx.rect(mainLeft - 20, clipTop1, revealW1 + 40, clipH1);
+        ctx.rect(mainLeft - 36, clipTop1, revealW1 + 72, clipH1);
       }
       ctx.clip();
       drawRichMath(ctx, slide.mainExpression, {
@@ -1898,16 +1882,17 @@ export function renderSlideFrame(
       });
       const secLeft = centerX - secBox.width / 2;
       const secCy = resY + resH / 2;
-      if (pen2.enabled) {
+      if (pen2.enabled && pen2.revealP < 0.995) {
         const revealW2 = secBox.width * pen2.revealP;
-        const clipTop2 = secCy - Math.max(54, secBox.height * 0.85);
-        const clipH2 = Math.max(108, secBox.height * 1.7);
+        const halfClip2 = Math.max(76, secBox.height * 1.15);
+        const clipTop2 = secCy - halfClip2;
+        const clipH2 = halfClip2 * 2;
         ctx.save();
         ctx.beginPath();
         if (secBox.isRtl) {
-          ctx.rect(secLeft + secBox.width - revealW2 - 20, clipTop2, revealW2 + 40, clipH2);
+          ctx.rect(secLeft + secBox.width - revealW2 - 36, clipTop2, revealW2 + 72, clipH2);
         } else {
-          ctx.rect(secLeft - 20, clipTop2, revealW2 + 40, clipH2);
+          ctx.rect(secLeft - 36, clipTop2, revealW2 + 72, clipH2);
         }
         ctx.clip();
         drawRichMath(ctx, slide.secondaryExpression, {
@@ -3412,16 +3397,17 @@ export function renderSlideFrame(
         notationMode,
       });
       const sLeft = 332 - sBox.width / 2;
-      if (rowPen.enabled && !hideStepForQuiz) {
+      if (rowPen.enabled && rowPen.revealP < 0.995 && !hideStepForQuiz) {
         const sRevealW = sBox.width * rowPen.revealP;
-        const sClipTop = ry - Math.max(40, sBox.height * 0.8);
-        const sClipH = Math.max(80, sBox.height * 1.6);
+        const sHalfClip = Math.max(56, sBox.height * 1.15);
+        const sClipTop = ry - sHalfClip;
+        const sClipH = sHalfClip * 2;
         ctx.save();
         ctx.beginPath();
         if (sBox.isRtl) {
-          ctx.rect(sLeft + sBox.width - sRevealW - 14, sClipTop, sRevealW + 28, sClipH);
+          ctx.rect(sLeft + sBox.width - sRevealW - 28, sClipTop, sRevealW + 56, sClipH);
         } else {
-          ctx.rect(sLeft - 14, sClipTop, sRevealW + 28, sClipH);
+          ctx.rect(sLeft - 28, sClipTop, sRevealW + 56, sClipH);
         }
         ctx.clip();
         drawRichMath(ctx, stepExprStr, {
@@ -6853,7 +6839,6 @@ export function renderSlideFrame(
   }
 
   ctx.restore();
-  ctx.restore(); // end transition transform/alpha
 
   // 3B. Impact Reveal Micro-Flash Overlay
   if (impactShake.flashAlpha > 0.01) {

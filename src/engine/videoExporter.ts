@@ -333,6 +333,11 @@ async function exportWithWebCodecsMp4(
   if (!videoCodec || !aacOk || typeof OfflineAudioContext === "undefined") {
     throw new Error("WEBCODECS_UNSUPPORTED");
   }
+  try {
+    await document.fonts?.ready;
+  } catch {
+    // Ignore font readiness wait failure
+  }
 
   const audioSettings = project.brand.audioSettings || {
     includeTts: true,
@@ -591,6 +596,11 @@ async function exportWithMediaRecorder(
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("تعذّر تهيئة محرك الرسم للتصدير.");
+  }
+  try {
+    await document.fonts?.ready;
+  } catch {
+    // Ignore font readiness wait failure
   }
 
   const AudioCtx =

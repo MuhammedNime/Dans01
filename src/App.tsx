@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import {
   Activity,
   Camera,
   CheckCircle2,
+  ChevronDown,
   Cloud,
   Copy,
   Download,
   Eye,
   EyeOff,
   FileText,
+  Film,
   ImagePlus,
   Layers,
   LogIn,
@@ -18,6 +21,7 @@ import {
   Music,
   Palette,
   Play,
+  Presentation,
   Send,
   Shuffle,
   SlidersHorizontal,
@@ -98,6 +102,7 @@ import {
   type PresentationStyleCategory,
   type VisualDirectionHint,
 } from "./engine/visualDirector";
+import { exportProjectPdf, exportProjectPptx } from "./engine/presentationExporter";
 import { decodeWavDuration, exportProjectVideo } from "./engine/videoExporter";
 import { EXTRA_PRESETS, FORMAT_STYLE_OPTIONS, INITIAL_PROJECT, PRESET_TOPICS } from "./presets";
 import type {
@@ -433,6 +438,8 @@ export default function App() {
   }, []);
 
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStatus, setExportStatus] = useState("");
   const [exportedUrl, setExportedUrl] = useState<string | null>(null);
@@ -449,6 +456,24 @@ export default function App() {
       if (exportedUrl) URL.revokeObjectURL(exportedUrl);
     };
   }, [exportedUrl]);
+
+  useEffect(() => {
+    if (!isExportMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setIsExportMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsExportMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [isExportMenuOpen]);
 
   const applySlidesWithHistory = (
     updater: (prevSlides: MathSlide[]) => MathSlide[],
@@ -718,6 +743,13 @@ export default function App() {
 
   const handleSignInGoogle = async () => {
     setErrorMsg(null);
+    if (Capacitor.isNativePlatform()) {
+      setIsSidebarOpen(false);
+      setErrorMsg(
+        "تسجيل الدخول عبر نافذة Google غير مدعوم داخل تطبيق Android APK حالياً لأن محرك WebView يحظر نوافذ Google OAuth المنبثقة بدون ربط بصمة SHA-1 وملف google-services.json وإضافة تسجيل دخول أصيل. كل أعمالك تُحفظ تلقائياً في ذاكرة الجهاز ويمكنك تصديرها كملف .mathshort.json أو استخدام نسخة الويب للمزامنة السحابية."
+      );
+      return;
+    }
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
@@ -733,6 +765,15 @@ export default function App() {
       if (code === "auth/unauthorized-domain" || msg.includes("unauthorized-domain")) {
         setErrorMsg(
           `نطاق التطبيق الحالي (${window.location.hostname}) غير مضاف في النطاقات المصرح بها (Authorized Domains) بمشروع Firebase.`
+        );
+        return;
+      }
+      if (
+        code === "auth/operation-not-supported-in-this-environment" ||
+        msg.includes("operation-not-supported-in-this-environment")
+      ) {
+        setErrorMsg(
+          "تسجيل الدخول المنبثق عبر Google غير مدعوم داخل هذه البيئة (WebView). افتح التطبيق من متصفح عادي للمزامنة السحابية."
         );
         return;
       }
@@ -2064,6 +2105,74 @@ export default function App() {
     }
   };
 
+  const handleExportPdf = async () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsExporting(true);
+    setExportProgress(0);
+    setExportStatus("تحضير ملف PDF...");
+    if (window.innerWidth < 1024) {
+      setActiveScreen("export");
+    }
+    try {
+      const result = await exportProjectPdf(project, (pct, msg) => {
+        setExportProgress(pct);
+        setExportStatus(msg);
+      });
+      if (exportedUrl) URL.revokeObjectURL(exportedUrl);
+      const url = URL.createObjectURL(result.blob);
+      const safeName = (project.title || "math-lesson").replace(/[^\w\u0600-\u06FF-]+/g, "_").slice(0, 40);
+      const filename = `${safeName}.${result.extension}`;
+      setExportedUrl(url);
+      setExportedFilename(filename);
+
+      const mode = await saveOrDownloadBlob(result.blob, filename, project.title || "ملخص رياضيات PDF");
+      setNoticeMsg(
+        mode === "native"
+          ? "تم تجهيز ملف PDF — اختر حفظ في الملفات أو المشاركة من القائمة."
+          : "تم تصدير ملف PDF مع ورقة الملخص والشرح بنجاح."
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "فشل تصدير ملف PDF.");
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportPptx = async () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsExporting(true);
+    setExportProgress(0);
+    setExportStatus("تحضير عرض PowerPoint...");
+    if (window.innerWidth < 1024) {
+      setActiveScreen("export");
+    }
+    try {
+      const result = await exportProjectPptx(project, (pct, msg) => {
+        setExportProgress(pct);
+        setExportStatus(msg);
+      });
+      if (exportedUrl) URL.revokeObjectURL(exportedUrl);
+      const url = URL.createObjectURL(result.blob);
+      const safeName = (project.title || "math-lesson").replace(/[^\w\u0600-\u06FF-]+/g, "_").slice(0, 40);
+      const filename = `${safeName}.${result.extension}`;
+      setExportedUrl(url);
+      setExportedFilename(filename);
+
+      const mode = await saveOrDownloadBlob(result.blob, filename, project.title || "عرض رياضيات PowerPoint");
+      setNoticeMsg(
+        mode === "native"
+          ? "تم تجهيز عرض PowerPoint — اختر حفظ في الملفات أو المشاركة من القائمة."
+          : "تم تصدير عرض PowerPoint (.pptx) مع ملاحظات المعلم بنجاح."
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "فشل تصدير عرض PowerPoint.");
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const handleDragLogo = (customX: number, customY: number) => {
     setProject((prev) => ({
       ...prev,
@@ -2122,17 +2231,44 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fallback below for Android WebView / restricted contexts
+      }
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
   const copyYoutubeMeta = () => {
     const text = `${project.title}\n\n${project.description}\n\n${project.hashtags}`;
-    navigator.clipboard.writeText(text).then(() => {
-      setNoticeMsg("تم نسخ عنوان ووصف ووسوم اليوتيوب.");
+    void copyTextToClipboard(text).then((ok) => {
+      if (ok) setNoticeMsg("تم نسخ عنوان ووصف ووسوم اليوتيوب.");
+      else setErrorMsg("تعذّر النسخ للحافظة على هذا الجهاز.");
     });
   };
 
   const handleCopyPublishingPack = () => {
     const pack = buildPublishingPack(project);
-    navigator.clipboard.writeText(pack).then(() => {
-      setNoticeMsg("تم نسخ باقة النشر الكاملة (الوصف + الفصول الزمنية + القوانين + الوسوم).");
+    void copyTextToClipboard(pack).then((ok) => {
+      if (ok) setNoticeMsg("تم نسخ باقة النشر الكاملة (الوصف + الفصول الزمنية + القوانين + الوسوم).");
+      else setErrorMsg("تعذّر النسخ للحافظة على هذا الجهاز.");
     });
   };
 
@@ -2405,15 +2541,90 @@ export default function App() {
                 </button>
               )
             )}
-            <button
-              type="button"
-              onClick={handleExportVideo}
-              disabled={isExporting}
-              className="min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 rounded-xl bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>{isExporting ? `${exportProgress}%` : "تصدير"}</span>
-            </button>
+            <div className="relative shrink-0" ref={exportMenuRef}>
+              <button
+                type="button"
+                onClick={() => setIsExportMenuOpen((open) => !open)}
+                disabled={isExporting}
+                aria-expanded={isExportMenuOpen}
+                aria-haspopup="menu"
+                className="min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 rounded-xl bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>{isExporting ? `${exportProgress}%` : "تصدير"}</span>
+                {!isExporting && <ChevronDown className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+              </button>
+
+              {isExportMenuOpen && !isExporting && (
+                <div
+                  role="menu"
+                  className="absolute left-0 mt-2 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl p-1.5 z-50 flex flex-col gap-1 text-right"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsExportMenuOpen(false);
+                      void handleExportVideo();
+                    }}
+                    className="w-full min-h-[42px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                  >
+                    <Film className="w-4 h-4 text-[#DC2626] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">تصدير فيديو (MP4)</div>
+                      <div className="text-[11px] text-slate-500 truncate">فيديو كامل بالصوت والموشن</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsExportMenuOpen(false);
+                      void handleExportPdf();
+                    }}
+                    className="w-full min-h-[42px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                  >
+                    <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">تصدير ملف PDF</div>
+                      <div className="text-[11px] text-slate-500 truncate">شرائح عالية الدقة + ورقة الملخص</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsExportMenuOpen(false);
+                      void handleExportPptx();
+                    }}
+                    className="w-full min-h-[42px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                  >
+                    <Presentation className="w-4 h-4 text-amber-600 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">عرض PowerPoint (.pptx)</div>
+                      <div className="text-[11px] text-slate-500 truncate">شرائح جاهزة + ملاحظات المعلم</div>
+                    </div>
+                  </button>
+
+                  <div className="my-0.5 border-t border-slate-100" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsExportMenuOpen(false);
+                      setActiveScreen("export");
+                    }}
+                    className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-700 transition-colors text-right"
+                  >
+                    <SlidersHorizontal className="w-4 h-4 text-slate-600 shrink-0" />
+                    <span className="text-xs font-semibold">فتح صفحة الدمج والتصدير الكاملة</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
@@ -3392,6 +3603,8 @@ export default function App() {
                       onUpdateAudioSettings={handleUpdateAudioSettings}
                       onUpdateOverlaySettings={handleUpdateOverlaySettings}
                       onExportVideo={handleExportVideo}
+                      onExportPdf={handleExportPdf}
+                      onExportPptx={handleExportPptx}
                       isExporting={isExporting}
                       exportProgress={exportProgress}
                       exportStatus={exportStatus}
@@ -3462,6 +3675,8 @@ export default function App() {
                     onUpdateAudioSettings={handleUpdateAudioSettings}
                     onUpdateOverlaySettings={handleUpdateOverlaySettings}
                     onExportVideo={handleExportVideo}
+                    onExportPdf={handleExportPdf}
+                    onExportPptx={handleExportPptx}
                     isExporting={isExporting}
                     exportProgress={exportProgress}
                     exportStatus={exportStatus}
@@ -4007,14 +4222,44 @@ export default function App() {
                       </div>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={handleExportVideo}
-                      className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#DC2626] text-white text-sm font-bold hover:bg-red-700 transition-colors whitespace-nowrap"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>تصدير الفيديو بالخيارات المختارة</span>
-                    </button>
+                    <div className="flex flex-col gap-2.5">
+                      <button
+                        type="button"
+                        onClick={handleExportVideo}
+                        className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#DC2626] text-white text-sm font-bold hover:bg-red-700 transition-colors whitespace-nowrap"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>تصدير الفيديو بالخيارات المختارة</span>
+                      </button>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={handleExportPdf}
+                          className="min-h-[46px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50/70 hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">تصدير كملف PDF</div>
+                              <div className="text-[11px] text-slate-500 truncate">شرائح عالية الدقة + ملخص للطلاب</div>
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportPptx}
+                          className="min-h-[46px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50/70 hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Presentation className="w-4 h-4 text-amber-600 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">تصدير عرض PowerPoint (.pptx)</div>
+                              <div className="text-[11px] text-slate-500 truncate">شرائح العرض + نص الشرح بالملاحظات</div>
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
                   )}
 
                   {exportedUrl && !isExporting && (
@@ -4076,6 +4321,8 @@ export default function App() {
                 onUpdateAudioSettings={handleUpdateAudioSettings}
                 onUpdateOverlaySettings={handleUpdateOverlaySettings}
                 onExportVideo={handleExportVideo}
+                onExportPdf={handleExportPdf}
+                onExportPptx={handleExportPptx}
                 isExporting={isExporting}
                 exportProgress={exportProgress}
                 exportStatus={exportStatus}
