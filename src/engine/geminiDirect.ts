@@ -469,11 +469,11 @@ export async function generateLessonDirect(params: {
     /من\s*(?:ال)?تعريف|من\s*الصفر|كل\s*(?:ال)?دوال|جميع\s*(?:ال)?قواعد|شامل|متكامل|حتى\s*الاحتراف|للاحتراف/i.test(
       params.topic || ""
     );
-  // Keep 3..12 slide lessons single-shot (1 API call instead of 3-7) to preserve free quota RPM/TPM.
   const useTwoStage =
     isAutoSlideCount ||
-    numericCount > 12 ||
-    (isComprehensiveTopic && (isAutoSlideCount || numericCount > 12));
+    numericCount >= 8 ||
+    isDeep ||
+    (isComprehensiveTopic && numericCount >= 6);
 
   let lastProgressPct = 10;
   const setStageProgress = (pct: number, msg: string) => {
@@ -567,7 +567,9 @@ export async function generateLessonDirect(params: {
   }): Promise<Record<string, unknown>> => {
     const callRole = callParams.callRole ?? role;
     const callCategory = callParams.callCategory ?? lessonCategory;
-    const firstThinking: "LOW" | "MEDIUM" = isDeep || callParams.preferMedium ? "MEDIUM" : "LOW";
+    const useMedForSmallCall = isDeep && (callParams.itemCountHint ?? 1) <= 5;
+    const firstThinking: "LOW" | "MEDIUM" =
+      callParams.preferMedium || useMedForSmallCall ? "MEDIUM" : "LOW";
     try {
       return await runDirectJson({
         ...callParams,
@@ -669,7 +671,7 @@ export async function generateLessonDirect(params: {
           promptText: architectPrompt,
           schema: lessonArchitectSchema as Record<string, unknown>,
           withImage: hasImage,
-          primaryTimeoutMs: hasImage ? 52000 : 46000,
+          primaryTimeoutMs: hasImage ? 62000 : 55000,
           itemCountHint: 1,
           preferMedium: true,
         });
@@ -685,7 +687,7 @@ export async function generateLessonDirect(params: {
             arch.questionAnalysis && typeof arch.questionAnalysis === "object"
               ? (arch.questionAnalysis as Record<string, unknown>)
               : { coreQuestion: params.topic };
-          const batchSize = isDeep ? 5 : 6;
+          const batchSize = isDeep ? 4 : 5;
           const totalBatches = Math.ceil(planned.length / batchSize);
           const previousSummary: string[] = [];
 
@@ -712,7 +714,7 @@ export async function generateLessonDirect(params: {
               promptText: batchPrompt,
               schema: batchSlidesSchema as Record<string, unknown>,
               withImage: hasImage && bIdx === 0,
-              primaryTimeoutMs: 52000,
+              primaryTimeoutMs: 70000,
               callRole: bIdx === 0 ? role : "ai",
               callCategory: bIdx === 0 ? lessonCategory : "videoLesson",
               itemCountHint: endIdx - startIdx + 1,
@@ -760,8 +762,8 @@ export async function generateLessonDirect(params: {
         approvedPlan: params.approvedPlan,
         mathDomain: effectiveDomain,
       });
-      const isLarge = isAutoSlideCount || numericCount > 15;
-      const primaryTimeoutMs = isLarge ? 85000 : isDeep ? 62000 : hasImage ? 50000 : 45000;
+      const isLarge = isAutoSlideCount || numericCount > 12;
+      const primaryTimeoutMs = isLarge ? 105000 : isDeep ? 95000 : hasImage ? 75000 : 70000;
       const single = await runWithDirectLadder({
         promptText: prompt,
         schema: lessonResponseSchema as Record<string, unknown>,

@@ -379,8 +379,9 @@ async function startServer() {
       const isDeep = accuracyMode === "deep";
       const useTwoStage =
         isAutoSlideCount ||
-        slideCount > 12 ||
-        (isComprehensiveTopic && (isAutoSlideCount || slideCount > 12));
+        slideCount >= 8 ||
+        isDeep ||
+        (isComprehensiveTopic && slideCount >= 6);
 
       const lessonCategory: QuotaCategoryId = hasImage ? "visionLesson" : "videoLesson";
 
@@ -415,7 +416,7 @@ async function startServer() {
             const controller = new AbortController();
             const onOuterAbort = () => controller.abort();
             reqAbortController.signal.addEventListener("abort", onOuterAbort, { once: true });
-            const timer = setTimeout(() => controller.abort(), callParams.timeoutMs);
+            let timer: ReturnType<typeof setTimeout> | null = null;
             try {
               const callPromise = ai.models.generateContent({
                 model: callParams.model,
@@ -428,9 +429,12 @@ async function startServer() {
                   ...(callParams.thinkingLevel ? { thinkingConfig: { thinkingLevel: callParams.thinkingLevel } } : {}),
                 },
               });
-              const timeoutPromise = new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error("DEADLINE_EXCEEDED: Model request timed out")), callParams.timeoutMs)
-              );
+              const timeoutPromise = new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                  controller.abort();
+                  reject(new Error("DEADLINE_EXCEEDED: Model request timed out"));
+                }, callParams.timeoutMs);
+              });
               return await Promise.race([callPromise, timeoutPromise]);
             } catch (err) {
               if (reqAbortController.signal.aborted) {
@@ -441,7 +445,7 @@ async function startServer() {
               }
               throw err;
             } finally {
-              clearTimeout(timer);
+              if (timer) clearTimeout(timer);
               reqAbortController.signal.removeEventListener("abort", onOuterAbort);
             }
           };
@@ -473,7 +477,7 @@ async function startServer() {
             return parsed;
           } catch (err) {
             const errMsg = err instanceof Error ? err.message : String(err);
-            console.error(`[generate-lesson] ${callParams.model} failed in ${Date.now() - startedAt}ms:`, errMsg);
+            console.warn(`[generate-lesson] ${callParams.model} attempt ended in ${Date.now() - startedAt}ms:`, errMsg);
             throw err;
           }
         });
@@ -490,7 +494,9 @@ async function startServer() {
       }): Promise<Record<string, unknown>> => {
         const callRole = callParams.callRole ?? role;
         const callCategory = callParams.callCategory ?? lessonCategory;
-        const firstThinking = isDeep || callParams.preferMedium ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
+        const useMedForSmallCall = isDeep && (callParams.itemCountHint ?? 1) <= 5;
+        const firstThinking =
+          callParams.preferMedium || useMedForSmallCall ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
         try {
           return await runStructuredJsonCall({
             ...callParams,
@@ -592,7 +598,7 @@ async function startServer() {
             promptText: architectPrompt,
             schema: lessonArchitectSchema as Record<string, unknown>,
             withImage: hasImage,
-            primaryTimeoutMs: hasImage ? 52000 : 46000,
+            primaryTimeoutMs: hasImage ? 62000 : 55000,
             itemCountHint: 1,
             preferMedium: true,
           });
@@ -610,7 +616,7 @@ async function startServer() {
                 ? (arch.questionAnalysis as Record<string, unknown>)
                 : { coreQuestion: topic };
 
-            const batchSize = isDeep ? 5 : 6;
+            const batchSize = isDeep ? 4 : 5;
             const totalBatches = Math.ceil(planned.length / batchSize);
             const previousSummary: string[] = [];
 
@@ -639,7 +645,7 @@ async function startServer() {
                 promptText: batchPrompt,
                 schema: batchSlidesSchema as Record<string, unknown>,
                 withImage: hasImage && bIdx === 0,
-                primaryTimeoutMs: 52000,
+                primaryTimeoutMs: 70000,
                 callRole: bIdx === 0 ? role : "ai",
                 callCategory: bIdx === 0 ? lessonCategory : "videoLesson",
                 itemCountHint: endIdx - startIdx + 1,
@@ -666,7 +672,7 @@ async function startServer() {
         }
       }
 
-      // Single-shot path (used for concise 3..8 lessons or as safe fallback if 2-stage returned 0 slides)
+      // Single-shot path (used for concise 3..7 lessons or as safe fallback if 2-stage returned 0 slides)
       if (rawSlides.length === 0) {
         emitProgress(26, "توليد مشاهد الدرس وحل المسألة بدقة...");
         const prompt = buildLessonPrompt({
@@ -684,8 +690,8 @@ async function startServer() {
           approvedPlan,
           mathDomain: effectiveDomain,
         });
-        const isLargeLesson = isAutoSlideCount || slideCount > 15;
-        const primaryTimeoutMs = isLargeLesson ? 85000 : isDeep ? 68000 : hasImage ? 50000 : 45000;
+        const isLargeLesson = isAutoSlideCount || slideCount > 12;
+        const primaryTimeoutMs = isLargeLesson ? 105000 : isDeep ? 95000 : hasImage ? 75000 : 70000;
         const single = await runWithModelLadder({
           promptText: prompt,
           schema: lessonResponseSchema as Record<string, unknown>,
