@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Download,
   FileText,
   Pause,
@@ -72,6 +73,7 @@ interface StagePreviewProps {
   onUpdateOverlaySettings: (patch: Partial<OverlaySettings>) => void;
   onExportVideo: () => void;
   onExportPdf?: () => void;
+  onExportWorksheetPdf?: () => void;
   onExportPptx?: () => void;
   isExporting: boolean;
   exportProgress: number;
@@ -105,6 +107,7 @@ export function StagePreview({
   onUpdateOverlaySettings,
   onExportVideo,
   onExportPdf,
+  onExportWorksheetPdf,
   onExportPptx,
   isExporting,
   exportProgress,
@@ -644,7 +647,7 @@ export function StagePreview({
             <button
               type="button"
               onClick={handleTogglePlay}
-              className="flex-1 min-h-[40px] flex items-center justify-center gap-1.5 px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 whitespace-nowrap"
+              className="flex-1 min-h-[44px] sm:min-h-[40px] flex items-center justify-center gap-1.5 px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 whitespace-nowrap"
             >
               {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
               <span>{isPlaying ? "إيقاف" : "تشغيل"}</span>
@@ -653,7 +656,7 @@ export function StagePreview({
               <button
                 type="button"
                 onClick={onOpenFullPreview}
-                className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                className="min-h-[44px] sm:min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
               >
                 تكبير
               </button>
@@ -682,7 +685,7 @@ export function StagePreview({
                   key={opt.value}
                   type="button"
                   onClick={() => onChangeAspectRatio(opt.value)}
-                  className={`min-h-[24px] px-2 py-0.5 rounded-md text-[11px] font-mono-num font-bold transition-colors whitespace-nowrap ${
+                  className={`min-h-[38px] sm:min-h-[26px] px-2.5 sm:px-2 py-0.5 rounded-md text-[11px] font-mono-num font-bold transition-colors whitespace-nowrap ${
                     activeRatio === opt.value
                       ? "bg-[#0F172A] text-white"
                       : "text-slate-600 hover:text-slate-900"
@@ -734,7 +737,7 @@ export function StagePreview({
                 type="button"
                 onClick={cycleHeader}
                 title="تبديل موضع العنوان والعداد العلوي (يمين / وسط / يسار / إخفاء)"
-                className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
+                className={`min-h-[38px] sm:min-h-[28px] px-2.5 sm:px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
                   headerVisible
                     ? "bg-slate-900 border-slate-900 text-white"
                     : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
@@ -748,7 +751,7 @@ export function StagePreview({
             type="button"
             onClick={() => onUpdateOverlaySettings({ showCaptions: !overlaySettings.showCaptions })}
             title="إظهار أو إخفاء الكلام أسفل الفيديو"
-            className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
+            className={`min-h-[38px] sm:min-h-[28px] px-2.5 sm:px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
               overlaySettings.showCaptions
                 ? "bg-slate-900 border-slate-900 text-white"
                 : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
@@ -760,7 +763,7 @@ export function StagePreview({
             type="button"
             onClick={() => setShowSafeZones((v) => !v)}
             title="إظهار حدود أزرار المنصة أثناء المعاينة فقط"
-            className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
+            className={`min-h-[38px] sm:min-h-[28px] px-2.5 sm:px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
               showSafeZones
                 ? "bg-amber-50 border-amber-300 text-amber-900"
                 : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
@@ -784,7 +787,7 @@ export function StagePreview({
                 });
               }}
               title="تبديل الألوان والخلفية والخط والإطار بمظهر فريد"
-              className="min-h-[28px] px-2 py-0.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-950 text-[11px] font-bold hover:bg-amber-100 flex items-center gap-1 transition-colors whitespace-nowrap"
+              className="min-h-[38px] sm:min-h-[28px] px-2.5 sm:px-2 py-0.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-950 text-[11px] font-bold hover:bg-amber-100 flex items-center gap-1 transition-colors whitespace-nowrap"
             >
               <Shuffle className="w-3 h-3" />
               <span>مظهر فريد 🎲</span>
@@ -1056,16 +1059,16 @@ export function StagePreview({
           })}
         </div>
         {onMoveSlide && slides.length > 1 && (
-          <div className="flex items-center justify-between text-[11px] text-slate-500 px-0.5">
-            <span className="truncate max-w-[200px]">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 px-0.5">
+            <span className="truncate min-w-0">
               المشهد {activeSlideIndex + 1}: {currentSlide?.title || "بدون عنوان"}
             </span>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 disabled={activeSlideIndex === 0}
                 onClick={() => onMoveSlide(activeSlideIndex, activeSlideIndex - 1)}
-                className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                className="min-h-[40px] sm:min-h-[28px] px-2.5 py-0.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
               >
                 تقديم ←
               </button>
@@ -1073,7 +1076,7 @@ export function StagePreview({
                 type="button"
                 disabled={activeSlideIndex >= slides.length - 1}
                 onClick={() => onMoveSlide(activeSlideIndex, activeSlideIndex + 1)}
-                className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                className="min-h-[40px] sm:min-h-[28px] px-2.5 py-0.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
               >
                 → تأخير
               </button>
@@ -1089,7 +1092,7 @@ export function StagePreview({
             <button
               type="button"
               onClick={() => setShowMergeOptions((v) => !v)}
-              className="min-h-[38px] flex items-center justify-between text-xs font-semibold text-slate-700 hover:text-slate-900"
+              className="min-h-[44px] sm:min-h-[38px] flex items-center justify-between text-xs font-semibold text-slate-700 hover:text-slate-900"
             >
               <span className="flex items-center gap-1.5">
                 <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1100,84 +1103,84 @@ export function StagePreview({
 
             {showMergeOptions && (
               <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-3 rounded-xl border border-slate-200">
-                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={audioSettings.includeTts}
                     onChange={(e) => onUpdateAudioSettings({ includeTts: e.target.checked })}
-                    className="accent-[#0F172A]"
+                    className="accent-[#0F172A] w-4 h-4"
                   />
                   <span>دمج التعليق الصوتي</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={audioSettings.sfxEnabled}
                     onChange={(e) => onUpdateAudioSettings({ sfxEnabled: e.target.checked })}
-                    className="accent-[#0F172A]"
+                    className="accent-[#0F172A] w-4 h-4"
                   />
                   <span>دمج المؤثرات الصوتية</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={audioSettings.musicEnabled}
                     onChange={(e) => onUpdateAudioSettings({ musicEnabled: e.target.checked })}
-                    className="accent-[#0F172A]"
+                    className="accent-[#0F172A] w-4 h-4"
                   />
                   <span>دمج موسيقى الخلفية</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={overlaySettings.showCaptions}
                     onChange={(e) => onUpdateOverlaySettings({ showCaptions: e.target.checked })}
-                    className="accent-[#0F172A]"
+                    className="accent-[#0F172A] w-4 h-4"
                   />
                   <span>الترجمة السفلية</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={overlaySettings.showHeader}
                     onChange={(e) => onUpdateOverlaySettings({ showHeader: e.target.checked })}
-                    className="accent-[#0F172A]"
+                    className="accent-[#0F172A] w-4 h-4"
                   />
                   <span>شعار القناة</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={overlaySettings.showCounter !== false}
                     onChange={(e) => onUpdateOverlaySettings({ showCounter: e.target.checked })}
-                    className="accent-[#0F172A]"
+                    className="accent-[#0F172A] w-4 h-4"
                   />
                   <span>عداد المشاهد</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={overlaySettings.showSlideTitle !== false}
                     onChange={(e) => onUpdateOverlaySettings({ showSlideTitle: e.target.checked })}
-                    className="accent-[#0F172A]"
+                    className="accent-[#0F172A] w-4 h-4"
                   />
                   <span>عنوان المشهد</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={overlaySettings.showKicker !== false}
                     onChange={(e) => onUpdateOverlaySettings({ showKicker: e.target.checked })}
-                    className="accent-[#0F172A]"
+                    className="accent-[#0F172A] w-4 h-4"
                   />
                   <span>الوسم التوضيحي</span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer min-h-[32px]">
+                <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
                   <input
                     type="checkbox"
                     checked={overlaySettings.showProgressBar}
                     onChange={(e) => onUpdateOverlaySettings({ showProgressBar: e.target.checked })}
-                    className="accent-[#0F172A]"
+                    className="accent-[#0F172A] w-4 h-4"
                   />
                   <span>شريط التقدم</span>
                 </label>
@@ -1190,7 +1193,7 @@ export function StagePreview({
                           key={opt.id}
                           type="button"
                           onClick={() => onUpdateOverlaySettings({ progressBarStyle: opt.id })}
-                          className={`min-h-[26px] px-2 py-0.5 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          className={`min-h-[38px] sm:min-h-[26px] px-2.5 sm:px-2 py-0.5 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
                             (overlaySettings.progressBarStyle || "continuous") === opt.id
                               ? "bg-[#0F172A] text-white border-[#0F172A]"
                               : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
@@ -1216,7 +1219,7 @@ export function StagePreview({
                         key={opt.id}
                         type="button"
                         onClick={() => onUpdateOverlaySettings({ slideHeaderAlign: opt.id })}
-                        className={`min-h-[26px] px-2.5 py-0.5 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
+                        className={`min-h-[38px] sm:min-h-[26px] px-2.5 py-0.5 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
                           (overlaySettings.slideHeaderAlign || "right") === opt.id
                             ? "bg-[#0F172A] text-white border-[#0F172A]"
                             : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
@@ -1241,7 +1244,7 @@ export function StagePreview({
                             },
                           })
                         }
-                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                        className="min-h-[40px] sm:min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
                       >
                         {BACKGROUND_PATTERN_OPTIONS.map((b) => (
                           <option key={b.id} value={b.id}>
@@ -1262,7 +1265,7 @@ export function StagePreview({
                             },
                           })
                         }
-                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                        className="min-h-[40px] sm:min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
                       >
                         {FONT_PRESET_OPTIONS.map((f) => (
                           <option key={f.id} value={f.id}>
@@ -1283,7 +1286,7 @@ export function StagePreview({
                             },
                           })
                         }
-                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                        className="min-h-[40px] sm:min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
                       >
                         {CARD_STYLE_OPTIONS.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -1301,7 +1304,7 @@ export function StagePreview({
                             transition: e.target.value as SlideTransitionType,
                           })
                         }
-                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                        className="min-h-[40px] sm:min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
                       >
                         {TRANSITION_OPTIONS.map((tr) => (
                           <option key={tr.id} value={tr.id}>
@@ -1323,7 +1326,7 @@ export function StagePreview({
                             },
                           })
                         }
-                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                        className="min-h-[40px] sm:min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
                       >
                         {STAGE_MOTION_OPTIONS.map((m) => (
                           <option key={m.id} value={m.id}>
@@ -1344,7 +1347,7 @@ export function StagePreview({
                             },
                           })
                         }
-                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                        className="min-h-[40px] sm:min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
                       >
                         <option value="auto">تلقائي حسب الأسلوب</option>
                         <option value="on">تتبع وتقريب نشط</option>
@@ -1375,7 +1378,7 @@ export function StagePreview({
                             },
                           });
                         }}
-                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                        className="min-h-[40px] sm:min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
                       >
                         <option value="auto">تلقائي حسب الأسلوب</option>
                         <option value="on">مفعّل دائماً</option>
@@ -1391,7 +1394,7 @@ export function StagePreview({
                             captionHighlightStyle: e.target.value as CaptionHighlightStyle,
                           })
                         }
-                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                        className="min-h-[40px] sm:min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
                       >
                         {CAPTION_STYLE_OPTIONS.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -1430,23 +1433,33 @@ export function StagePreview({
                   <Download className="w-4 h-4" />
                   <span>تصدير الفيديو بالخيارات المختارة</span>
                 </button>
-                {(onExportPdf || onExportPptx) && (
-                  <div className="grid grid-cols-2 gap-2">
+                {(onExportPdf || onExportWorksheetPdf || onExportPptx) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {onExportPdf && (
                       <button
                         type="button"
                         onClick={onExportPdf}
-                        className="min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50 transition-colors whitespace-nowrap"
+                        className="min-h-[44px] sm:min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50 transition-colors whitespace-nowrap"
                       >
                         <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                         <span>ملف PDF</span>
+                      </button>
+                    )}
+                    {onExportWorksheetPdf && (
+                      <button
+                        type="button"
+                        onClick={onExportWorksheetPdf}
+                        className="min-h-[44px] sm:min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-emerald-300 bg-emerald-50/70 text-emerald-950 text-xs font-semibold hover:bg-emerald-100/70 transition-colors whitespace-nowrap"
+                      >
+                        <ClipboardCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <span>ورقة عمل</span>
                       </button>
                     )}
                     {onExportPptx && (
                       <button
                         type="button"
                         onClick={onExportPptx}
-                        className="min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50 transition-colors whitespace-nowrap"
+                        className="min-h-[44px] sm:min-h-[40px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50 transition-colors whitespace-nowrap"
                       >
                         <Presentation className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                         <span>PowerPoint</span>

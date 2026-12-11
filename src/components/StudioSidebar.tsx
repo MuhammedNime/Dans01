@@ -206,7 +206,7 @@ export function StudioSidebar({
           <button
             type="button"
             onClick={() => onSetNotationMode("latin")}
-            className={`min-h-[36px] px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            className={`min-h-[42px] sm:min-h-[36px] px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
               project.brand.notationMode === "latin"
                 ? "bg-white text-slate-900 shadow-sm"
                 : "text-slate-600 hover:text-slate-900"
@@ -217,7 +217,7 @@ export function StudioSidebar({
           <button
             type="button"
             onClick={() => onSetNotationMode("arabic")}
-            className={`min-h-[36px] px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            className={`min-h-[42px] sm:min-h-[36px] px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
               project.brand.notationMode === "arabic"
                 ? "bg-white text-slate-900 shadow-sm"
                 : "text-slate-600 hover:text-slate-900"
@@ -252,7 +252,7 @@ export function StudioSidebar({
                       onClick={onSignOutGoogle}
                       title="تسجيل الخروج"
                       aria-label="تسجيل الخروج"
-                      className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600 shrink-0"
+                      className="min-h-[40px] min-w-[40px] sm:min-h-[30px] sm:min-w-[30px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600 shrink-0"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                     </button>
@@ -274,7 +274,7 @@ export function StudioSidebar({
                       type="button"
                       disabled={isSyncingCloud}
                       onClick={onSyncAllToCloud}
-                      className="min-h-[28px] px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50 flex items-center gap-1 shrink-0"
+                      className="min-h-[38px] sm:min-h-[28px] px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50 flex items-center gap-1 shrink-0"
                     >
                       <RefreshCw className={`w-3 h-3 ${isSyncingCloud ? "animate-spin" : ""}`} />
                       <span>مزامنة الكل</span>
@@ -291,7 +291,7 @@ export function StudioSidebar({
                   <button
                     type="button"
                     onClick={onSignInGoogle}
-                    className="w-full min-h-[36px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0284C7] text-white text-xs font-bold hover:bg-sky-700 transition-colors"
+                    className="w-full min-h-[44px] sm:min-h-[36px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0284C7] text-white text-xs font-bold hover:bg-sky-700 transition-colors"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     <span>تسجيل الدخول بحساب Google</span>
@@ -353,7 +353,7 @@ export function StudioSidebar({
                   key={cat.value}
                   type="button"
                   onClick={() => setCategoryFilter(cat.value)}
-                  className={`min-h-[34px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[40px] sm:min-h-[34px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     categoryFilter === cat.value
                       ? "bg-slate-900 text-white"
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200"
@@ -407,7 +407,7 @@ export function StudioSidebar({
               <button
                 type="button"
                 onClick={onExportBackup}
-                className="min-h-[38px] flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                className="min-h-[44px] sm:min-h-[38px] flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>تصدير نسخة JSON</span>
@@ -415,7 +415,7 @@ export function StudioSidebar({
               <button
                 type="button"
                 onClick={() => backupInputRef.current?.click()}
-                className="min-h-[38px] flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                className="min-h-[44px] sm:min-h-[38px] flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>استيراد JSON</span>
@@ -498,7 +498,7 @@ export function StudioSidebar({
                       });
                       setLastLookSummary(bundle.labelSummary);
                     }}
-                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-[11px] font-bold hover:bg-amber-300 transition-colors flex items-center justify-center gap-1"
+                    className="min-h-[44px] sm:min-h-[36px] px-2.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-[11px] font-bold hover:bg-amber-300 transition-colors flex items-center justify-center gap-1"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
                     <span>مظهر فريد الآن 🎲</span>
@@ -510,7 +510,7 @@ export function StudioSidebar({
                       onUpdateBrand({ customTheme: harmony });
                       setLastLookSummary(`باليت متناسق (${harmony.bg})`);
                     }}
-                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/10 text-white border border-white/20 text-[11px] font-semibold hover:bg-white/20 transition-colors flex items-center justify-center gap-1"
+                    className="min-h-[44px] sm:min-h-[36px] px-2.5 py-1.5 rounded-lg bg-white/10 text-white border border-white/20 text-[11px] font-semibold hover:bg-white/20 transition-colors flex items-center justify-center gap-1"
                   >
                     <Palette className="w-3.5 h-3.5" />
                     <span>خلطة ألوان 🎨</span>
@@ -602,7 +602,7 @@ export function StudioSidebar({
                       key={preset.id}
                       type="button"
                       onClick={() => onUpdateBrand({ customTheme: { ...preset.palette, enabled: true } })}
-                      className={`min-h-[34px] px-2 py-1 rounded-lg border flex items-center gap-1.5 text-right transition-colors ${
+                      className={`min-h-[40px] sm:min-h-[34px] px-2 py-1 rounded-lg border flex items-center gap-1.5 text-right transition-colors ${
                         isActive
                           ? "border-slate-900 bg-slate-100"
                           : "border-slate-200 hover:bg-slate-50"

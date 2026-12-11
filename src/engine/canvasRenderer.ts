@@ -6,6 +6,7 @@ import {
   drawRichMath,
   hasRichMathTokens,
   localizeMathString,
+  matchChallengeOptionIndex,
   measureRichMathBox,
   measureRichMathTokenX,
 } from "./mathNotation";
@@ -712,7 +713,9 @@ function drawWidescreenBroadcastWings(
       palette.accent,
       20,
       enter,
-      notationMode
+      notationMode,
+      palette.accent,
+      wingFonts.canvasSans
     );
   }
 
@@ -1332,7 +1335,10 @@ export function renderSlideFrame(
           palette.ink,
           palette.cardBorder,
           34,
-          enter
+          enter,
+          notationMode,
+          palette.accent,
+          fontPair.canvasSans
         );
       }
     } else if (hookStyle === "versus_split") {
@@ -1438,7 +1444,10 @@ export function renderSlideFrame(
           palette.badgeText,
           undefined,
           34,
-          enter
+          enter,
+          notationMode,
+          palette.accent,
+          fontPair.canvasSans
         );
       }
     } else if (hookStyle === "blueprint_grid") {
@@ -1565,7 +1574,10 @@ export function renderSlideFrame(
           palette.ink,
           palette.accent,
           34,
-          enter
+          enter,
+          notationMode,
+          palette.accent,
+          fontPair.canvasSans
         );
       }
     } else if (hookStyle === "spotlight_question") {
@@ -1637,7 +1649,10 @@ export function renderSlideFrame(
           palette.badgeText,
           undefined,
           34,
-          enter
+          enter,
+          notationMode,
+          palette.accent,
+          fontPair.canvasSans
         );
       }
     } else {
@@ -1733,7 +1748,10 @@ export function renderSlideFrame(
           palette.ink,
           palette.cardBorder,
           34,
-          enter
+          enter,
+          notationMode,
+          palette.accent,
+          fontPair.canvasSans
         );
       }
     }
@@ -1937,7 +1955,10 @@ export function renderSlideFrame(
         palette.accent,
         palette.accent,
         34,
-        secReveal
+        secReveal,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
       );
     }
   } else if (slide.layout === "equation_morph") {
@@ -2196,7 +2217,10 @@ export function renderSlideFrame(
         isFinalBanner ? palette.badgeText : palette.accent,
         palette.accent,
         31,
-        enter
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
       );
     }
   } else if (slide.layout === "live_solve") {
@@ -2471,7 +2495,10 @@ export function renderSlideFrame(
         activeRow?.isFinalAnswer ? palette.badgeText : palette.accent,
         palette.accent,
         29,
-        enter
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
       );
     }
   } else if (slide.layout === "long_division") {
@@ -2777,7 +2804,10 @@ export function renderSlideFrame(
         m.activeOpPhase === "done" ? palette.badgeText : palette.accent,
         palette.accent,
         29,
-        enter
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
       );
     }
   } else if (slide.layout === "vertical_arithmetic") {
@@ -3081,7 +3111,10 @@ export function renderSlideFrame(
         v.allDone ? palette.badgeText : palette.accent,
         palette.accent,
         28,
-        enter
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
       );
     }
   } else if (slide.layout === "sticks_math") {
@@ -3284,7 +3317,10 @@ export function renderSlideFrame(
         sm.finalBoxP > 0.2 ? palette.badgeText : palette.accent,
         palette.accent,
         28,
-        enter
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
       );
     }
   } else if (slide.layout === "steps_list") {
@@ -3503,7 +3539,10 @@ export function renderSlideFrame(
         palette.badgeText,
         undefined,
         32,
-        enter
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
       );
     }
   } else if (slide.layout === "radial_answer") {
@@ -3588,7 +3627,10 @@ export function renderSlideFrame(
       palette.badgeText,
       undefined,
       36,
-      enter
+      enter,
+      notationMode,
+      palette.accent,
+      fontPair.canvasSans
     );
   } else if (slide.layout === "number_strip") {
     drawRichMath(ctx, slide.mainExpression, {
@@ -4512,14 +4554,17 @@ export function renderSlideFrame(
     if (slide.badgeText) {
       drawPill(
         ctx,
-        localizeMathString(slide.badgeText, notationMode),
+        slide.badgeText,
         centerX,
         stageCenterY + 358,
         palette.accentSoft,
         palette.accent,
         palette.accent,
         32,
-        enter
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
       );
     }
   } else if (slide.layout === "balance_scale") {
@@ -4865,7 +4910,10 @@ export function renderSlideFrame(
       palette.muted,
       undefined,
       20,
-      enter
+      enter,
+      notationMode,
+      palette.accent,
+      fontPair.canvasSans
     );
 
     ctx.font = `700 30px ${fontPair.canvasDisplay}`;
@@ -4946,7 +4994,10 @@ export function renderSlideFrame(
       "#FFFFFF",
       undefined,
       20,
-      smartEnter
+      smartEnter,
+      notationMode,
+      "#FFFFFF",
+      fontPair.canvasSans
     );
 
     ctx.font = `800 34px ${fontPair.canvasDisplay}`;
@@ -4977,16 +5028,29 @@ export function renderSlideFrame(
         palette.badgeText,
         undefined,
         36,
-        smartEnter
+        smartEnter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
       );
     }
   } else if (slide.layout === "challenge_outro") {
-    // 3-2-1 countdown progress ring
-    const countdownSec = 3;
+    const countdownSec = Math.max(
+      2,
+      Math.min(6, Math.round(slide.visualData?.challengeCountdownSec || 3))
+    );
+    const flipStartSec = Math.max(1.2, countdownSec - 0.1);
+    const revealDoneSec = countdownSec + 0.05;
+    const rollupStartSec = countdownSec + 0.16;
     const rem = Math.max(0, countdownSec - slideElapsedSec);
     const arcFrac = Math.min(1, slideElapsedSec / countdownSec);
-    const ringY = stageCenterY - 355;
-    const useOrbital = isOrbitalRingCompatible(slide);
+    const rawOptions = (slide.visualData?.challengeOptions || [])
+      .map((o) => (o || "").trim())
+      .filter(Boolean)
+      .slice(0, 4);
+    const hasOptions = rawOptions.length >= 2;
+    const ringY = hasOptions ? stageCenterY - 378 : stageCenterY - 355;
+    const useOrbital = !hasOptions && isOrbitalRingCompatible(slide);
     const geom = computeOrbitalRingGeometry(slide.mainExpression, stageCenterY, {
       baseCyOffset: -65,
       minInnerR: 205,
@@ -4995,21 +5059,38 @@ export function renderSlideFrame(
     });
 
     const challengeAnswer = slide.visualData?.challengeAnswer?.trim() || "";
-    const flip3D = challengeAnswer ? computeCardFlip3D(slideElapsedSec, 2.9, 0.56) : null;
+    const flip3D = challengeAnswer ? computeCardFlip3D(slideElapsedSec, flipStartSec, 0.56) : null;
     const showAnswer = Boolean(
-      challengeAnswer && (flip3D ? flip3D.showingBack : slideElapsedSec >= 3.05)
+      challengeAnswer && (flip3D ? flip3D.showingBack : slideElapsedSec >= revealDoneSec)
     );
     const rolledChallengeAns = challengeAnswer
-      ? (computeRollupDisplayExpression(challengeAnswer, slideElapsedSec, 3.16, 0.55) ??
+      ? (computeRollupDisplayExpression(challengeAnswer, slideElapsedSec, rollupStartSec, 0.55) ??
           challengeAnswer)
       : "";
+    const answerPop = showAnswer
+      ? easeOutBack(Math.min(1, Math.max(0, slideElapsedSec - revealDoneSec) / 0.45))
+      : 1;
+    const correctOptionIdx = hasOptions ? matchChallengeOptionIndex(rawOptions, challengeAnswer) : -1;
+    const optionLetters = notationMode === "arabic" ? ["أ", "ب", "ج", "د"] : ["A", "B", "C", "D"];
     const secondTickBeat = rem > 0.1 ? Math.pow(rem - Math.floor(rem), 2) : 0;
-    const pillCenterY = useOrbital ? Math.max(stageCenterY + 342, geom.cy + geom.outerR + 172) : stageCenterY + 292;
+
+    const cardW = 434;
+    const cardH = 102;
+    const gapX = 32;
+    const gapY = 20;
+    const optGridTop = slide.secondaryExpression ? stageCenterY + 6 : stageCenterY - 52;
+    const optRows = rawOptions.length <= 2 ? 1 : 2;
+    const pillCenterY = hasOptions
+      ? optGridTop + optRows * cardH + (optRows - 1) * gapY + 72
+      : useOrbital
+        ? Math.max(stageCenterY + 342, geom.cy + geom.outerR + 172)
+        : stageCenterY + 292;
+
     const outBurst = showAnswer
       ? computeAnswerBurstFrame(
           centerX,
           pillCenterY,
-          Math.min(1, (slideElapsedSec - 3.05) / 1.05),
+          Math.min(1, Math.max(0, slideElapsedSec - revealDoneSec) / 1.05),
           isBurstEnhancedMotion(motionStyle) ? 1.25 : 0.95,
           slideIndex + 3
         )
@@ -5067,9 +5148,12 @@ export function renderSlideFrame(
         0.55 * enter
       );
     } else {
+      const boxTop = hasOptions ? stageCenterY - 295 : stageCenterY - 235;
+      const boxH = hasOptions ? 205 : 295;
+      const boxBot = boxTop + boxH;
       ctx.save();
-      ctx.globalAlpha = 0.75 * enter;
-      drawRoundedRect(ctx, 90, stageCenterY - 235, 900, 295, 34);
+      ctx.globalAlpha = 0.78 * enter;
+      drawRoundedRect(ctx, 90, boxTop, 900, boxH, 34);
       ctx.fillStyle = palette.cardBg;
       ctx.fill();
       ctx.globalAlpha = enter;
@@ -5081,24 +5165,28 @@ export function renderSlideFrame(
       ctx.lineWidth = 7;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(90, stageCenterY - 185);
-      ctx.lineTo(90, stageCenterY - 235);
-      ctx.lineTo(145, stageCenterY - 235);
-      ctx.moveTo(935, stageCenterY + 60);
-      ctx.lineTo(990, stageCenterY + 60);
-      ctx.lineTo(990, stageCenterY + 10);
+      ctx.moveTo(90, boxTop + 50);
+      ctx.lineTo(90, boxTop);
+      ctx.lineTo(145, boxTop);
+      ctx.moveTo(935, boxBot);
+      ctx.lineTo(990, boxBot);
+      ctx.lineTo(990, boxBot - 50);
       ctx.stroke();
       ctx.restore();
     }
 
     ctx.save();
-    ctx.translate(useOrbital ? geom.cx : centerX, useOrbital ? geom.cy : stageCenterY - 85);
+    ctx.translate(
+      useOrbital ? geom.cx : centerX,
+      useOrbital ? geom.cy : hasOptions ? stageCenterY - 192.5 : stageCenterY - 85
+    );
     ctx.scale(0.9 + 0.1 * pop, 0.9 + 0.1 * pop);
     drawRichMath(ctx, slide.mainExpression, {
       cx: 0,
       cy: 0,
-      baseSize: useOrbital ? geom.exprFontPx : 102,
+      baseSize: useOrbital ? geom.exprFontPx : hasOptions ? 82 : 102,
       maxWidth: useOrbital ? geom.exprMaxWidthPx : 820,
+      maxHeight: hasOptions ? 160 : undefined,
       inkColor: palette.ink,
       accentColor: palette.accent,
       accentPart: slide.accentPart || "?",
@@ -5110,8 +5198,12 @@ export function renderSlideFrame(
     if (slide.secondaryExpression) {
       drawRichMath(ctx, slide.secondaryExpression, {
         cx: centerX,
-        cy: useOrbital ? geom.cy + geom.outerR + 78 : stageCenterY + 145,
-        baseSize: 42,
+        cy: useOrbital
+          ? geom.cy + geom.outerR + 78
+          : hasOptions
+            ? stageCenterY - 36
+            : stageCenterY + 145,
+        baseSize: hasOptions ? 36 : 42,
         maxWidth: 860,
         inkColor: palette.muted,
         accentColor: palette.accent,
@@ -5120,7 +5212,87 @@ export function renderSlideFrame(
       });
     }
 
-    const answerPop = showAnswer ? easeOutBack(Math.min(1, (slideElapsedSec - 3.05) / 0.45)) : 1;
+    if (hasOptions) {
+      rawOptions.forEach((optExpr, idx) => {
+        const row = Math.floor(idx / 2);
+        const col = idx % 2;
+        const isCenteredThird = rawOptions.length === 3 && idx === 2;
+        const cardX = isCenteredThird
+          ? centerX - cardW / 2
+          : notationMode === "arabic"
+            ? col === 0
+              ? centerX + gapX / 2
+              : centerX - gapX / 2 - cardW
+            : col === 0
+              ? centerX - gapX / 2 - cardW
+              : centerX + gapX / 2;
+        const cardY = optGridTop + row * (cardH + gapY);
+        const optEnter = easeOutCubic(
+          Math.max(0, Math.min(1, (slideElapsedSec - (0.18 + idx * 0.08)) / 0.34))
+        );
+        const isCorrect = showAnswer && correctOptionIdx === idx;
+        const isDimmed = showAnswer && correctOptionIdx >= 0 && !isCorrect;
+        const cardScale = isCorrect ? 0.96 + 0.08 * answerPop : 0.94 + 0.06 * optEnter;
+
+        ctx.save();
+        ctx.globalAlpha = enter * optEnter * (isDimmed ? 0.45 : 1);
+        ctx.translate(cardX + cardW / 2, cardY + cardH / 2);
+        ctx.scale(cardScale, cardScale);
+
+        if (isCorrect) {
+          ctx.shadowColor = "rgba(220, 38, 38, 0.28)";
+          ctx.shadowBlur = 24;
+          ctx.shadowOffsetY = 8;
+        }
+        drawRoundedRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 24);
+        ctx.fillStyle = isCorrect ? palette.accent : palette.cardBg;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.lineWidth = isCorrect ? 3.5 : 2;
+        ctx.strokeStyle = isCorrect ? palette.accent : palette.cardBorder;
+        ctx.stroke();
+
+        // Option Letter / Checkmark Badge
+        const badgeSize = 46;
+        const badgeCenterX =
+          notationMode === "arabic"
+            ? cardW / 2 - 20 - badgeSize / 2
+            : -cardW / 2 + 20 + badgeSize / 2;
+        drawRoundedRect(
+          ctx,
+          badgeCenterX - badgeSize / 2,
+          -badgeSize / 2,
+          badgeSize,
+          badgeSize,
+          14
+        );
+        ctx.fillStyle = isCorrect ? "rgba(255,255,255,0.22)" : palette.accentSoft;
+        ctx.fill();
+
+        ctx.fillStyle = isCorrect ? "#FFFFFF" : palette.accent;
+        ctx.font = `800 24px ${fontPair.canvasSans}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.direction = "rtl";
+        ctx.fillText(isCorrect ? "✓" : optionLetters[idx], badgeCenterX, 1);
+
+        const mathCenterX = notationMode === "arabic" ? -32 : 32;
+        drawRichMath(ctx, optExpr, {
+          cx: mathCenterX,
+          cy: 0,
+          baseSize: 38,
+          maxWidth: 310,
+          maxHeight: 80,
+          inkColor: isCorrect ? "#FFFFFF" : palette.ink,
+          accentColor: isCorrect ? "#FFFFFF" : palette.accent,
+          alpha: enter * optEnter * (isDimmed ? 0.45 : 1),
+          notationMode,
+        });
+        ctx.restore();
+      });
+    }
+
     const pillY = pillCenterY;
 
     ctx.save();
@@ -5141,7 +5313,7 @@ export function renderSlideFrame(
       ctx,
       showAnswer
         ? `الإجابة: ${rolledChallengeAns}`
-        : slide.badgeText || "اكتب الإجابة بالتعليقات",
+        : slide.badgeText || (hasOptions ? "اختر الإجابة الصحيحة" : "اكتب الإجابة بالتعليقات"),
       0,
       0,
       showAnswer ? palette.accent : palette.badgeBg,
@@ -5150,7 +5322,8 @@ export function renderSlideFrame(
       36,
       enter,
       notationMode,
-      showAnswer ? "#FFFFFF" : palette.accent
+      showAnswer ? "#FFFFFF" : palette.accent,
+      fontPair.canvasSans
     );
     ctx.restore();
   } else if (slide.layout === "animated_diagram") {
@@ -5710,7 +5883,10 @@ export function renderSlideFrame(
         palette.accent,
         palette.accent,
         34,
-        enter
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
       );
     }
   } else if (slide.layout === "geometry_angles") {
@@ -5977,7 +6153,10 @@ export function renderSlideFrame(
             isHi ? "#FFFFFF" : palette.ink,
             isHi ? undefined : col,
             isHi ? 30 : 26,
-            arcSweep
+            arcSweep,
+            notationMode,
+            isHi ? "#FFFFFF" : palette.accent,
+            fontPair.canvasSans
           );
         }
       });
@@ -5985,7 +6164,7 @@ export function renderSlideFrame(
     ctx.restore();
 
     if (ga.ruleNote) {
-      drawPill(ctx, ga.ruleNote, centerX, stageCenterY + 230, palette.cardBg, palette.ink, palette.cardBorder, 30, enter);
+      drawPill(ctx, ga.ruleNote, centerX, stageCenterY + 230, palette.cardBg, palette.ink, palette.cardBorder, 30, enter, notationMode, palette.accent, fontPair.canvasSans);
     }
     if (slide.mainExpression) {
       drawRichMath(ctx, slide.mainExpression, {
@@ -6001,7 +6180,7 @@ export function renderSlideFrame(
       });
     }
     if (slide.badgeText) {
-      drawPill(ctx, slide.badgeText, centerX, stageCenterY + 412, palette.accentSoft, palette.accent, palette.accent, 30, enter);
+      drawPill(ctx, slide.badgeText, centerX, stageCenterY + 412, palette.accentSoft, palette.accent, palette.accent, 30, enter, notationMode, palette.accent, fontPair.canvasSans);
     }
   } else if (slide.layout === "venn_sets") {
     const vs = slide.visualData?.vennSets || {
@@ -6140,11 +6319,14 @@ export function renderSlideFrame(
       hz === "intersection" ? "#FFFFFF" : palette.ink,
       hz === "intersection" ? undefined : palette.accent,
       40,
-      hiAlpha
+      hiAlpha,
+      notationMode,
+      hz === "intersection" ? "#FFFFFF" : palette.accent,
+      fontPair.canvasSans
     );
 
     if (vs.outside?.trim()) {
-      drawPill(ctx, localizeMathString(vs.outside, notationMode), box.x + box.w - 92, box.y + box.h - 46, palette.bgSecondary, palette.muted, palette.cardBorder, 24, enter);
+      drawPill(ctx, localizeMathString(vs.outside, notationMode), box.x + box.w - 92, box.y + box.h - 46, palette.bgSecondary, palette.muted, palette.cardBorder, 24, enter, notationMode, palette.accent, fontPair.canvasSans);
     }
     ctx.restore();
 
@@ -6162,7 +6344,7 @@ export function renderSlideFrame(
       });
     }
     if (slide.badgeText) {
-      drawPill(ctx, slide.badgeText, centerX, stageCenterY + 350, palette.accentSoft, palette.accent, palette.accent, 32, enter);
+      drawPill(ctx, slide.badgeText, centerX, stageCenterY + 350, palette.accentSoft, palette.accent, palette.accent, 32, enter, notationMode, palette.accent, fontPair.canvasSans);
     }
   } else if (slide.layout === "sequence_pattern") {
     const sp = slide.visualData?.sequencePattern || {
@@ -6248,14 +6430,14 @@ export function renderSlideFrame(
 
           const ruleStr = rules[i] || rules[0] || "";
           if (ruleStr) {
-            drawPill(ctx, localizeMathString(ruleStr, notationMode), midX, ay + 62, palette.accentSoft, palette.accent, palette.accent, 24, arcP);
+            drawPill(ctx, localizeMathString(ruleStr, notationMode), midX, ay + 62, palette.accentSoft, palette.accent, palette.accent, 24, arcP, notationMode, palette.accent, fontPair.canvasSans);
           }
         }
       }
     });
 
     if (sp.ruleSummary) {
-      drawPill(ctx, sp.ruleSummary, centerX, stageCenterY + 125, palette.cardBg, palette.ink, palette.cardBorder, 32, enter);
+      drawPill(ctx, sp.ruleSummary, centerX, stageCenterY + 125, palette.cardBg, palette.ink, palette.cardBorder, 32, enter, notationMode, palette.accent, fontPair.canvasSans);
     }
     if (slide.mainExpression) {
       drawRichMath(ctx, slide.mainExpression, {
@@ -6271,7 +6453,7 @@ export function renderSlideFrame(
       });
     }
     if (slide.badgeText) {
-      drawPill(ctx, slide.badgeText, centerX, stageCenterY + 340, palette.accentSoft, palette.accent, palette.accent, 32, enter);
+      drawPill(ctx, slide.badgeText, centerX, stageCenterY + 340, palette.accentSoft, palette.accent, palette.accent, 32, enter, notationMode, palette.accent, fontPair.canvasSans);
     }
   } else if (slide.layout === "term_breakdown") {
     const tb = slide.visualData?.termBreakdown || {
@@ -7006,7 +7188,10 @@ export function renderSlideFrame(
         palette.badgeText,
         undefined,
         28,
-        Math.min(1, callPop)
+        Math.min(1, callPop),
+        notationMode,
+        palette.badgeText,
+        fontPair.canvasDisplay
       );
     }
 

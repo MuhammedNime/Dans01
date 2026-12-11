@@ -275,6 +275,8 @@ export interface SlideVisualData {
   traditionalLabel?: string;
   shortcutLabel?: string;
   challengeAnswer?: string;
+  challengeOptions?: string[];
+  challengeCountdownSec?: number;
   stepQuizMode?: boolean;
   morphStages?: MorphStage[];
   liveSolveQuestion?: string;

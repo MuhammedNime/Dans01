@@ -1529,3 +1529,52 @@ export function drawRichMath(
 
   ctx.restore();
 }
+
+export function matchChallengeOptionIndex(options: string[], answer: string): number {
+  const cleanList = options.map((o) => (o || "").trim()).filter(Boolean);
+  const ansRaw = (answer || "").trim();
+  if (cleanList.length === 0 || !ansRaw) return -1;
+
+  const normalizeForCompare = (s: string) =>
+    localizeMathString(s, "latin")
+      .replace(/[\s${}]+/g, "")
+      .replace(/\\(?:times|cdot)/g, "*")
+      .replace(/×/g, "*")
+      .replace(/−/g, "-")
+      .replace(/÷|\\div/g, "/")
+      .replace(/^[A-Da-dأبجدهـ][).:\-]/, "")
+      .toLowerCase();
+
+  const ansNorm = normalizeForCompare(ansRaw);
+  const exactIdx = cleanList.findIndex((o) => normalizeForCompare(o) === ansNorm);
+  if (exactIdx >= 0) return exactIdx;
+
+  // Match if answer is formatted like "x = 5" and option is "5" (or vice versa)
+  const ansTail = ansNorm.includes("=") ? ansNorm.split("=").pop() || ansNorm : ansNorm;
+  const tailIdx = cleanList.findIndex((o) => {
+    const on = normalizeForCompare(o);
+    const oTail = on.includes("=") ? on.split("=").pop() || on : on;
+    return on === ansTail || oTail === ansTail;
+  });
+  if (tailIdx >= 0) return tailIdx;
+
+  // Match if teacher typed option letter (e.g. "أ", "ب", "ج", "د", "A", "B", "C", "D")
+  const letterMap: Record<string, number> = {
+    a: 0,
+    "أ": 0,
+    "ا": 0,
+    b: 1,
+    "ب": 1,
+    c: 2,
+    "ج": 2,
+    d: 3,
+    "د": 3,
+  };
+  const letterKey = ansRaw.replace(/[).:\s]+/g, "").toLowerCase();
+  if (letterKey in letterMap && letterMap[letterKey] < cleanList.length) {
+    return letterMap[letterKey];
+  }
+
+  return -1;
+}
+

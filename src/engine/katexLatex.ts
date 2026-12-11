@@ -473,10 +473,10 @@ export function shouldRenderUnifiedMath(raw: string): boolean {
 
   // Explicit LaTeX commands or calculus arrows should always stay inside unified LaTeX/Canvas math parser
   if (
-    /\\(?:frac|sqrt|lim|to|rightarrow|leftarrow|Rightarrow|infty|Delta|int|sum|prod|sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp|text|cdot|times|div|theta|alpha|beta|gamma|pi|approx|neq|le|ge|pm|left|right|in)\b/.test(
+    /\\(?:frac|sqrt|lim|to|rightarrow|leftarrow|Rightarrow|infty|Delta|int|sum|prod|sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp|text|textbf|mathbf|operatorname|mathbb|cancel|boxed|underline|overline|vec|hat|cdot|times|div|dots|cdots|ldots|vdots|ddots|theta|alpha|beta|gamma|pi|approx|neq|le|ge|pm|mp|left|right|in|notin|cup|cap|subset|subseteq|emptyset|angle|triangle|perp|parallel|cong|sim|forall|exists|therefore|because)\b/.test(
       trimmed
     ) ||
-    /(?:->|[∞∫Σ])/.test(trimmed)
+    /(?:->|[∞∫Σ…])/.test(trimmed)
   ) {
     return true;
   }

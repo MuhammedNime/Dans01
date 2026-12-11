@@ -446,7 +446,7 @@ export function SlideEditor({
             disabled={!canUndo}
             title="تراجع"
             aria-label="تراجع"
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
           >
             <Undo2 className="w-3.5 h-3.5" />
           </button>
@@ -456,7 +456,7 @@ export function SlideEditor({
             disabled={!canRedo}
             title="إعادة"
             aria-label="إعادة"
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
           >
             <Redo2 className="w-3.5 h-3.5" />
           </button>
@@ -465,7 +465,7 @@ export function SlideEditor({
             onClick={() => onDuplicateSlide(activeSlideIndex)}
             title="تكرار المشهد"
             aria-label="تكرار المشهد"
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
           >
             <CopyPlus className="w-3.5 h-3.5" />
           </button>
@@ -475,7 +475,7 @@ export function SlideEditor({
             disabled={activeSlideIndex === 0}
             title="تحريك للأعلى"
             aria-label="تحريك للأعلى"
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
           >
             <ArrowUp className="w-3.5 h-3.5" />
           </button>
@@ -485,7 +485,7 @@ export function SlideEditor({
             disabled={activeSlideIndex >= slides.length - 1}
             title="تحريك للأسفل"
             aria-label="تحريك للأسفل"
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35"
           >
             <ArrowDown className="w-3.5 h-3.5" />
           </button>
@@ -495,7 +495,7 @@ export function SlideEditor({
             disabled={slides.length <= 2}
             title="حذف المشهد"
             aria-label="حذف المشهد"
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-red-600 hover:bg-red-50 disabled:opacity-35"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-red-600 hover:bg-red-50 disabled:opacity-35"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -503,17 +503,17 @@ export function SlideEditor({
       </div>
 
       {/* Single-Slide AI Improve Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-        <span className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+        <span className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5 shrink-0">
           <Sparkles className="w-3.5 h-3.5 text-[#DC2626]" />
           <span>تحسين هذا المشهد بالذكاء:</span>
         </span>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap no-scrollbar">
           <button
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "expand_steps")}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             {isImprovingSlide ? "جارٍ التحسين..." : "تفصيل الحل خطوة بخطوة"}
           </button>
@@ -521,7 +521,7 @@ export function SlideEditor({
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "live_solve")}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#DC2626] hover:bg-red-50 disabled:opacity-50 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#DC2626] hover:bg-red-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             تحويل لكتابة وحل مباشر
           </button>
@@ -529,7 +529,7 @@ export function SlideEditor({
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "long_division")}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             تحويل لقسمة طويلة بالكرسي
           </button>
@@ -537,7 +537,7 @@ export function SlideEditor({
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "vertical_arithmetic")}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             تحويل لحساب عمودي
           </button>
@@ -545,7 +545,7 @@ export function SlideEditor({
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "sticks_math")}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             تحويل لأسلوب العصي
           </button>
@@ -553,7 +553,7 @@ export function SlideEditor({
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "term_breakdown")}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-orange-700 hover:bg-orange-50 disabled:opacity-50 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-orange-700 hover:bg-orange-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             تحويل لتفكيك الحدود
           </button>
@@ -561,7 +561,7 @@ export function SlideEditor({
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "quadratic_cross")}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             تحويل لمقص/تحليل تربيعي
           </button>
@@ -569,7 +569,7 @@ export function SlideEditor({
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "animate_diagram")}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 disabled:opacity-50 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             تحويل لرسم متحرك
           </button>
@@ -577,7 +577,7 @@ export function SlideEditor({
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "simplify")}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             تبسيط الشرح
           </button>
@@ -585,7 +585,7 @@ export function SlideEditor({
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "rewrite_narration")}
-            className="min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
+            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             تحسين النص الصوتي
           </button>
@@ -1169,7 +1169,7 @@ export function SlideEditor({
                           type="button"
                           onClick={() => onSeekMorphRow(stIdx, morphStages.length)}
                           title="عرض هذا السطر في المعاينة"
-                          className="min-h-[32px] px-2 flex items-center gap-1 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 rounded-lg whitespace-nowrap"
+                          className="min-h-[40px] sm:min-h-[32px] px-2.5 flex items-center gap-1 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 rounded-lg whitespace-nowrap"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>معاينة</span>
@@ -1178,7 +1178,7 @@ export function SlideEditor({
                           <button
                             type="button"
                             onClick={() => setMorphStages(morphStages.filter((_, i) => i !== stIdx))}
-                            className="min-h-[32px] min-w-[32px] flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg"
+                            className="min-h-[40px] min-w-[40px] sm:min-h-[32px] sm:min-w-[32px] flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg"
                             title="حذف السطر"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1535,7 +1535,7 @@ export function SlideEditor({
                     curLd?.divisor || computed.divisor
                   )
                 }
-                className="min-h-[30px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 whitespace-nowrap"
+                className="min-h-[40px] sm:min-h-[30px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 whitespace-nowrap"
               >
                 تحديث الخطوات
               </button>
@@ -1554,7 +1554,7 @@ export function SlideEditor({
                   <button
                     type="button"
                     onClick={() => onSeekMorphRow(cycIdx, computed.cycles.length)}
-                    className="min-h-[28px] px-2 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    className="min-h-[40px] sm:min-h-[28px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
                   >
                     معاينة
                   </button>
@@ -1667,7 +1667,7 @@ export function SlideEditor({
               <button
                 type="button"
                 onClick={() => applyVa(curOp, curA, curB)}
-                className="min-h-[30px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50"
+                className="min-h-[40px] sm:min-h-[30px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50"
               >
                 تحديث الخانات
               </button>
@@ -1685,7 +1685,7 @@ export function SlideEditor({
                     <button
                       type="button"
                       onClick={() => onSeekMorphRow(stIdx, stepsList.length)}
-                      className="min-h-[28px] px-2 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                      className="min-h-[40px] sm:min-h-[28px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
                     >
                       معاينة
                     </button>
@@ -2093,21 +2093,122 @@ export function SlideEditor({
         </div>
       )}
 
-      {slide.layout === "challenge_outro" && (
-        <div className="border-t border-slate-100 pt-3 flex flex-col gap-1.5">
-          <label className="text-xs font-semibold text-slate-600">
-            الإجابة المخفية للتحدّي (تظهر تلقائياً بعد انتهاء عدّاد 3-2-1 — اختياري)
-          </label>
-          <input
-            type="text"
-            dir="auto"
-            value={slide.visualData?.challengeAnswer ?? ""}
-            onChange={(e) => updateVisual({ challengeAnswer: e.target.value })}
-            placeholder="مثل: x = 5  (اتركه فارغاً ليبقى التحدي مفتوحاً للتعليقات)"
-            className="min-h-[40px] px-3 py-1.5 text-sm rounded-xl border border-slate-200 bg-white"
-          />
-        </div>
-      )}
+      {slide.layout === "challenge_outro" && (() => {
+        const opts = slide.visualData?.challengeOptions || [];
+        const countdownVal = Math.max(2, Math.min(6, Math.round(slide.visualData?.challengeCountdownSec || 3)));
+        return (
+          <div className="border-t border-slate-100 pt-3 flex flex-col gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="sm:col-span-2 flex flex-col gap-1">
+                <label className="text-xs font-semibold text-slate-600">
+                  الإجابة المخفية للتحدّي (تظهر بعد انتهاء العدّاد — اختياري)
+                </label>
+                <input
+                  type="text"
+                  dir="auto"
+                  value={slide.visualData?.challengeAnswer ?? ""}
+                  onChange={(e) => updateVisual({ challengeAnswer: e.target.value })}
+                  placeholder="مثل: x = 5 (اتركه فارغاً ليبقى مفتوحاً)"
+                  className="min-h-[44px] sm:min-h-[40px] px-3 py-1.5 text-sm rounded-xl border border-slate-200 bg-white"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-semibold text-slate-600">مدة العدّ التنازلي</label>
+                <select
+                  value={countdownVal}
+                  onChange={(e) => updateVisual({ challengeCountdownSec: Number(e.target.value) })}
+                  className="min-h-[44px] sm:min-h-[40px] px-3 py-1.5 text-sm rounded-xl border border-slate-200 bg-white font-mono-num"
+                >
+                  <option value={2}>ثانيتان (2 ث)</option>
+                  <option value={3}>3 ثوانٍ (افتراضي)</option>
+                  <option value={4}>4 ثوانٍ</option>
+                  <option value={5}>5 ثوانٍ</option>
+                  <option value={6}>6 ثوانٍ</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">
+                  خيارات الاختيار من متعدد ({opts.length}/4 — اختياري)
+                </span>
+                <button
+                  type="button"
+                  disabled={opts.length >= 4}
+                  onClick={() => {
+                    const seed =
+                      opts.length === 0
+                        ? [slide.visualData?.challengeAnswer?.trim() || "5", "8", "3", "10"]
+                        : [...opts, ""];
+                    updateVisual({
+                      challengeOptions: seed.slice(0, 4),
+                      challengeAnswer: slide.visualData?.challengeAnswer?.trim() || seed[0],
+                    });
+                  }}
+                  className="min-h-[40px] sm:min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold text-[#0284C7] hover:bg-sky-50 disabled:opacity-40 whitespace-nowrap"
+                >
+                  {opts.length === 0 ? "+ تفعيل سؤال بخيارات (أ/ب/ج/د)" : "+ إضافة خيار"}
+                </button>
+              </div>
+
+              {opts.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {opts.map((optVal, oIdx) => {
+                    const isAns =
+                      Boolean(slide.visualData?.challengeAnswer?.trim()) &&
+                      optVal.trim() !== "" &&
+                      slide.visualData?.challengeAnswer?.trim() === optVal.trim();
+                    return (
+                      <div key={oIdx} className="flex items-center gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          title="تعيين هذا الخيار كإجابة صحيحة"
+                          onClick={() => {
+                            if (optVal.trim()) {
+                              updateVisual({ challengeAnswer: optVal.trim() });
+                            }
+                          }}
+                          className={`min-h-[44px] sm:min-h-[38px] min-w-[44px] sm:min-w-[38px] px-2 rounded-lg text-xs font-extrabold border shrink-0 transition-colors ${
+                            isAns
+                              ? "bg-[#DC2626] border-[#DC2626] text-white"
+                              : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                          }`}
+                        >
+                          {isAns ? "✓" : String.fromCharCode(65 + oIdx)}
+                        </button>
+                        <input
+                          type="text"
+                          dir="auto"
+                          value={optVal}
+                          onChange={(e) => {
+                            const next = [...opts];
+                            next[oIdx] = e.target.value;
+                            updateVisual({ challengeOptions: next });
+                          }}
+                          placeholder={`خيار ${oIdx + 1}`}
+                          className="flex-1 min-w-0 min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 text-sm rounded-lg border border-slate-200 bg-white font-mono-num"
+                        />
+                        <button
+                          type="button"
+                          aria-label="حذف الخيار"
+                          onClick={() => {
+                            const next = opts.filter((_, i) => i !== oIdx);
+                            updateVisual({ challengeOptions: next });
+                          }}
+                          className="min-h-[44px] sm:min-h-[38px] min-w-[44px] sm:min-w-[36px] flex items-center justify-center rounded-lg text-red-600 hover:bg-red-50 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {(slide.layout === "steps_list" || slide.layout === "find_mistake") && (
         <div className="border-t border-slate-100 pt-3 flex flex-col gap-2.5">
@@ -3515,7 +3616,7 @@ export function SlideEditor({
                 <button
                   type="button"
                   onClick={playSingleAudio}
-                  className="min-h-[38px] flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="min-h-[44px] sm:min-h-[38px] flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
                   <span>سماع</span>
@@ -3524,7 +3625,7 @@ export function SlideEditor({
                   type="button"
                   onClick={handleClearSlideAudio}
                   title="حذف صوت هذا المشهد"
-                  className="min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 whitespace-nowrap"
+                  className="min-h-[44px] sm:min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 whitespace-nowrap"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>حذف الصوت</span>
@@ -3537,7 +3638,7 @@ export function SlideEditor({
                   type="button"
                   onClick={handleStartRecording}
                   disabled={isProcessingAudio || ttsLoadingIdx !== null}
-                  className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#DC2626] text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 whitespace-nowrap"
+                  className="min-h-[44px] sm:min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#DC2626] text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 whitespace-nowrap"
                 >
                   <Mic className="w-3.5 h-3.5" />
                   <span>تسجيل صوتي</span>
@@ -3546,7 +3647,7 @@ export function SlideEditor({
                   type="button"
                   onClick={() => audioFileInputRef.current?.click()}
                   disabled={isProcessingAudio || ttsLoadingIdx !== null}
-                  className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                  className="min-h-[44px] sm:min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>{isProcessingAudio ? "جارٍ التحميل..." : "رفع صوت"}</span>
@@ -3557,7 +3658,7 @@ export function SlideEditor({
               type="button"
               onClick={() => onGenerateSlideTts(activeSlideIndex)}
               disabled={ttsLoadingIdx !== null || isRecording || !slide.narration.trim()}
-              className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+              className="min-h-[44px] sm:min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>{ttsLoadingIdx === activeSlideIndex ? "جارٍ التوليد..." : "صوت ذكي للمشهد"}</span>
@@ -3567,7 +3668,7 @@ export function SlideEditor({
                 type="button"
                 onClick={onGenerateMissingTts}
                 disabled={ttsLoadingIdx !== null || isRecording}
-                className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
+                className="min-h-[44px] sm:min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
               >
                 <Mic className="w-3.5 h-3.5" />
                 <span>
@@ -3581,7 +3682,7 @@ export function SlideEditor({
               type="button"
               onClick={onGenerateAllTts}
               disabled={ttsLoadingIdx !== null || isRecording}
-              className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0284C7] text-white text-xs font-semibold hover:bg-sky-700 disabled:opacity-50 whitespace-nowrap"
+              className="min-h-[44px] sm:min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0284C7] text-white text-xs font-semibold hover:bg-sky-700 disabled:opacity-50 whitespace-nowrap"
             >
               <Mic className="w-3.5 h-3.5" />
               <span>
@@ -3596,7 +3697,7 @@ export function SlideEditor({
               <button
                 type="button"
                 onClick={onCancelTtsBatch}
-                className="min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 bg-white text-red-600 text-xs font-semibold hover:bg-red-50 whitespace-nowrap"
+                className="min-h-[44px] sm:min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 bg-white text-red-600 text-xs font-semibold hover:bg-red-50 whitespace-nowrap"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>إلغاء</span>
@@ -3619,7 +3720,7 @@ export function SlideEditor({
               <button
                 type="button"
                 onClick={handleStopRecording}
-                className="min-h-[34px] flex items-center gap-1.5 px-3 py-1 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700"
+                className="min-h-[44px] sm:min-h-[34px] flex items-center gap-1.5 px-3 py-1 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700"
               >
                 <Square className="w-3 h-3 fill-current" />
                 <span>إيقاف وحفظ</span>
@@ -3627,7 +3728,7 @@ export function SlideEditor({
               <button
                 type="button"
                 onClick={handleCancelRecording}
-                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 bg-white text-red-700 font-semibold hover:bg-red-100/60"
+                className="min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 bg-white text-red-700 font-semibold hover:bg-red-100/60"
               >
                 إلغاء
               </button>
@@ -3832,7 +3933,7 @@ export function SlideEditor({
                     key={pos.label}
                     type="button"
                     onClick={() => updateCallout({ xPct: pos.xPct, yPct: pos.yPct, enabled: true })}
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700"
+                    className="min-h-[40px] sm:min-h-[30px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700"
                   >
                     {pos.label}
                   </button>

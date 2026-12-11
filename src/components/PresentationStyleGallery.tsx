@@ -176,7 +176,7 @@ export function PresentationStyleGallery({
             onClick={() => onStepPack(-1, category)}
             title="الأسلوب السابق"
             aria-label="الأسلوب السابق"
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -198,7 +198,7 @@ export function PresentationStyleGallery({
             onClick={() => onStepPack(1, category)}
             title="الأسلوب التالي"
             aria-label="الأسلوب التالي"
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -209,7 +209,7 @@ export function PresentationStyleGallery({
             type="button"
             onClick={onRandomLook}
             title="تبديل عشوائي بين الألوان والأنماط"
-            className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white text-[11px] font-bold text-slate-800 hover:bg-slate-100 transition-colors flex items-center gap-1 whitespace-nowrap"
+            className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white text-[11px] font-bold text-slate-800 hover:bg-slate-100 transition-colors flex items-center gap-1 whitespace-nowrap"
           >
             <Shuffle className="w-3.5 h-3.5 text-[#DC2626]" />
             <span>عشوائي</span>
@@ -218,7 +218,7 @@ export function PresentationStyleGallery({
           <button
             type="button"
             onClick={() => setIsExpanded((v) => !v)}
-            className={`min-h-[36px] px-3 rounded-lg border text-[11px] font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+            className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-[11px] font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap ${
               isExpanded
                 ? "bg-[#0F172A] text-white border-[#0F172A]"
                 : "bg-white text-slate-800 border-slate-300 hover:bg-slate-100"
@@ -242,7 +242,7 @@ export function PresentationStyleGallery({
                   key={tab.id}
                   type="button"
                   onClick={() => setCategory(tab.id)}
-                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[38px] sm:min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
                     selected
                       ? "bg-[#0F172A] text-white"
                       : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
@@ -306,7 +306,7 @@ export function PresentationStyleGallery({
                       type="button"
                       onClick={() => onChangeMotionStyle(m.id)}
                       title={m.desc}
-                      className={`min-h-[36px] px-2 py-1 rounded-lg border text-right transition-colors flex flex-col justify-center ${
+                      className={`min-h-[42px] sm:min-h-[36px] px-2 py-1 rounded-lg border text-right transition-colors flex flex-col justify-center ${
                         selected
                           ? "bg-[#0F172A] text-white border-[#0F172A]"
                           : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
@@ -348,7 +348,7 @@ export function PresentationStyleGallery({
                       key={camOpt.id}
                       type="button"
                       onClick={() => onChangeCameraMotion(camOpt.id)}
-                      className={`min-h-[34px] px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
+                      className={`min-h-[42px] sm:min-h-[34px] px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
                         selected
                           ? "bg-[#0F172A] text-white border-[#0F172A]"
                           : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"

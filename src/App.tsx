@@ -6,6 +6,7 @@ import {
   Camera,
   CheckCircle2,
   ChevronDown,
+  ClipboardCheck,
   Cloud,
   Copy,
   Download,
@@ -102,7 +103,11 @@ import {
   type PresentationStyleCategory,
   type VisualDirectionHint,
 } from "./engine/visualDirector";
-import { exportProjectPdf, exportProjectPptx } from "./engine/presentationExporter";
+import {
+  exportProjectPdf,
+  exportProjectPptx,
+  exportProjectWorksheetPdf,
+} from "./engine/presentationExporter";
 import { decodeWavDuration, exportProjectVideo } from "./engine/videoExporter";
 import { EXTRA_PRESETS, FORMAT_STYLE_OPTIONS, INITIAL_PROJECT, PRESET_TOPICS } from "./presets";
 import type {
@@ -2158,6 +2163,44 @@ export default function App() {
     }
   };
 
+  const handleExportWorksheetPdf = async () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsExporting(true);
+    setExportProgress(0);
+    setExportStatus("تجهيز ورقة العمل ونموذج الإجابة...");
+    if (window.innerWidth < 1024) {
+      setActiveScreen("export");
+    }
+    try {
+      const result = await exportProjectWorksheetPdf(project, (pct, msg) => {
+        setExportProgress(pct);
+        setExportStatus(msg);
+      });
+      if (exportedUrl) URL.revokeObjectURL(exportedUrl);
+      const url = URL.createObjectURL(result.blob);
+      const safeName = (project.title || "math-lesson").replace(/[^\w\u0600-\u06FF-]+/g, "_").slice(0, 40);
+      const filename = `${safeName}-worksheet.${result.extension}`;
+      setExportedUrl(url);
+      setExportedFilename(filename);
+
+      const mode = await saveOrDownloadBlob(
+        result.blob,
+        filename,
+        `ورقة عمل — ${project.title || "الرياضيات"}`
+      );
+      setNoticeMsg(
+        mode === "native"
+          ? "تم تجهيز ورقة العمل ونموذج الإجابة PDF — اختر حفظ أو مشاركة."
+          : "تم تصدير ورقة عمل الطالب ونموذج الإجابة للمعلم (PDF) بنجاح."
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "فشل تصدير ورقة العمل.");
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const handleExportPptx = async () => {
     setErrorMsg(null);
     setNoticeMsg(null);
@@ -2512,12 +2555,12 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setIsQuotaModalOpen(true)}
               title="عداد الحصص المجانية وحالة المفاتيح"
-              className={`min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[40px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 quotaStatus && quotaStatus.uniqueKeysCount === 0
                   ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
                   : quotaStatus &&
@@ -2541,7 +2584,7 @@ export default function App() {
                   type="button"
                   onClick={() => setIsSidebarOpen(true)}
                   title={`مسجل بحساب ${cloudUser.email || ""}`}
-                  className="min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 max-w-[110px] sm:max-w-[165px]"
+                  className="min-h-[40px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 max-w-[104px] sm:max-w-[165px]"
                 >
                   <Cloud className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                   <span dir="ltr" className="truncate">
@@ -2552,7 +2595,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleSignInGoogle}
-                  className="min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border border-sky-200 bg-sky-50 text-[#0284C7] text-xs font-bold hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
+                  className="min-h-[40px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border border-sky-200 bg-sky-50 text-[#0284C7] text-xs font-bold hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
                 >
                   <LogIn className="w-3.5 h-3.5 shrink-0" />
                   <span className="sm:hidden">حفظ</span>
@@ -2567,7 +2610,7 @@ export default function App() {
                 disabled={isExporting}
                 aria-expanded={isExportMenuOpen}
                 aria-haspopup="menu"
-                className="min-h-[36px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 rounded-xl bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                className="min-h-[40px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 rounded-xl bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
                 <span>{isExporting ? `${exportProgress}%` : "تصدير"}</span>
@@ -2577,7 +2620,7 @@ export default function App() {
               {isExportMenuOpen && !isExporting && (
                 <div
                   role="menu"
-                  className="absolute left-0 mt-2 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl p-1.5 z-50 flex flex-col gap-1 text-right"
+                  className="absolute left-0 mt-2 w-[calc(100vw-24px)] max-w-[276px] rounded-2xl bg-white border border-slate-200 shadow-xl p-1.5 z-50 flex flex-col gap-1 text-right"
                 >
                   <button
                     type="button"
@@ -2586,7 +2629,7 @@ export default function App() {
                       setIsExportMenuOpen(false);
                       void handleExportVideo();
                     }}
-                    className="w-full min-h-[42px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                    className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
                   >
                     <Film className="w-4 h-4 text-[#DC2626] shrink-0" />
                     <div className="min-w-0">
@@ -2602,7 +2645,7 @@ export default function App() {
                       setIsExportMenuOpen(false);
                       void handleExportPdf();
                     }}
-                    className="w-full min-h-[42px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                    className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
                   >
                     <FileText className="w-4 h-4 text-rose-600 shrink-0" />
                     <div className="min-w-0">
@@ -2616,9 +2659,25 @@ export default function App() {
                     role="menuitem"
                     onClick={() => {
                       setIsExportMenuOpen(false);
+                      void handleExportWorksheetPdf();
+                    }}
+                    className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                  >
+                    <ClipboardCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">ورقة عمل وتدريبات + حلول (PDF)</div>
+                      <div className="text-[11px] text-slate-500 truncate">نسخة طالب للطباعة + دليل إجابات المعلم</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsExportMenuOpen(false);
                       void handleExportPptx();
                     }}
-                    className="w-full min-h-[42px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                    className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
                   >
                     <Presentation className="w-4 h-4 text-amber-600 shrink-0" />
                     <div className="min-w-0">
@@ -2636,7 +2695,7 @@ export default function App() {
                       setIsExportMenuOpen(false);
                       setActiveScreen("export");
                     }}
-                    className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-700 transition-colors text-right"
+                    className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-700 transition-colors text-right"
                   >
                     <SlidersHorizontal className="w-4 h-4 text-slate-600 shrink-0" />
                     <span className="text-xs font-semibold">فتح صفحة الدمج والتصدير الكاملة</span>
@@ -2872,7 +2931,7 @@ export default function App() {
                       value={mathDomain}
                       onChange={(e) => setMathDomain(resolveMathDomain(e.target.value))}
                       aria-label="اختيار قسم الرياضيات"
-                      className="sm:col-span-6 w-full min-w-0 min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-xl border border-slate-300 bg-white text-slate-900"
+                      className="sm:col-span-6 w-full min-w-0 min-h-[44px] sm:min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-xl border border-slate-300 bg-white text-slate-900"
                     >
                       {MATH_DOMAIN_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -2955,7 +3014,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => problemImageInputRef.current?.click()}
-                            className="min-h-[34px] flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                            className="min-h-[44px] sm:min-h-[34px] flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
                           >
                             <Camera className="w-3.5 h-3.5 text-[#0284C7]" />
                             <span>{problemImage ? "تغيير صورة المسألة" : "إرفاق صورة مسألة للنقاش"}</span>
@@ -2964,7 +3023,7 @@ export default function App() {
                             value={formatStyle}
                             onChange={(e) => setFormatStyle(e.target.value as VideoFormatStyle)}
                             aria-label="تفضيل أسلوب الفيديو"
-                            className="w-full sm:w-auto max-w-full min-w-0 min-h-[34px] px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-700"
+                            className="w-full sm:w-auto max-w-full min-w-0 min-h-[44px] sm:min-h-[34px] px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-700"
                           >
                             {FORMAT_STYLE_OPTIONS.map((f) => (
                               <option key={f.value} value={f.value}>
@@ -2984,7 +3043,7 @@ export default function App() {
                                   { forceBuildPlan: true }
                                 )
                               }
-                              className="min-h-[32px] px-3 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                              className="min-h-[44px] sm:min-h-[34px] px-3 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
                             >
                               صياغة خطة مما اتفقنا عليه
                             </button>
@@ -2995,7 +3054,7 @@ export default function App() {
                                 setPlanMessages([]);
                                 setActiveProposedPlan(null);
                               }}
-                              className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-red-600 hover:bg-red-50"
+                              className="min-h-[44px] sm:min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-red-600 hover:bg-red-50"
                             >
                               بدء نقاش جديد
                             </button>
@@ -3018,7 +3077,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setProblemImage(null)}
-                            className="p-1 text-sky-700 hover:bg-sky-100 rounded-lg"
+                            className="min-h-[40px] min-w-[40px] flex items-center justify-center p-1 text-sky-700 hover:bg-sky-100 rounded-lg"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -3070,7 +3129,7 @@ export default function App() {
                             type="button"
                             disabled={isGeneratingLesson}
                             onClick={() => handleApproveAndGeneratePlan(activeProposedPlan)}
-                            className="min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-bold hover:bg-red-700 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                            className="min-h-[44px] sm:min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-bold hover:bg-red-700 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
                           >
                             <CheckCircle2 className="w-4 h-4" />
                             <span>
@@ -3133,7 +3192,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => problemImageInputRef.current?.click()}
-                        className="min-h-[32px] flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                        className="min-h-[44px] sm:min-h-[34px] flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                       >
                         <Camera className="w-3.5 h-3.5 text-[#0284C7]" />
                         <span>{problemImage ? "تغيير صورة المسألة" : "حل من صورة مسألة"}</span>
@@ -3188,7 +3247,7 @@ export default function App() {
                           type="button"
                           onClick={() => setProblemImage(null)}
                           aria-label="إزالة صورة المسألة"
-                          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-sky-700 hover:bg-sky-100 shrink-0"
+                          className="min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] flex items-center justify-center rounded-lg text-sky-700 hover:bg-sky-100 shrink-0"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -3232,7 +3291,7 @@ export default function App() {
                       <select
                         value={formatStyle}
                         onChange={(e) => setFormatStyle(e.target.value as VideoFormatStyle)}
-                        className="w-full min-w-0 min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
+                        className="w-full min-w-0 min-h-[44px] sm:min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
                       >
                         {FORMAT_STYLE_OPTIONS.map((f) => (
                           <option key={f.value} value={f.value}>
@@ -3247,7 +3306,7 @@ export default function App() {
                       <select
                         value={styleMode}
                         onChange={(e) => setStyleMode(e.target.value as StyleMode)}
-                        className="w-full min-w-0 min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
+                        className="w-full min-w-0 min-h-[44px] sm:min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white"
                       >
                         <option value="smart_unique">تنويع ذكي تلقائي (ستايل فريد لكل فيديو)</option>
                         <option value="alternating">متناوب (فاتح + داكن)</option>
@@ -3264,7 +3323,7 @@ export default function App() {
                       <select
                         value={slideCountMode}
                         onChange={(e) => setSlideCountMode(e.target.value)}
-                        className="w-full min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white font-mono-num"
+                        className="w-full min-h-[44px] sm:min-h-[42px] px-3 py-2 text-sm rounded-xl border border-slate-200 bg-white font-mono-num"
                       >
                         <option value="auto">تلقائي (حتى يكتمل الشرح)</option>
                         <option value="6">6 مشاهد</option>
@@ -3312,7 +3371,7 @@ export default function App() {
                               setStyleMode("smart_unique");
                               setNoticeMsg("تم تفعيل الاختيار الذكي التلقائي للأسلوب عند التوليد.");
                             }}
-                            className="min-h-[34px] px-2.5 py-1 rounded-lg border border-sky-200 bg-sky-50 text-sky-900 text-[11px] font-bold hover:bg-sky-100 transition-colors whitespace-nowrap"
+                            className="min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-lg border border-sky-200 bg-sky-50 text-sky-900 text-[11px] font-bold hover:bg-sky-100 transition-colors whitespace-nowrap"
                           >
                             تلقائي عند التوليد
                           </button>
@@ -3320,7 +3379,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={openVisualLabSidebar}
-                          className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 text-[11px] font-bold hover:bg-slate-100 transition-colors flex items-center gap-1 whitespace-nowrap"
+                          className="min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 text-[11px] font-bold hover:bg-slate-100 transition-colors flex items-center gap-1 whitespace-nowrap"
                         >
                           <Palette className="w-3.5 h-3.5" />
                           <span>الخلفيات والخطوط</span>
@@ -3495,7 +3554,7 @@ export default function App() {
                         onChange={(e) => setSeriesCount(Number(e.target.value))}
                         disabled={isGeneratingLesson}
                         aria-label="عدد حلقات السلسلة"
-                        className="min-h-[38px] px-2 text-xs font-bold rounded-lg bg-white border border-slate-200 font-mono-num min-w-0"
+                        className="min-h-[44px] sm:min-h-[38px] px-2.5 text-xs font-bold rounded-lg bg-white border border-slate-200 font-mono-num min-w-0"
                       >
                         <option value={2}>حلقتان</option>
                         <option value={3}>3 حلقات</option>
@@ -3508,7 +3567,7 @@ export default function App() {
                         type="button"
                         onClick={handleGenerateSeries}
                         disabled={isGeneratingLesson}
-                        className="min-h-[38px] px-3 rounded-lg bg-[#0F172A] text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                        className="min-h-[44px] sm:min-h-[38px] px-3.5 rounded-lg bg-[#0F172A] text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
                       >
                         {seriesProgress
                           ? `حلقة ${seriesProgress.current}/${seriesProgress.total}...`
@@ -3588,11 +3647,11 @@ export default function App() {
             {activeScreen === "editor" && (
               <div className="flex flex-col gap-3">
                 <div className="lg:hidden flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-1.5">
                     <button
                       type="button"
                       onClick={() => setShowMobileMiniPreview((v) => !v)}
-                      className="min-h-[38px] flex items-center gap-2 text-xs font-semibold text-slate-800"
+                      className="min-h-[44px] sm:min-h-[38px] flex items-center gap-2 text-xs font-semibold text-slate-800"
                     >
                       {showMobileMiniPreview ? (
                         <EyeOff className="w-4 h-4 text-slate-500" />
@@ -3604,7 +3663,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setActiveScreen("preview")}
-                      className="min-h-[36px] px-3 rounded-lg bg-slate-100 text-xs font-semibold text-slate-800 hover:bg-slate-200 whitespace-nowrap"
+                      className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg bg-slate-100 text-xs font-semibold text-slate-800 hover:bg-slate-200 whitespace-nowrap"
                     >
                       شاشة كاملة
                     </button>
@@ -3623,6 +3682,7 @@ export default function App() {
                       onUpdateOverlaySettings={handleUpdateOverlaySettings}
                       onExportVideo={handleExportVideo}
                       onExportPdf={handleExportPdf}
+                      onExportWorksheetPdf={handleExportWorksheetPdf}
                       onExportPptx={handleExportPptx}
                       isExporting={isExporting}
                       exportProgress={exportProgress}
@@ -3695,6 +3755,7 @@ export default function App() {
                     onUpdateOverlaySettings={handleUpdateOverlaySettings}
                     onExportVideo={handleExportVideo}
                     onExportPdf={handleExportPdf}
+                    onExportWorksheetPdf={handleExportWorksheetPdf}
                     onExportPptx={handleExportPptx}
                     isExporting={isExporting}
                     exportProgress={exportProgress}
@@ -4250,30 +4311,43 @@ export default function App() {
                         <Download className="w-4 h-4" />
                         <span>تصدير الفيديو بالخيارات المختارة</span>
                       </button>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <button
                           type="button"
                           onClick={handleExportPdf}
-                          className="min-h-[46px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50/70 hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                          className="min-h-[52px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50/70 hover:bg-slate-100 text-slate-900 transition-colors text-right"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <FileText className="w-4 h-4 text-rose-600 shrink-0" />
                             <div className="min-w-0">
                               <div className="text-xs font-bold text-slate-900 truncate">تصدير كملف PDF</div>
-                              <div className="text-[11px] text-slate-500 truncate">شرائح عالية الدقة + ملخص للطلاب</div>
+                              <div className="text-[11px] text-slate-500 truncate">شرائح العرض + ملخص الدرس</div>
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportWorksheetPdf}
+                          className="min-h-[52px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50/60 hover:bg-emerald-100/70 text-slate-900 transition-colors text-right"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <ClipboardCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">ورقة عمل + حلول (PDF)</div>
+                              <div className="text-[11px] text-emerald-800/80 truncate">تمارين للطلاب + دليل المعلم</div>
                             </div>
                           </div>
                         </button>
                         <button
                           type="button"
                           onClick={handleExportPptx}
-                          className="min-h-[46px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50/70 hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                          className="min-h-[52px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50/70 hover:bg-slate-100 text-slate-900 transition-colors text-right"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <Presentation className="w-4 h-4 text-amber-600 shrink-0" />
                             <div className="min-w-0">
-                              <div className="text-xs font-bold text-slate-900 truncate">تصدير عرض PowerPoint (.pptx)</div>
-                              <div className="text-[11px] text-slate-500 truncate">شرائح العرض + نص الشرح بالملاحظات</div>
+                              <div className="text-xs font-bold text-slate-900 truncate">عرض PowerPoint (.pptx)</div>
+                              <div className="text-[11px] text-slate-500 truncate">شرائح العرض + ملاحظات المعلم</div>
                             </div>
                           </div>
                         </button>
@@ -4341,6 +4415,7 @@ export default function App() {
                 onUpdateOverlaySettings={handleUpdateOverlaySettings}
                 onExportVideo={handleExportVideo}
                 onExportPdf={handleExportPdf}
+                onExportWorksheetPdf={handleExportWorksheetPdf}
                 onExportPptx={handleExportPptx}
                 isExporting={isExporting}
                 exportProgress={exportProgress}
@@ -4360,7 +4435,7 @@ export default function App() {
       {/* Fixed Bottom Thumb Navigation Bar (Mobile < lg) */}
       <nav
         aria-label="التنقل السفلي للاستوديو"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-4 items-center"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-4 items-center pb-[env(safe-area-inset-bottom)]"
       >
         <button
           type="button"

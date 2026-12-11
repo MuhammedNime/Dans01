@@ -2,7 +2,11 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { computeAnimatedDiagramFrame } from "../engine/animatedDiagram";
 import { getAspectRatioSpec } from "../engine/aspectRatio";
 import { computeLogoPlacement } from "../engine/brandLogoLayout";
-import { localizeMathString, measureRichMathTokenX } from "../engine/mathNotation";
+import {
+  localizeMathString,
+  matchChallengeOptionIndex,
+  measureRichMathTokenX,
+} from "../engine/mathNotation";
 import { isPureArabicText } from "../engine/katexLatex";
 import { computeLiveSolveFrame } from "../engine/liveSolveTimeline";
 import { computeLongDivisionFrame } from "../engine/longDivisionTimeline";
@@ -5793,23 +5797,39 @@ export function KatexStage({
           })()}
 
           {slide.layout === "challenge_outro" && (() => {
-            const countdownSec = 3;
+            const countdownSec = Math.max(
+              2,
+              Math.min(6, Math.round(slide.visualData?.challengeCountdownSec || 3))
+            );
+            const flipStartSec = Math.max(1.2, countdownSec - 0.1);
+            const revealDoneSec = countdownSec + 0.05;
+            const rollupStartSec = countdownSec + 0.16;
             const rem = Math.max(0, countdownSec - slideElapsedSec);
             const arcFrac = Math.min(1, slideElapsedSec / countdownSec);
             const r = 52;
             const circ = 2 * Math.PI * r;
-            const ringY = stageCenterY - 355;
+            const rawOptions = (slide.visualData?.challengeOptions || [])
+              .map((o) => (o || "").trim())
+              .filter(Boolean)
+              .slice(0, 4);
+            const hasOptions = rawOptions.length >= 2;
+            const ringY = hasOptions ? stageCenterY - 378 : stageCenterY - 355;
             const challengeAnswer = slide.visualData?.challengeAnswer?.trim() || "";
-            const flip3D = challengeAnswer ? computeCardFlip3D(slideElapsedSec, 2.9, 0.56) : null;
+            const flip3D = challengeAnswer ? computeCardFlip3D(slideElapsedSec, flipStartSec, 0.56) : null;
             const showAnswer = Boolean(
-              challengeAnswer && (flip3D ? flip3D.showingBack : slideElapsedSec >= 3.05)
+              challengeAnswer && (flip3D ? flip3D.showingBack : slideElapsedSec >= revealDoneSec)
             );
             const rolledChallengeAns = challengeAnswer
-              ? (computeRollupDisplayExpression(challengeAnswer, slideElapsedSec, 3.16, 0.55) ??
+              ? (computeRollupDisplayExpression(challengeAnswer, slideElapsedSec, rollupStartSec, 0.55) ??
                   challengeAnswer)
               : "";
-            const answerPop = showAnswer ? easeOutBack(Math.min(1, (slideElapsedSec - 3.05) / 0.45)) : 1;
-            const useOrbital = isOrbitalRingCompatible(slide);
+            const answerPop = showAnswer
+              ? easeOutBack(Math.min(1, Math.max(0, slideElapsedSec - revealDoneSec) / 0.45))
+              : 1;
+            const correctOptionIdx = hasOptions ? matchChallengeOptionIndex(rawOptions, challengeAnswer) : -1;
+            const optionLetters = notationMode === "arabic" ? ["أ", "ب", "ج", "د"] : ["A", "B", "C", "D"];
+
+            const useOrbital = !hasOptions && isOrbitalRingCompatible(slide);
             const geom = computeOrbitalRingGeometry(slide.mainExpression, stageCenterY, {
               baseCyOffset: -65,
               minInnerR: 205,
@@ -5817,12 +5837,24 @@ export function KatexStage({
               baseFontPx: 102,
             });
             const secondTickBeat = rem > 0.1 ? Math.pow(rem - Math.floor(rem), 2) : 0;
-            const pillCenterY = useOrbital ? Math.max(stageCenterY + 342, geom.cy + geom.outerR + 172) : stageCenterY + 292;
+
+            const cardW = 434;
+            const cardH = 102;
+            const gapX = 32;
+            const gapY = 20;
+            const optGridTop = slide.secondaryExpression ? stageCenterY + 6 : stageCenterY - 52;
+            const optRows = rawOptions.length <= 2 ? 1 : 2;
+            const pillCenterY = hasOptions
+              ? optGridTop + optRows * cardH + (optRows - 1) * gapY + 72
+              : useOrbital
+                ? Math.max(stageCenterY + 342, geom.cy + geom.outerR + 172)
+                : stageCenterY + 292;
+
             const outBurst = showAnswer
               ? computeAnswerBurstFrame(
                   540,
                   pillCenterY,
-                  Math.min(1, (slideElapsedSec - 3.05) / 1.05),
+                  Math.min(1, Math.max(0, slideElapsedSec - revealDoneSec) / 1.05),
                   isBurstEnhancedMotion(motionStyle) ? 1.25 : 0.95,
                   slideIndex + 3
                 )
@@ -5884,18 +5916,22 @@ export function KatexStage({
                     <g opacity={enter}>
                       <rect
                         x={90}
-                        y={stageCenterY - 235}
+                        y={hasOptions ? stageCenterY - 295 : stageCenterY - 235}
                         width={900}
-                        height={295}
+                        height={hasOptions ? 205 : 295}
                         rx={34}
                         fill={palette.cardBg}
-                        fillOpacity={0.75}
+                        fillOpacity={0.78}
                         stroke={palette.cardBorder}
                         strokeWidth={2.5}
                       />
                       <g stroke={palette.accent} strokeWidth={7} strokeLinecap="round" fill="none">
-                        <polyline points={`90,${stageCenterY - 185} 90,${stageCenterY - 235} 145,${stageCenterY - 235}`} />
-                        <polyline points={`935,${stageCenterY + 60} 990,${stageCenterY + 60} 990,${stageCenterY + 10}`} />
+                        <polyline
+                          points={`90,${(hasOptions ? stageCenterY - 295 : stageCenterY - 235) + 50} 90,${hasOptions ? stageCenterY - 295 : stageCenterY - 235} 145,${hasOptions ? stageCenterY - 295 : stageCenterY - 235}`}
+                        />
+                        <polyline
+                          points={`935,${(hasOptions ? stageCenterY - 90 : stageCenterY + 60)} 990,${(hasOptions ? stageCenterY - 90 : stageCenterY + 60)} 990,${(hasOptions ? stageCenterY - 90 : stageCenterY + 60) - 50}`}
+                        />
                       </g>
                     </g>
                   )}
@@ -5922,8 +5958,12 @@ export function KatexStage({
                     position: "absolute",
                     left: useOrbital ? `${geom.cx - geom.exprMaxWidthPx / 2}px` : "110px",
                     width: useOrbital ? `${geom.exprMaxWidthPx}px` : "860px",
-                    top: useOrbital ? `${geom.cy - 140}px` : `${stageCenterY - 215}px`,
-                    height: "260px",
+                    top: useOrbital
+                      ? `${geom.cy - 140}px`
+                      : hasOptions
+                        ? `${stageCenterY - 280}px`
+                        : `${stageCenterY - 215}px`,
+                    height: hasOptions ? "175px" : "260px",
                     transform: `scale(${0.9 + 0.1 * pop})`,
                   }}
                   className="flex items-center justify-center"
@@ -5933,8 +5973,9 @@ export function KatexStage({
                     notationMode={notationMode}
                     accentPart={slide.accentPart || "?"}
                     accentColor={palette.accent}
-                    fontSizePx={useOrbital ? geom.exprFontPx : 102}
+                    fontSizePx={useOrbital ? geom.exprFontPx : hasOptions ? 82 : 102}
                     maxWidthPx={useOrbital ? geom.exprMaxWidthPx : 820}
+                    maxHeightPx={hasOptions ? 160 : undefined}
                     color={palette.ink}
                   />
                 </div>
@@ -5945,8 +5986,14 @@ export function KatexStage({
                       position: "absolute",
                       left: "80px",
                       right: "80px",
-                      top: `${useOrbital ? geom.cy + geom.outerR + 28 : stageCenterY + 95}px`,
-                      height: "100px",
+                      top: `${
+                        useOrbital
+                          ? geom.cy + geom.outerR + 28
+                          : hasOptions
+                            ? stageCenterY - 68
+                            : stageCenterY + 95
+                      }px`,
+                      height: hasOptions ? "64px" : "100px",
                     }}
                     className="flex items-center justify-center"
                   >
@@ -5954,25 +6001,106 @@ export function KatexStage({
                       expr={slide.secondaryExpression}
                       notationMode={notationMode}
                       accentColor={palette.accent}
-                      fontSizePx={42}
+                      fontSizePx={hasOptions ? 36 : 42}
                       maxWidthPx={860}
                       color={palette.muted}
                     />
                   </div>
                 )}
 
+                {hasOptions &&
+                  rawOptions.map((optExpr, idx) => {
+                    const row = Math.floor(idx / 2);
+                    const col = idx % 2;
+                    const isCenteredThird = rawOptions.length === 3 && idx === 2;
+                    const cardX = isCenteredThird
+                      ? 540 - cardW / 2
+                      : notationMode === "arabic"
+                        ? col === 0
+                          ? 540 + gapX / 2
+                          : 540 - gapX / 2 - cardW
+                        : col === 0
+                          ? 540 - gapX / 2 - cardW
+                          : 540 + gapX / 2;
+                    const cardY = optGridTop + row * (cardH + gapY);
+                    const optEnter = easeOutCubic(
+                      Math.max(0, Math.min(1, (slideElapsedSec - (0.18 + idx * 0.08)) / 0.34))
+                    );
+                    const isCorrect = showAnswer && correctOptionIdx === idx;
+                    const isDimmed = showAnswer && correctOptionIdx >= 0 && !isCorrect;
+                    const cardScale = isCorrect
+                      ? 0.96 + 0.08 * answerPop
+                      : 0.94 + 0.06 * optEnter;
+
+                    return (
+                      <div
+                        key={idx}
+                        dir={notationMode === "arabic" ? "rtl" : "ltr"}
+                        style={{
+                          position: "absolute",
+                          left: `${cardX}px`,
+                          top: `${cardY}px`,
+                          width: `${cardW}px`,
+                          height: `${cardH}px`,
+                          borderRadius: "24px",
+                          backgroundColor: isCorrect ? palette.accent : palette.cardBg,
+                          border: `${isCorrect ? 3.5 : 2}px solid ${
+                            isCorrect ? palette.accent : palette.cardBorder
+                          }`,
+                          opacity: enter * optEnter * (isDimmed ? 0.45 : 1),
+                          transform: `scale(${cardScale})`,
+                          boxShadow: isCorrect
+                            ? `0 12px 28px rgba(220, 38, 38, 0.28)`
+                            : "0 4px 12px rgba(15, 23, 42, 0.05)",
+                          padding: "0 20px",
+                        }}
+                        className="flex items-center justify-between gap-3 overflow-hidden"
+                      >
+                        <div
+                          style={{
+                            width: "46px",
+                            height: "46px",
+                            borderRadius: "14px",
+                            backgroundColor: isCorrect ? "rgba(255,255,255,0.22)" : palette.accentSoft,
+                            color: isCorrect ? "#FFFFFF" : palette.accent,
+                            fontSize: "24px",
+                            fontFamily: "var(--font-sans)",
+                          }}
+                          className="flex items-center justify-center font-extrabold shrink-0"
+                        >
+                          {isCorrect ? "✓" : optionLetters[idx]}
+                        </div>
+                        <div className="flex-1 flex items-center justify-center min-w-0 overflow-hidden">
+                          <KatexMath
+                            expr={optExpr}
+                            notationMode={notationMode}
+                            fontSizePx={38}
+                            maxWidthPx={310}
+                            maxHeightPx={80}
+                            color={isCorrect ? "#FFFFFF" : palette.ink}
+                            accentColor={isCorrect ? "#FFFFFF" : palette.accent}
+                            displayMode={false}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+
                 <div
                   style={{
                     position: "absolute",
                     left: 0,
                     right: 0,
-                    top: `${useOrbital ? Math.max(stageCenterY + 305, geom.cy + geom.outerR + 135) : stageCenterY + 255}px`,
+                    top: `${pillCenterY - 36}px`,
                     transform: flip3D
                       ? `perspective(900px) scaleX(${flip3D.scaleX}) skewY(${flip3D.skewYDeg}deg) scale(${showAnswer ? 0.86 + 0.14 * answerPop : 1})`
                       : showAnswer
                         ? `scale(${0.82 + 0.18 * answerPop})`
                         : undefined,
-                    filter: flip3D && flip3D.highlightRim > 0.15 ? `drop-shadow(0 0 ${Math.round(18 * flip3D.highlightRim)}px ${palette.accent})` : undefined,
+                    filter:
+                      flip3D && flip3D.highlightRim > 0.15
+                        ? `drop-shadow(0 0 ${Math.round(18 * flip3D.highlightRim)}px ${palette.accent})`
+                        : undefined,
                   }}
                   className="flex justify-center"
                 >
@@ -5980,7 +6108,7 @@ export function KatexStage({
                     text={
                       showAnswer
                         ? `الإجابة: ${rolledChallengeAns}`
-                        : slide.badgeText || "اكتب الإجابة بالتعليقات"
+                        : slide.badgeText || (hasOptions ? "اختر الإجابة الصحيحة" : "اكتب الإجابة بالتعليقات")
                     }
                     bgColor={showAnswer ? palette.accent : palette.badgeBg}
                     textColor={showAnswer ? "#FFFFFF" : palette.badgeText}
