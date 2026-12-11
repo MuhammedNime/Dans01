@@ -1,5 +1,6 @@
 import type {
   MathSlide,
+  PlanChatStage,
   QuestionAnalysisSummary,
   QuotaCategoryId,
   QuotaStatusSnapshot,
@@ -25,6 +26,7 @@ import {
   normalizeSlidePayload,
   normalizeVisualDirection,
   parseApiKeyList,
+  parseModelJsonObject,
   PLAN_CHAT_SYSTEM_INSTRUCTION,
   planChatResponseSchema,
   type PlannedSlideOutline,
@@ -532,9 +534,7 @@ export async function generateLessonDirect(params: {
             throw schemaErr;
           }
         }
-        const rawText = extractRestText(resp);
-        if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-        const parsedObj = JSON.parse(rawText) as Record<string, unknown>;
+        const parsedObj = parseModelJsonObject(extractRestText(resp));
         const usage = extractRestUsage(resp);
         clientQuotaTracker.recordSuccess({
           category: callCategory,
@@ -563,10 +563,11 @@ export async function generateLessonDirect(params: {
     callRole?: ApiKeyRole;
     callCategory?: QuotaCategoryId;
     itemCountHint?: number;
+    preferMedium?: boolean;
   }): Promise<Record<string, unknown>> => {
     const callRole = callParams.callRole ?? role;
     const callCategory = callParams.callCategory ?? lessonCategory;
-    const firstThinking: "LOW" | "MEDIUM" = isDeep ? "MEDIUM" : "LOW";
+    const firstThinking: "LOW" | "MEDIUM" = isDeep || callParams.preferMedium ? "MEDIUM" : "LOW";
     try {
       return await runDirectJson({
         ...callParams,
@@ -629,6 +630,9 @@ export async function generateLessonDirect(params: {
     return {
       coreQuestion,
       mathDomain: String(r.mathDomain || "").trim(),
+      ...(typeof r.foundationalRule === "string" && r.foundationalRule.trim()
+        ? { foundationalRule: r.foundationalRule.trim() }
+        : {}),
       solvedStepsCheck: String(r.solvedStepsCheck || "").trim(),
       exactFinalAnswer,
       ...(typeof r.strictScopeRule === "string" && r.strictScopeRule.trim()
@@ -665,8 +669,9 @@ export async function generateLessonDirect(params: {
           promptText: architectPrompt,
           schema: lessonArchitectSchema as Record<string, unknown>,
           withImage: hasImage,
-          primaryTimeoutMs: hasImage ? 48000 : 42000,
+          primaryTimeoutMs: hasImage ? 52000 : 46000,
           itemCountHint: 1,
+          preferMedium: true,
         });
         const planned = Array.isArray(arch.plannedSlides)
           ? (arch.plannedSlides as PlannedSlideOutline[]).filter(
@@ -935,9 +940,12 @@ export async function planLessonChatDirect(params: {
   formatStyle: string;
   gradeLevel: string;
   mathDomain?: string;
+  hasActivePlan?: boolean;
+  activePlanTitle?: string;
+  forceBuildPlan?: boolean;
   imageBase64?: string;
   imageMimeType?: string;
-}): Promise<{ reply: string; proposedPlan: VideoPlanProposal | null }> {
+}): Promise<{ chatStage: PlanChatStage; reply: string; proposedPlan: VideoPlanProposal | null }> {
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
   const role: ApiKeyRole = hasImage ? "vision" : "ai";
   const cleanMessages = params.messages
@@ -953,6 +961,9 @@ export async function planLessonChatDirect(params: {
     gradeLevel: params.gradeLevel,
     hasImage,
     mathDomain: resolveMathDomain(params.mathDomain),
+    hasActivePlan: params.hasActivePlan,
+    activePlanTitle: params.activePlanTitle,
+    forceBuildPlan: params.forceBuildPlan,
   });
 
   const parts = hasImage
@@ -992,9 +1003,7 @@ export async function planLessonChatDirect(params: {
           throw schemaErr;
         }
       }
-      const rawText = extractRestText(resp);
-      if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-      const parsedObj = JSON.parse(rawText) as Record<string, unknown>;
+      const parsedObj = parseModelJsonObject(extractRestText(resp));
       const usage = extractRestUsage(resp);
       clientQuotaTracker.recordSuccess({
         category: chatCategory,
@@ -1011,16 +1020,29 @@ export async function planLessonChatDirect(params: {
   try {
     let parsed: Record<string, unknown>;
     try {
-      parsed = await invoke("gemini-4-hydrogen", "LOW", 16000);
+      parsed = await invoke("gemini-4-hydrogen", "MEDIUM", 22000);
     } catch (primaryErr) {
       const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-      if (!isTransientErrorText(msg) && !msg.includes("EMPTY_MODEL_RESPONSE") && !msg.includes("429")) {
+      if (
+        !isTransientErrorText(msg) &&
+        !msg.includes("EMPTY_MODEL_RESPONSE") &&
+        !msg.includes("INVALID_MODEL_JSON") &&
+        !msg.includes("429")
+      ) {
         throw primaryErr;
       }
-      parsed = await invoke("gemini-3.5-flash-lite", null, 18000);
+      parsed = await invoke("gemini-3.5-flash-lite", null, 20000);
     }
+    const rawStage = String(parsed.chatStage || "").trim();
+    const chatStage: PlanChatStage =
+      rawStage === "execute_now"
+        ? "execute_now"
+        : rawStage === "plan_ready" || parsed.proposedPlan
+          ? "plan_ready"
+          : "discussing";
     return {
-      reply: String(parsed.reply || "إليك مقترح الخطة بناءً على نقاشنا:"),
+      chatStage,
+      reply: String(parsed.reply || "أهلاً بك! لنناقش فكرة الفيديو والقاعدة الأساسية أولاً:"),
       proposedPlan: (parsed.proposedPlan as VideoPlanProposal | undefined) || null,
     };
   } catch (err) {

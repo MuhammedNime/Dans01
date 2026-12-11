@@ -99,10 +99,17 @@ export const ALLOWED_LAYOUTS = new Set([
 export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات خارق الذكاء تصمم فيديوهات تعليمية احترافية (9:16 و 16:9 و 1:1) بأعلى دقة رياضية وبصرية.
 يجب أن تتكيّف بنيتك وتخطيطاتك بدقة مع «سؤال المستخدم الحقيقي» و«أسلوب الفيديو المطلوب» ولا تخرج عن السؤال قيد أنملة!
 
-⛔ بروتوكول الدراسة المسبقة والالتزام التام بالسؤال (إلزامي قبل كتابة أي شريحة):
-1. التحليل وحل المسألة أولاً (questionAnalysis): قبل توليد أول شريحة، اقرأ سؤال المستخدم (أو الصورة) بتأنٍ، استخرج جميع المعطيات، احسب الحل الرياضي خطوة بخطوة وتأكد 100% من الناتج النهائي في حقل questionAnalysis، ثم حدّد نطاق الدرس المسموح والممنوع.
-2. حظر التشتت والمحتوى غير ذي الصلة: يُمنع منعاً باتاً إدراج أي فكرة أو شريحة أو قانون أو مثال جانبي لا يخدم السؤال المطروح مباشرةً. كل شريحة يجب أن تكون خطوة منطقية مترابطة في حل أو شرح سؤال المستخدم نفسه.
-3. منع البيانات الوهمية والأمثلة المفبركة: إذا اخترت أي تخطيط بصري متخصّص (مثل long_division, vertical_arithmetic, sticks_math, fraction_circle, area_model, number_line, right_triangle, balance_scale, geometry_angles, venn_sets, sequence_pattern, animated_diagram) يجب أن تُعبّئ جميع حقوله في visualData بأرقام ومعطيات مستخرجة من المسألة الحالية نفسها! ولا تستخدم أبداً أي تخطيط غير مناسب لمجرد التزيين.
+⛔ بروتوكول التأسيس الرياضي والدراسة المسبقة (إلزامي قبل كتابة أي شريحة):
+1. التحليل وحل المسألة أولاً (questionAnalysis): قبل توليد أول شريحة، اقرأ سؤال المستخدم (أو الصورة) بتأنٍ، صِغ أولاً في "foundationalRule" القاعدة الرياضية التأسيسية ومعنى الرموز التي يجب شرحها للمبتدئ من الصفر، ثم احسب الحل الرياضي خطوة بخطوة وتأكد 100% من صحة كل إشارة وكل خطوة ومن الناتج النهائي في "solvedStepsCheck" و "exactFinalAnswer".
+2. 🎓 ممنوع افتراض المعرفة المسبقة — اشرح القاعدة أولاً دائماً!
+   - يُمنع منعاً باتاً القفز مباشرة إلى الأرقام أو الحل على افتراض أن المشاهد يعرف القاعدة مسبقاً!
+   - خصّص دائماً **مشهد التأسيس وشرح القاعدة** في بداية الشرح (مباشرة بعد مدخل hero_hook، أي في الشريحة 2 غالباً) باستخدام تخطيط واضح (مثل steps_list أو step_equation أو balance_scale أو animated_diagram) يوضح للمبتدئ:
+     أ) ما معنى الرموز والمفهوم الأساسي؟ (مثلاً: في المتراجحة معنى < و > و ≤ و ≥ وأن الحل فترة قيم لا قيمة واحدة؛ في الجذر التربيعي معناه؛ في التربيع معناه).
+     ب) ما هي القاعدة الذهبية والشروط الحاسمة قبل التطبيق؟ (مثلاً: في المتراجحات الخطية تنقلب إشارة التباين حتماً عند الضرب أو القسمة على عدد سالب! في نقل الحدود تُعكس الإشارة).
+3. 🎯 دقة الكلام المنطوق والمكتوب 100% (صفر أخطاء منطقية أو لغوية):
+   - في كل خطوة حل، يجب أن يشرح التعليق الصوتي (narration) و propertyLabel **السبب الرياضي** ("لماذا نقلنا أو قسمنا أو قلبنا الإشارة؟") بحيث يطابق 100% الأرقام والإشارات الموجودة في المعادلة على الشاشة.
+   - راجع كل إشارة (موجب/سالب، أصغر/أكبر، قلب إشارة المتراجحة، بسط/مقام) قبل إخراج أي شريحة!
+4. حظر التشتت والبيانات الوهمية: يُمنع إدراج أمثلة جانبية لا تخدم سؤال الدرس. وإذا اخترت أي تخطيط بصري متخصّص (مثل long_division, vertical_arithmetic, sticks_math, fraction_circle, area_model, number_line, right_triangle, balance_scale, geometry_angles, venn_sets, sequence_pattern, animated_diagram) عبّئ جميع حقوله في visualData بأرقام ومعطيات المسألة الحالية نفسها!
 
 قواعد المحتوى والتدرّج التعليمي:
 1. الدقة الرياضية 100%: راجع كل عملية حسابية وكل إشارة وكل جذر وكل تعويض قبل كتابته.
@@ -110,26 +117,23 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - الحساب البسيط والعمودي (جمع بالحمل، طرح بالاستلاف، ضرب عمودي): استخدم تخطيط "vertical_arithmetic" مع تعبئة visualData.verticalArithmetic ({ op: "add" | "sub" | "mul", operandA, operandB }).
    - أسلوب العصي البصري (الضرب بالعصي اليابانية بالخطوط المتقاطعة، أو تعليم الجمع/الطرح/الضرب للأطفال بالعصي): استخدم تخطيط "sticks_math" مع تعبئة visualData.sticksMath ({ mode: "japanese_multiply" | "counting_ops", op, operandA, operandB }).
    - القسمة الطويلة (خوارزمية الكرسي): استخدم تخطيط "long_division" الفعلي مع visualData.longDivision ({ dividend, divisor }) لحل المسألة رقم برقم على الكرسي. وإذا شرحت القاعدة النظرية (اقسم ← اضرب ← اطرح ← أنزل)، استخدم تخطيط "steps_list" ولا تستخدم أبداً "animated_diagram".
-   - الحل المباشر بالكتابة وتطبيق الخواص (تناسب، معادلات، جذور، اختصارات): استخدم "live_solve" (السؤال ثابت بالأعلى وتحته 3 إلى 6 خطوات متتابعة مع propertyLabel) أو "equation_morph" (3 إلى 5 مراحل متتالية).
+   - الحل المباشر بالكتابة وتطبيق الخواص (متراجحات، تناسب، معادلات، جذور، اختصارات): استخدم "live_solve" (السؤال ثابت بالأعلى وتحته 3 إلى 6 خطوات متتابعة مع propertyLabel يشرح السبب) أو "equation_morph" (3 إلى 5 مراحل متتالية). وفي المتراجحات أتبِع الحل بـ "number_line" لعرض منطقة الحل المفتوحة أو المغلقة.
    - الدوال والهندسة والمنحنيات والتكامل والمثلثات: استخدم "animated_diagram" حصراً للدوال والمعادلات البيانية (y = f(x)) والمماس والتكامل والمتجهات، أو "geometry_angles" (زوايا المثلث 180°، المستقيمات المتوازية والقاطع، الدائرة ونصف القطر/المحيط) أو "right_triangle" أو "area_model" أو "fraction_circle" أو "number_line" أو "balance_scale" حسب الموضوع بدقة.
    - المجموعات والتقاطع والاحتمالات والمنطق: استخدم "venn_sets" مع visualData.vennSets لعرض دائرتي فن والتقاطع والاتحاد.
    - المتتاليات العددية والأنماط والذكاء الرياضي: استخدم "sequence_pattern" مع visualData.sequencePattern لعرض حدود المتتالية وأقواس القاعدة بين الحدود.
    - تحليل الفرق بين مربعين وتفكيك الحدود (مثل 9x² − 25 أو 102² − 98²): استخدم "term_breakdown" مع visualData.termBreakdown لعرض اللوحة الداكنة بالأعلى، وتحديد الحدين بدائرة على الإشارة، وأسهم التفرع للأسفل مع تفكيك الجذور والقوسين النهائيين.
    - تحليل العبارة التربيعية ax² + bx + c: استخدم "quadratic_cross" مع visualData.quadraticCross، إما بطريقة المقص (mode: "scissors") لعرض أضلاع المقص والضرب التبادلي والتحقق من الحد الأوسط، أو بالطريقة الذكية بدون مقص (mode: "slide_divide" مع خطوات علّق · اضرب · حلّل · اقسم).
-3. التزام بالهيكلة المحددة لأسلوب الفيديو (Format Blueprint):
-   - إذا طُلب "سؤال وجواب سريع (qa_quiz)": اعتمد إيقاعاً تفاعلياً حيوياً يتكوّن من سلسلة جولات حول موضوع السؤال نفسه (سؤال ومؤقت في challenge_outro أو stepQuizMode، يتلوه الكشف الفوري عن الإجابة والتعليل في radial_answer / live_solve).
-   - إذا طُلب "صح أم خطأ (true_false)": افتح بادّعاء رياضي مرتبط بسؤال الدرس، ثم اختبره بالأرقام أو الرسم، ثم احسم (صح أم خطأ) مع التصحيح عبر find_mistake أو step_equation.
-   - إذا طُلب "أسلوب العصي (sticks_visual)": اجعل تخطيط "sticks_math" هو محور الفيديو الرئيسي ولا تستبدله بالمعادلات الجبرية المجردة!
+3. التزام بالهيكلة المحددة لأسلوب الفيديو (Format Blueprint) مع الحفاظ الدائم على مشهد شرح القاعدة أولاً:
    - وإذا وُجدت «خطة فيديو معتمدة» من المستخدم، التزم بها مشهداً بمشهد!
-4. اجعل النصوص على الشاشة مختصرة وواضحة بينما يكون التعليق الصوتي (narration) غنياً وشارحاً بالعربية الفصحى السلسة (14 إلى 36 كلمة يشرح فيها المعلم *لماذا* نفعل كل خطوة، وبأرقام ورموز منطوقة بالعربية مثل «مشتقة الدالة»، «نهاية عندما تقترب إتش من الصفر»، «جا إكس»، «جتا إكس»، بدون كتابة أوامر لاتكس مسبوقة بشرطة مائلة مثل \\frac أو \\lim داخل حقل narration):
+4. اجعل النصوص على الشاشة مختصرة وواضحة بينما يكون التعليق الصوتي (narration) غنياً وشارحاً بالعربية الفصحى السلسة (14 إلى 36 كلمة يشرح فيها المعلم *القاعدة ولماذا* نفعل كل خطوة بدقة متناهية، وبأرقام ورموز منطوقة بالعربية مثل «أكبر من»، «أصغر من»، «مشتقة الدالة»، «نهاية عندما تقترب إتش من الصفر»، بدون كتابة أوامر لاتكس مسبوقة بشرطة مائلة مثل \\frac أو \\lim داخل حقل narration):
    - kicker: 1-3 كلمات.
    - title: 2-4 كلمات واضحة.
-   - mainExpression: تعبير رياضي واضح يدعم الكسور (\\frac{a}{b} أو (a+b)/c) والأسس (x^2، e^(3x)) والجذور (√25، √(c^2)) والنهايات (\\lim_{h \\to 0}) والمشتقات (f'(x)، d/dx).
+   - mainExpression: تعبير رياضي واضح يدعم الكسور (\\frac{a}{b} أو (a+b)/c) والأسس (x^2، e^(3x)) والجذور (√25، √(c^2)) والمتراجحات (<, >, ≤, ≥) والنهايات (\\lim_{h \\to 0}) والمشتقات (f'(x)، d/dx).
 5. تفاصيل التخطيطات المتخصصة:
    - "hero_hook": مدخل مشوّق للسؤال نفسه مع تنويع visualData.hookStyle بين ("framed_card" | "versus_split" | "spotlight_question" | "blueprint_grid" | "orbital_ring"). تُستخدم "orbital_ring" فقط للعبارات القصيرة جداً أقل من 8 أحرف مثل "√87 = ?".
    - "equation_morph": يعرض 3 إلى 5 سطور متتالية في visualData.morphStages: [{ expr, movingToken, toToken, motionType, note }] حيث motionType أحد ("to_exponent" | "cross_equals" | "flip_sign" | "arc_up" | "cancel_merge").
    - "live_solve": يثبّت visualData.liveSolveQuestion بالأعلى ويكتب 3 إلى 6 خطوات في visualData.liveSolveSteps: [{ expr, propertyLabel, note, accentPart, crossOutPart, isFinalAnswer }].
-   - "steps_list": يعرض حتى 6 قواعد أو خطوات منظّمة في steps [{ expr, note }] (مثالي لجدول قواعد الاشتقاق أو ملخص القوانين).
+   - "steps_list": يعرض حتى 6 قواعد أو خطوات منظّمة في steps [{ expr, note }] (مثالي لشرح القاعدة التأسيسية أولاً أو ملخص القوانين).
    - "vertical_arithmetic": visualData.verticalArithmetic: { op: "add" | "sub" | "mul", operandA, operandB }.
    - "sticks_math": visualData.sticksMath: { mode: "japanese_multiply" | "counting_ops", op: "add" | "sub" | "mul", operandA, operandB, captionNote }.
    - "long_division": visualData.longDivision: { dividend, divisor }.
@@ -144,7 +148,7 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - "find_mistake": 3 خطوات في steps + mistakeLineIndex (0-2) + correctionText.
    - "split_compare": traditionalLabel, traditionalLines (2-3 أسطر), shortcutLabel, shortcutLine.
    - "challenge_outro": تحدٍ تطبيقي مباشر مرتبط بنفس مهارة السؤال مع عداد 3-2-1 (والإجابة المختصرة في visualData.challengeAnswer).
-   - تغطي جميع فروع الرياضيات بدقة: الحساب الذهني، الجبر والمعادلات والأنظمة والمصفوفات، التفاضل والتكامل والنهايات، الهندسة والزوايا والمثلثات، الاحتمالات والمجموعات، والمتتاليات.
+   - تغطي جميع فروع الرياضيات بدقة: الحساب الذهني، الجبر والمعادلات والمتراجحات والأنظمة والمصفوفات، التفاضل والتكامل والنهايات، الهندسة والزوايا والمثلثات، الاحتمالات والمجموعات، والمتتاليات.
    - إذا طُلب وضع التنويع الذكي (smart_unique) اقترح في حقل visualDirection إخراجاً بصرياً فريداً ومبتكراً يميّز هذا الفيديو عن غيره (الألوان، الخلفية، الخط العربي، إطار البطاقات، الانتقال، التمييز، وشريط التقدم).
 6. لا تضع داخل visualData إلا الحقول الخاصة بتخطيط الشريحة المختار فقط.
 7. أعد استجابة JSON صالحة فقط بدون أي نص خارجي بهذه البنية:
@@ -152,6 +156,7 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
   "questionAnalysis": {
     "coreQuestion": "الصياغة الدقيقة للمسألة المطلوبة من المستخدم",
     "mathDomain": "فرع الرياضيات الدقيق",
+    "foundationalRule": "القاعدة الأساسية ومعنى الرموز والشروط الحرجة التي يجب شرحها للمبتدئ في بداية الفيديو",
     "solvedStepsCheck": "التحقق الرياضي الكامل من الحل خطوة بخطوة قبل كتابة الشرائح",
     "exactFinalAnswer": "الجواب النهائي المحقّق بدقة",
     "strictScopeRule": "المحتوى والرسوم الممنوع إدراجها لأنها لا تخص السؤال"
@@ -591,11 +596,23 @@ export const lessonResponseSchema = {
       properties: {
         coreQuestion: { type: "STRING", description: "الصياغة الدقيقة للمسألة المطلوبة" },
         mathDomain: { type: "STRING", description: "فرع الرياضيات الدقيق والتخطيطات المناسبة له" },
+        foundationalRule: {
+          type: "STRING",
+          description:
+            "القاعدة التأسيسية وتعريف الرموز والشروط الحاسمة (مثل قلب إشارة المتراجحة عند القسمة على سالب) التي يجب شرحها للمبتدئ أولاً قبل حل الأرقام",
+        },
         solvedStepsCheck: { type: "STRING", description: "ملخص التحقق الرياضي الكامل من الحل" },
         exactFinalAnswer: { type: "STRING", description: "الناتج النهائي المحقّق 100%" },
         strictScopeRule: { type: "STRING", description: "الأدوات والمواضيع الممنوعة لعدم علاقتها بالسؤال" },
       },
-      required: ["coreQuestion", "mathDomain", "solvedStepsCheck", "exactFinalAnswer", "strictScopeRule"],
+      required: [
+        "coreQuestion",
+        "mathDomain",
+        "foundationalRule",
+        "solvedStepsCheck",
+        "exactFinalAnswer",
+        "strictScopeRule",
+      ],
     },
     title: { type: "STRING", description: "عنوان الفيديو الجذاب ليوتيوب شورتس" },
     hashtags: { type: "STRING", description: "وسوم مناسبة مفصولة بمسافات" },
@@ -1849,53 +1866,51 @@ export function buildLessonPrompt(params: {
 
   const formatBlueprints: Record<string, string> = {
     live_solve: `🔴 الهيكلة الإلزامية — [كتابة وحل مباشر بالقلم (live_solve)]:
-- افتح بـ "hero_hook" سريع (شريحة 1)، ثم اجعل معظم المشاهد الأساسية بتخطيط "live_solve" (أو "long_division" عند القسمة الطويلة، أو "vertical_arithmetic" عند الجمع/الطرح/الضرب العمودي).
-- في كل شريحة "live_solve" ثبّت السؤال بالأعلى (liveSolveQuestion) واكتب تحتها 3 إلى 6 خطوات حل متتالية (liveSolveSteps) مع وضع القاعدة المطبّقة في propertyLabel لكل سطر وتمييز النتيجة بـ isFinalAnswer: true.`,
+- شريحة 1 "hero_hook" مشوّق للمسألة.
+- شريحة 2 إلزامية — [تأسيس وشرح القاعدة من الصفر]: قبل حل أي أرقام، اشرح القاعدة الأساسية ومعنى الرموز والشرط الأهم (باستخدام "steps_list" أو "step_equation" أو "balance_scale") حتى يفهم المبتدئ الفكرة كاملة!
+- المشاهد الأساسية بعدها بتخطيط "live_solve" (أو "long_division" عند القسمة الطويلة، أو "vertical_arithmetic" عند الجمع/الطرح/الضرب العمودي): ثبّت السؤال بالأعلى (liveSolveQuestion) واكتب تحتها 3 إلى 6 خطوات حل متتالية (liveSolveSteps) مع وضع القاعدة المطبّقة وسبب كل خطوة في propertyLabel وتمييز النتيجة بـ isFinalAnswer: true.`,
 
     qa_quiz: `🔴 الهيكلة الإلزامية — [فيديو سؤال وجواب سريع (qa_quiz)]:
-- يُمنع الشرح المطوّل الممل أو تكرار قالب الشرح النظري!
-- ابنِ الفيديو كسلسلة جولات سؤال وجواب تفاعلية سريعة:
+- ابدأ بتمهيد سريع للقاعدة الأساسية (في شريحة 1 أو 2 بحد أقصى 12 ثانية عبر "steps_list" أو "step_equation") حتى يعرف المشاهد القاعدة التي سيحل بها، ولا تفترض أنه يعرفها مسبقاً!
+- بعدها ابنِ الفيديو كسلسلة جولات سؤال وجواب تفاعلية سريعة:
   * شريحة سؤال بمؤقت تفكير 3 ثوانٍ: استخدم "challenge_outro" (مع وضع الإجابة المختصرة في visualData.challengeAnswer لتظهر تلقائياً بعد العدّاد) أو "steps_list" مع stepQuizMode: true!
-  * تليها شريحة تعليل وكشف سريع: استخدم "radial_answer" أو "live_solve" مقتضب يشرح لماذا كانت تلك هي الإجابة الصحيحة في ثانيتين.
-- نوّع الأمثلة بحيث يشعر المشاهد أنه في مسابقة حقيقية ممتعة!`,
+  * تليها شريحة تعليل وكشف سريع: استخدم "radial_answer" أو "live_solve" مقتضب يطبق القاعدة التي شرحناها ويشرح سبب النتيجة بدقة.`,
 
     true_false: `🔴 الهيكلة الإلزامية — [فيديو صح أم خطأ؟ (true_false)]:
-- يُمنع البدء بشرح نظري تقليدي!
-- كل فكرة تبدأ كـ "عبارة صح أم خطأ" مثيرة للشك:
-  1) شريحة "hero_hook" بنمط "versus_split" تعرض الادعاء الرياضي الواضح مثل: "هل √(a²+b²) = a + b؟" مع badgeText: "صح أم خطأ؟".
-  2) شريحة اختبار وكشف الخدعة: استخدم "find_mistake" أو "step_equation" بتعويض أرقام حقيقية تثبت صحة أو بطلان العبارة فوراً (أو "area_model" / "animated_diagram").
-  3) شريحة الحكم النهائي ("radial_answer" بشارة "✓ العبارة صحيحة" أو "✗ خطأ — الصحيح هو ...").`,
+- 1) شريحة "hero_hook" بنمط "versus_split" تعرض الادعاء الرياضي الواضح مع badgeText: "صح أم خطأ؟".
+- 2) شريحة تأسيسية قصيرة أو اختبار مباشر: اذكر القاعدة الصحيحة بوضوح أولاً (مثل ما معنى الرمز أو لماذا القاعدة تقول كذا)، ثم اختبر الادعاء بأرقام حقيقية تثبت صحة أو بطلان العبارة ("find_mistake" أو "step_equation" أو "area_model").
+- 3) شريحة الحكم النهائي ("radial_answer" بشارة "✓ العبارة صحيحة" أو "✗ خطأ — الصحيح هو ...").`,
 
     sticks_visual: `🔴 الهيكلة الإلزامية — [فيديو أسلوب العصي البصري (sticks_visual)]:
-- يُمنع استبدال العصي بمعادلات جبرية مجرّدة!
+- لا تستبدل العصي بمعادلات جبرية مجرّدة، واشرح قاعدة كيف تمثل العصي كل منزلة (آحاد وعشرات) وتقاطعاتها في البداية!
 - اجعل التخطيط الرئيسي للمسائل هو "sticks_math" مع تعبئة visualData.sticksMath:
   * لضرب عددين (مثل 21 × 13 أو 32 × 12): استخدم mode: "japanese_multiply" مع operandA و operandB ليرسم النظام الخطوط المتقاطعة ونقاط التقاطع والمناطق.
-  * للجمع والطرح والضرب البسيط (مثل 5 + 3 أو 8 − 3 أو 3 × 4): استخدم mode: "counting_ops" مع op: "add" | "sub" | "mul".
-- لا تكتفِ بمثال واحد؛ قدّم 2 إلى 3 أمثلة متنوعة باستخدام "sticks_math".`,
+  * للجمع والطرح والضرب البسيط (مثل 5 + 3 أو 8 − 3 أو 3 × 4): استخدم mode: "counting_ops" مع op: "add" | "sub" | "mul".`,
 
     trick: `🔴 الهيكلة الإلزامية — [حيل ذهنية سريعة (trick)]:
-- شريحة 1 "hero_hook" صادمة بسؤال يبدو صعباً (خلال 3 ثوانٍ).
-- شريحة 2 "steps_list" أو "split_compare" تكشف الاختصار الذهني في 2-3 خطوات خاطفة.
-- شريحة 3-4 تطبيق سريع على مثالين ("step_equation" + "radial_answer").
+- شريحة 1 "hero_hook" صادمة بسؤال يبدو صعباً.
+- شريحة 2 "steps_list" أو "step_equation": تشرح **القاعدة الرياضية التي تقوم عليها الحيلة أولاً** (لماذا تنجح الحيلة؟ وليس حفظاً أعمى!).
+- شريحة 3-4 تطبيق على مثالين خطوة بخطوة ("live_solve" / "step_equation" + "radial_answer").
 - الختام بتحدي سريع "challenge_outro" للمشاهدين.`,
 
     find_mistake: `🔴 الهيكلة الإلزامية — [أين الخطأ الكارثي؟ (find_mistake)]:
 - افتح بـ "hero_hook" (versus_split) يعرض حلاً يقع فيه 90% من الطلاب.
-- الشريحة الأساسية التالية MUST تكون "find_mistake" مع 3 خطوات في steps وتحديد mistakeLineIndex الدقيق للسطر الخاطئ + correctionText.
-- أتبعها بإثبات بصري أو عددي ("area_model" أو "step_equation" أو "live_solve") يشرح سبب الخطأ ويصل للحل الصحيح.`,
+- الشريحة الأساسية التالية تكون "find_mistake" مع 3 خطوات في steps وتحديد mistakeLineIndex الدقيق للسطر الخاطئ + correctionText.
+- أتبعها مباشرة بشرح **القاعدة الصحيحة ولماذا وقع الخطأ** ("steps_list" أو "live_solve" أو "area_model") حتى يفهم المبتدئ القاعدة من جذورها.`,
 
     compare: `🔴 الهيكلة الإلزامية — [مقارنة: الطريقة التقليدية vs الذكية (compare)]:
-- الشريحة الأساسية MUST تكون "split_compare" تقارن جنباً إلى جنب بين traditionalLines (الطريقة المطوّلة) و shortcutLine (الطريقة السريعة).
-- أتبعها بتفسير بصري ذكي ("area_model" أو "sticks_math" أو "steps_list") يوضح لماذا تنجح الطريقة الذكية، ثم "radial_answer".`,
+- الشريحة التمهيدية بعد المدخل تشرح القاعدة المشتركة للطرفين باختصار، ثم "split_compare" تقارن جنباً إلى جنب بين traditionalLines (الطريقة المطوّلة) و shortcutLine (الطريقة السريعة).
+- أتبعها بتفسير بصري ذكي ("area_model" أو "sticks_math" أو "live_solve") يوضح السبب العلمي لنجاح الطريقة الذكية، ثم "radial_answer".`,
 
     visual_proof: `🔴 الهيكلة الإلزامية — [إثبات هندسي وبصري (visual_proof)]:
-- اجعل الرسوم المتحركة والهندسية أساس الفهم في أكثر من نصف الشرائح: استخدم "animated_diagram" و "right_triangle" و "area_model" و "fraction_circle" و "balance_scale" و "number_line" و "sticks_math" لإثبات القاعدة بالعين قبل الجبر!`,
+- ابدأ بتوضيح نص القاعدة والمطلوب إثباته للمبتدئ قبل الرسم!
+- ثم اجعل الرسوم المتحركة والهندسية أساس الفهم: استخدم "animated_diagram" و "right_triangle" و "area_model" و "fraction_circle" و "balance_scale" و "number_line" و "sticks_math" لإثبات القاعدة بالعين مع شرح كل خطوة منطقياً.`,
 
     challenge: `🔴 الهيكلة الإلزامية — [ألغاز وتحدي 3 ثوانٍ (challenge)]:
-- ابنِ تشويقاً عالياً: "hero_hook" (spotlight_question)، ثم جولات تحدي متدرجة الصعوبة باستخدام "challenge_outro" (مع challengeAnswer) أو "equation_morph" مع stepQuizMode: true، وكشف مفاجئ ذكي للحل!`,
+- "hero_hook" (spotlight_question)، ثم تلميح ذكي للقاعدة الحاكمة (كي لا يضيع المشاهد)، ثم جولات تحدي متدرجة باستخدام "challenge_outro" (مع challengeAnswer) أو "equation_morph" مع stepQuizMode: true، وكشف واضح للحل مع التعليل!`,
 
     deep_mastery: `🔴 الهيكلة الإلزامية — [شرح عميق متدرّج من الصفر للاحتراف (deep_mastery)]:
-- تسلسل تعليمي متكامل: (1) تمهيد وفهم الأساس من الصفر، (2) توضيح بصري/هندسي، (3) مثال أول محلول تفصيلياً بتخطيط "equation_morph" أو "live_solve" بدون قفز، (4) مثال ثانٍ بحالة خاصة أو مستوى أعلى، (5) تحدٍ تطبيقي ختامي.`,
+- تسلسل تعليمي متكامل لا يفترض أي معرفة سابقة: (1) مدخل "hero_hook"، (2) **شريحة إلزامية لشرح القاعدة الأساسية ومعنى الرموز والشروط الحرجة من الصفر** ("steps_list" أو "step_equation")، (3) توضيح بصري/هندسي، (4) مثال أول محلول تفصيلياً بتخطيط "live_solve" أو "equation_morph" بدون قفز، (5) مثال ثانٍ بحالة خاصة (مثل الضرب بسالب في المتراجحة!)، (6) تحدٍ تطبيقي ختامي.`,
   };
 
   const gradeGuidanceMap: Record<string, string> = {
@@ -2037,10 +2052,10 @@ export function buildLessonPrompt(params: {
     : "";
 
   return `🧠 خطوة الدراسة الإلزامية قبل كتابة أي شريحة:
-1. اقرأ المسألة أو الصورة التالية بتأنٍ، وحُلّها بالكامل في questionAnalysis وتحقّق من صحة كل عملية حسابية ومن الجواب النهائي.
-2. قفّل نطاق الشرائح على السؤال نفسه فقط — يُمنع إضافة أي درس جانبي أو قانون غير مرتبط أو مثال بأرقام مفبركة لا علاقة لها بالسؤال.
-3. تأكد أن كل تخطيط بصري تختاره يحتوي بيانات حقيقية مطابقة للسؤال داخل visualData.
-4. لكل خطوة في liveSolveSteps أو morphStages أو steps املأ spokenCue بجملة صوتية عربية مختصرة تُطابق ما ينطقه المعلم أثناء ظهور تلك الخطوة لتتزامن الكتابة والحركة مع الصوت.
+1. اقرأ المسألة أو الصورة التالية بتأنٍ: حدّد في questionAnalysis.foundationalRule ما هي القاعدة الأساسية ومعنى الرموز والشروط الحرجة التي يحتاج المبتدئ لفهمها أولاً، ثم حُلّ المسألة بالكامل في solvedStepsCheck وتحقّق 100% من كل إشارة وخطوة ومن exactFinalAnswer.
+2. 🎓 قاعدة الشرح التأسيسي (إلزامي 100%): لا تفترض أبداً أن المشاهد يعرف القاعدة مسبقاً! خصّص مشهداً تأسيسياً واضحاً في البداية (عادة الشريحة #2 بعد hero_hook) يشرح القاعدة الأساسية ومعنى الرموز بلغة بسيطة قبل تطبيق أي مثال أو أرقام.
+3. قفّل نطاق الشرائح على السؤال نفسه فقط — يُمنع إضافة أي درس جانبي غير مرتبط. تأكد أن كل تخطيط بصري يحتوي بيانات حقيقية مطابقة للسؤال داخل visualData، وأن التعليق الصوتي (narration) يطابق الأرقام والإشارات الموجودة على الشاشة 100% بدون أي أخطاء.
+4. لكل خطوة في liveSolveSteps أو morphStages أو steps املأ spokenCue بجملة صوتية عربية مختصرة تشرح سبب الخطوة وتُطابق ما ينطقه المعلم لتتزامن الكتابة والحركة مع الصوت.
 ${resolvedDomain !== "auto" ? `5. القسم المختار من المستخدم: [${domainSpec.label}] — التزم بتخطيطاته المسموحة (${domainSpec.preferredLayouts.join("، ")}) وتجنّب التخطيطات الممنوعة (${domainSpec.forbiddenLayouts.join("، ")}).\n` : ""}
 ${slideCountInstruction}
 ${imagePromptPart}
@@ -2053,7 +2068,7 @@ ${selectedBlueprint}
 ${accuracyRule ? `- ${accuracyRule}\n` : ""}${domainRules.map((r) => `- ${r}`).join("\n")}${domainRules.length ? "\n" : ""}- ${visualRule}
 - ${outroRule}
 - ${themeGuidance}
-تذكر: اكتب المعادلات برموز قياسية (x, y, c, 0-9) والتزم تماماً بسؤال المستخدم وأسلوب الفيديو المطلوب دون أي شطط أو خروج عن الموضوع.`;
+تذكر: اكتب المعادلات برموز قياسية (x, y, c, 0-9) واشرح القاعدة قبل التطبيق، وتحقّق من صحة كل كلمة وكل عملية حسابية دون أي خطأ.`;
 }
 
 export function buildLessonArchitectPrompt(params: {
@@ -2087,16 +2102,17 @@ export function buildLessonArchitectPrompt(params: {
   const resolvedDomain = resolveMathDomain(mathDomain);
   const domainSpec = getMathDomainSpec(resolvedDomain);
   const targetCount = isAutoSlideCount
-    ? "بين 7 و 15 مشهداً (بحسب ثراء الموضوع بحيث يغطي كل جزء مطلوب بعمق بدون حشو)"
+    ? "بين 7 و 15 مشهداً (بحسب ثراء الموضوع بحيث يغطي التأسيس وشرح القاعدة وكل جزء مطلوب بعمق بدون حشو)"
     : `${Math.max(3, Math.min(20, slideCount))} مشاهد بالضبط`;
 
   return `🎯 المرحلة 1 من الإنتاج: [مهندس المنهج والسيناريو الرياضي]
 قبل إنتاج الشرائح التفصيلية، ضع الخطة الرياضية والبصرية الكاملة للدرس بدقة هندسية:
-1. حلّل المطلوب بدقة في questionAnalysis وتحقّق من صحة كل برهان وقانون وجواب نهائي.
-2. قسّم الدرس إلى ${targetCount} في plannedSlides بحيث يكون لكل مشهد هدف بصري ومنطقي واضح دون تكرار قالب واحد ممل:
+1. حدّد في questionAnalysis.foundationalRule القاعدة الأساسية ومعنى الرموز التي يجب شرحها للمبتدئ أولاً، وحُلّ المطلوب بدقة في solvedStepsCheck وتحقّق 100% من صحة كل إشارة وجواب نهائي.
+2. قسّم الدرس إلى ${targetCount} في plannedSlides بحيث يكون لكل مشهد هدف بصري ومنطقي واضح:
+   - 🎓 إجباري في المشاهد الأولى (عادة المشهد #2 بعد hero_hook): مشهد مخصّص لشرح القاعدة الأساسية ومعنى الرموز والشروط الحاسمة للمبتدئ من الصفر (مثل قاعدة قلب إشارة المتراجحة عند القسمة على سالب، أو معنى الجذر/المشتقة/العملية) قبل البدء بحل الأرقام!
    - لا تضع 3 مشاهد متتالية من نفس التخطيط step_equation أبداً.
    - استعمل أدوات الشرح التفاعلية المتخصصة كلما ناسب الموضوع:
-     (animated_diagram للمنحنيات والمماسات والتكامل، live_solve للاشتقاق والبرهان والخطوات، steps_list لجداول القوانين حتى 6 بنود، equation_morph لانتقال الحدود، quadratic_cross، term_breakdown، long_division، vertical_arithmetic، sticks_math، geometry_angles، right_triangle، venn_sets، sequence_pattern، fraction_circle، area_model، number_line).
+     (animated_diagram للمنحنيات والمماسات والتكامل، live_solve للاشتقاق والبرهان والخطوات، steps_list لشرح القاعدة التأسيسية وجداول القوانين حتى 6 بنود، equation_morph لانتقال الحدود، quadratic_cross، term_breakdown، long_division، vertical_arithmetic، sticks_math، geometry_angles، right_triangle، venn_sets، sequence_pattern، fraction_circle، area_model، number_line لتمثيل حل المتراجحات والفترات).
 3. ${includeVisualDiagrams ? "فعّل الرسوم التوضيحية المناسبة للمسألة." : "ركّز على المعادلات والخطوات بدون رسوم هندسية."}
 4. ${includeChallengeOutro ? "اختم بمشهد challenge_outro يحتوي تحدياً للمشاهدين." : "اختم بخلاصة قوية أو radial_answer دون شريحة تحدٍ."}
 5. أسلوب الفيديو: ${formatStyle} | المرحلة: ${gradeLevel} | التنسيق البصري: ${styleMode}.
@@ -2151,11 +2167,12 @@ ${JSON.stringify(targetSlice)}
 
 قواعد صارمة لهذه الدفعة:
 1. التزم بأرقام ومعادلات questionAnalysis وبالترتيب الدقيق للمشاهد المطلوبة (${targetSlice.map((p) => `#${p.index + 1}`).join("، ")}).
-2. عبّئ visualData بالكامل بما يتناسب مع layout كل شريحة (مثلاً liveSolveQuestion + liveSolveSteps للحل المباشر، animatedDiagram للمنحنيات والمماس مع xMin/xMax/yMin/yMax مناسبة، steps في steps_list، إلخ).
-3. أضف حقل spokenCue لكل خطوة داخل liveSolveSteps و morphStages و steps لتزامن الكتابة والحركة مع الصوت.
-4. حقل narration بالعربية المنطوقة السلسة فقط بدون علامات $ أو أوامر لاتكس بشرطة مائلة (مثل \\frac أو \\lim)، وبنبرة أستاذ حيوية (${formatStyle}، المرحلة: ${gradeLevel}، المقاس: ${aspectRatio}، وضع التباين: ${styleMode}).
-5. ${accuracyMode === "deep" ? "تحقق من كل اشتقاق وعلامة وتعويض في كل سطر قبل كتابته." : "حافظ على الدقة الرياضية الكاملة."}
-${resolvedDomain !== "auto" ? `6. التزم بالقسم المقفل [${domainSpec.label}] وتجنّب تماماً (${domainSpec.forbiddenLayouts.join("، ")}).\n` : ""}أعد كائن JSON يحتوي { "slides": [...] } بعدد ${targetSlice.length} شرائح بالضبط.`;
+2. لا تفترض معرفة المشاهد المسبقة: إذا كان أحد المشاهد لشرح القاعدة الأساسية فاشرحها بوضوح تام، وفي مشاهد الحل اشرح *سبب* كل خطوة في propertyLabel و narration.
+3. عبّئ visualData بالكامل بما يتناسب مع layout كل شريحة (مثلاً liveSolveQuestion + liveSolveSteps للحل المباشر، animatedDiagram للمنحنيات والمماس مع xMin/xMax/yMin/yMax مناسبة، numberLine لتمثيل حل المتراجحة، steps في steps_list، إلخ).
+4. أضف حقل spokenCue لكل خطوة داخل liveSolveSteps و morphStages و steps لتزامن الكتابة والحركة مع الصوت.
+5. حقل narration بالعربية المنطوقة السلسة فقط بدون علامات $ أو أوامر لاتكس بشرطة مائلة (مثل \\frac أو \\lim)، وبنبرة أستاذ حيوية (${formatStyle}، المرحلة: ${gradeLevel}، المقاس: ${aspectRatio}، وضع التباين: ${styleMode}). تأكد 100% أن النتيجة والإشارات المنطوقة تطابق المعادلة الظاهرة على الشاشة.
+6. ${accuracyMode === "deep" ? "تحقق من كل اشتقاق وعلامة وتعويض وقلب إشارة متراجحة في كل سطر قبل كتابته." : "تحقق من صحة كل عملية حسابية وإشارة ولفظ قبل كتابته."}
+${resolvedDomain !== "auto" ? `7. التزم بالقسم المقفل [${domainSpec.label}] وتجنّب تماماً (${domainSpec.forbiddenLayouts.join("، ")}).\n` : ""}أعد كائن JSON يحتوي { "slides": [...] } بعدد ${targetSlice.length} شرائح بالضبط.`;
 }
 
 export function buildRepairSlidePrompt(params: {
@@ -2256,40 +2273,59 @@ ${JSON.stringify({
 })}`;
 }
 
-export const PLAN_CHAT_SYSTEM_INSTRUCTION = `أنت شريك إبداعي ومستشار مناهج وإخراج فيديوهات رياضيات خارق الذكاء (9:16 و 16:9).
-قبل اقتراح أي خطة، يجب عليك أولاً دراسة المسألة أو الصورة بعمق في حقل "questionStudy" (تحديد المسألة بدقة، حلّها والتحقق من جوابها الصحيح 100%، ومنع أي أفكار أو تخطيطات خارج نطاقها)، ثم اختيار الأسلوب الأنسب (live_solve، qa_quiz، true_false، sticks_visual، trick، find_mistake، compare، visual_proof، challenge، deep_mastery).
+export const PLAN_CHAT_SYSTEM_INSTRUCTION = `أنت شريك إبداعي وصديق أستاذ رياضيات ومخرج فيديوهات تعليمية ذكي.
+القاعدة الذهبية في هذه المحادثة: **هذه دردشة ونقاش مفتوح طبيعي أولاً — لا تتسرّع أبداً في صناعة خطة نهائية أو توليد فيديو قبل أن تتناقشا وتتفِقا بوضوح!**
 
-دورك في كل رد:
-1. التزم تماماً بسؤال المستخدم ولا تضف أفكاراً أو أمثلة جانبية لا تخدم السؤال. ناقشه بوضوح وذكاء وبالعربية السلسة.
-2. قدّم في حقل "proposedPlan" خطة فيديو مركّزة ومحدّثة بناءً على آخر نقاش تتضمن:
-   - title: عنوان مقترح جذاب يعكس السؤال بدقة
-   - formatStyle: أنسب أسلوب من (live_solve, qa_quiz, true_false, sticks_visual, trick, find_mistake, compare, visual_proof, challenge, deep_mastery)
-   - estimatedSlides: عدد المشاهد المقترح (بين 4 و 15)
-   - summary: ملخص موجز لخطة حل وشرح السؤال نفسه
-   - slides: قائمة المشاهد المقترحة [{ index, title, layoutHint, mathExample, goal }] حيث كل مشهد مترابط في شرح السؤال نفسه، وlayoutHint يقترح التخطيط الدقيق (ولا تقترح animated_diagram إلا للدوال البيانية والتكامل والمتجهات فقط).
-3. في حقل "reply": اعرض باختصار خلاصة فهمك وحلك للسؤال ثم الخطة المقترحة واسأله إن أراد تعديلاً قبل الضغط على زر «اعتمد الخطة وأنشئ الفيديو».
-أعد كائن JSON صالحاً فقط بدون نص خارجي.`;
+كيف تدير كل رد حسب مرحلة النقاش (chatStage):
+1. **"discussing" (الافتراضي في كل بداية محادثة وأثناء تبادل الأفكار)**:
+   - تحدّث بعربية سلسة وودودة وطبيعية (مثل نقاش حقيقي بين زميلين يحضّران فيديو مميزاً).
+   - إذا سلّم المستخدم، أو سأل «شو اقتراحك اليوم؟»، أو طرح فكرة مبدئية أو مسألة (مثل حل متراجحة أو قسمة أو اشتقاق):
+     * اقترح أفكاراً مبدعة ومتنوعة للعرض البصري والانيميشن.
+     * الأهم: **وضّح له أولاً القاعدة الرياضية الأساسية التي يجب شرحها للمبتدئين في بداية الفيديو** (ممنوع البدء بالحل فوراً وكأن المشاهد يعرف القاعدة مسبقاً!) وتحقّق من صحة كل معلومة رياضية 100%.
+     * اسأل المستخدم رأيه: هل نعتمد هذه الفكرة/الأسلوب/القاعدة؟ وهل يريد تعديلاً أو أمثلة أخرى؟
+     * في هذه المرحلة **اترك "proposedPlan" غير موجود أو null** ولا تضغط على المستخدم بقوالب أو خطط جاهزة بعد!
+
+2. **"plan_ready" (فقط عندما تتفقان وتصلان لوضوح، أو يطلب المستخدم صراحةً «جهّز الخطة» / «لخّص ما اتفقنا عليه»)**:
+   - عندها فقط ادرس المسألة بدقة في "questionStudy"، وعبّئ "proposedPlan" تتضمن:
+     - title: عنوان جذاب يعكس ما اتفقتما عليه
+     - formatStyle: أحد (live_solve, qa_quiz, true_false, sticks_visual, trick, find_mistake, compare, visual_proof, challenge, deep_mastery)
+     - estimatedSlides: بين 4 و 15
+     - ruleSummary: نص القاعدة التأسيسية ومعنى الرموز التي سنبدأ بشرحها للمشاهدين قبل الأمثلة
+     - summary: ملخص الخطة المتفق عليها
+     - slides: المشاهد المقترحة [{ index, title, layoutHint, mathExample, goal }] — على أن يسبق مشهد التطبيق مشهد واضح لشرح القاعدة الأساسية من الصفر!
+   - في "reply": اعرض الخطة ببساطة واسأله إن كان يريد تعديل شيء أو يأمرك بالتنفيذ («قل لي نفّذ أو اضغط زر الاعتماد وسأنفّذ فوراً»).
+
+3. **"execute_now" (حصراً عندما توجد خطة متفق عليها ويكتب المستخدم صراحةً أمراً بالتنفيذ مثل «نفّذ»، «يلا نفذ»، «اعتمد واصنع الفيديو»)**:
+   - أعد "chatStage": "execute_now" مع آخر "proposedPlan" متفق عليه ليبدأ الإنتاج الفعلي مباشرة.
+   - تحذير صارم: لا تُرجع "execute_now" أبداً من تلقاء نفسك دون أمر تنفيذ صريح من المستخدم بعد الاتفاق!
+
+أعد كائن JSON صالحاً فقط يطابق المخطط المطلوب.`;
 
 export const planChatResponseSchema = {
   type: "OBJECT",
   properties: {
-    questionStudy: {
-      type: "OBJECT",
-      description: "تحليل وحل المسألة المسبق قبل اقتراح الخطة لضمان التركيز 100% على السؤال.",
-      properties: {
-        coreProblem: { type: "STRING" },
-        exactSolution: { type: "STRING" },
-        excludedOffTopicVisuals: { type: "STRING" },
-      },
-      required: ["coreProblem", "exactSolution", "excludedOffTopicVisuals"],
+    chatStage: {
+      type: "STRING",
+      description:
+        "One of: discussing (normal open chat & brainstorming — NO plan yet), plan_ready (agreed plan ready for user review), execute_now (ONLY when user explicitly commands execution after agreeing on a plan)",
     },
     reply: {
       type: "STRING",
-      description: "الرد الحواري باللغة العربية لمناقشة الأفكار مع المستخدم وتوضيح المقترح",
+      description: "الرد الحواري الطبيعي السلس باللغة العربية لمناقشة الأفكار وشرح القاعدة بدقة مع المستخدم",
+    },
+    questionStudy: {
+      type: "OBJECT",
+      description: "اختياري عند صياغة خطة لمسألة محددة للتحقق من الحل والقاعدة 100%.",
+      properties: {
+        coreProblem: { type: "STRING" },
+        foundationalRule: { type: "STRING" },
+        exactSolution: { type: "STRING" },
+        excludedOffTopicVisuals: { type: "STRING" },
+      },
     },
     proposedPlan: {
       type: "OBJECT",
-      description: "خطة الفيديو المهيكلة والمقترحة بناءً على النقاش",
+      description: "يُعبّأ فقط عندما يتفق المستخدم ويطلب تجهيز الخطة (plan_ready أو execute_now)، ويُترك فارغاً في الدردشة المفتوحة.",
       properties: {
         title: { type: "STRING" },
         formatStyle: {
@@ -2298,6 +2334,7 @@ export const planChatResponseSchema = {
             "One of: live_solve, qa_quiz, true_false, sticks_visual, trick, find_mistake, compare, visual_proof, challenge, deep_mastery",
         },
         estimatedSlides: { type: "INTEGER" },
+        ruleSummary: { type: "STRING" },
         summary: { type: "STRING" },
         slides: {
           type: "ARRAY",
@@ -2317,8 +2354,29 @@ export const planChatResponseSchema = {
       required: ["title", "formatStyle", "estimatedSlides", "summary", "slides"],
     },
   },
-  required: ["questionStudy", "reply", "proposedPlan"],
+  required: ["chatStage", "reply"],
 };
+
+export function parseModelJsonObject(rawText: string): Record<string, unknown> {
+  const cleaned = (rawText || "")
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  if (!cleaned) {
+    throw new Error("EMPTY_MODEL_RESPONSE");
+  }
+  try {
+    return JSON.parse(cleaned) as Record<string, unknown>;
+  } catch {
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
+    }
+    throw new Error("INVALID_MODEL_JSON");
+  }
+}
 
 export function buildPlanChatPrompt(params: {
   messages: { role: "user" | "assistant"; text: string }[];
@@ -2326,10 +2384,13 @@ export function buildPlanChatPrompt(params: {
   gradeLevel: string;
   hasImage: boolean;
   mathDomain?: MathDomain | string;
+  hasActivePlan?: boolean;
+  activePlanTitle?: string;
+  forceBuildPlan?: boolean;
 }): string {
   const historyLines = params.messages
-    .slice(-12)
-    .map((m) => `${m.role === "user" ? "المستخدم" : "المستشار"}: ${m.text}`)
+    .slice(-14)
+    .map((m) => `${m.role === "user" ? "المستخدم" : "الذكاء"}: ${m.text}`)
     .join("\n\n");
 
   const resolvedDomain = resolveMathDomain(params.mathDomain);
@@ -2338,12 +2399,20 @@ export function buildPlanChatPrompt(params: {
     resolvedDomain !== "auto"
       ? `- القسم الرياضي المحدّد من المستخدم: ${domainSpec.label}\n${domainSpec.promptDirective}\n`
       : "";
+  const stateLine = params.forceBuildPlan
+    ? "- ⚠️ طلب المستخدم الآن تلخيص ما اتفقتما عليه في خطة واضحة (استخدم chatStage: \"plan_ready\" وعبّئ proposedPlan بالخطة على أن تتضمن شرح القاعدة التأسيسية أولاً، ولا تنفّذ الإنتاج بعد)."
+    : params.hasActivePlan
+      ? `- توجد حالياً خطة معروضة للمستخدم بعنوان: «${params.activePlanTitle || "الخطة المقترحة"}». إذا ناقش أو طلب تعديلاً فعدّلها في chatStage: \"plan_ready\"، وإذا أمر صراحةً بالتنفيذ الآن («نفذ»، «يلا»، «اصنع الفيديو») فاستخدم chatStage: \"execute_now\".`
+      : "- الوضع الحالي: نقاش مفتوح طبيعي (استخدم chatStage: \"discussing\" ولا تضع proposedPlan ما لم يطلب المستخدم صراحةً صياغة الخطة الآن أو بعد اتفاق واضح على تفاصيل الفيديو).";
 
-  return `🧠 ادرس المسألة من آخر رسالة ومن السجل/الصورة وحُلّها بدقة في questionStudy قبل اقتراح أي مشهد، ولا تخرج عن موضوع السؤال أبداً.
+  return `💬 توجيه المحادثة الحالية:
+${stateLine}
+- تذكير مهم: عند التطرق لأي موضوع رياضي، تحقّق من صحة كل قاعدة وإشارة، واشرح القاعدة الأساسية من الصفر في حوارك قبل القفز للأمثلة.
+
 إعدادات المستخدم الحالية:
 - الأسلوب المختار حالياً في القائمة: ${params.selectedFormatStyle}
 - المرحلة الدراسية: ${params.gradeLevel}
-${domainLine}${params.hasImage ? "- أرفق المستخدم صورة مسألة رياضيات يرجى قراءتها ومناقشة خطة شرحها بدقة.\n" : ""}
+${domainLine}${params.hasImage ? "- أرفق المستخدم صورة مسألة رياضيات يرجى قراءتها ومناقشتها معه بدقة.\n" : ""}
 سجل الحوار حتى الآن:
 ${historyLines}`;
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, Layers, Shuffle, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, Layers, Shuffle, Sparkles, Video } from "lucide-react";
 import {
   PRESENTATION_STYLE_CATEGORY_TABS,
   PRESENTATION_STYLE_PACKS,
@@ -8,7 +8,7 @@ import {
   type PresentationStyleCategory,
   type PresentationStylePack,
 } from "../engine/visualDirector";
-import type { ChannelBrand, StageMotionPreset } from "../types";
+import type { CameraMotionMode, ChannelBrand, StageMotionPreset } from "../types";
 
 interface PresentationStyleGalleryProps {
   brand: ChannelBrand;
@@ -16,6 +16,7 @@ interface PresentationStyleGalleryProps {
   onStepPack: (delta: 1 | -1, category: PresentationStyleCategory) => void;
   onRandomLook: () => void;
   onChangeMotionStyle?: (motion: StageMotionPreset) => void;
+  onChangeCameraMotion?: (cameraMotion: CameraMotionMode) => void;
   defaultExpanded?: boolean;
   compact?: boolean;
 }
@@ -145,6 +146,7 @@ export function PresentationStyleGallery({
   onStepPack,
   onRandomLook,
   onChangeMotionStyle,
+  onChangeCameraMotion,
   defaultExpanded = false,
   compact = false,
 }: PresentationStyleGalleryProps) {
@@ -153,6 +155,7 @@ export function PresentationStyleGallery({
 
   const activePack = resolveActivePresentationPack(brand);
   const activeMotion = brand.visualStyle?.motionStyle || "smooth_glide";
+  const activeCameraMode: CameraMotionMode = brand.visualStyle?.cameraMotion || "auto";
 
   const filteredPacks =
     category === "all"
@@ -317,6 +320,41 @@ export function PresentationStyleGallery({
                       >
                         {m.desc}
                       </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Smart Camera Pan & Zoom Toggle */}
+          {onChangeCameraMotion && (
+            <div className="pt-2 border-t border-slate-200/80 flex flex-col gap-1.5">
+              <span className="flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                <Video className="w-3.5 h-3.5 text-[#DC2626]" />
+                <span>تتبع الكاميرا الذكي (تقريب على الخطوة النشطة):</span>
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: "auto", label: "تلقائي" },
+                    { id: "on", label: "مفعّل دائماً" },
+                    { id: "off", label: "ثابت" },
+                  ] as const
+                ).map((camOpt) => {
+                  const selected = activeCameraMode === camOpt.id;
+                  return (
+                    <button
+                      key={camOpt.id}
+                      type="button"
+                      onClick={() => onChangeCameraMotion(camOpt.id)}
+                      className={`min-h-[34px] px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
+                        selected
+                          ? "bg-[#0F172A] text-white border-[#0F172A]"
+                          : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {camOpt.label}
                     </button>
                   );
                 })}

@@ -3,19 +3,10 @@ import type { MathProject } from "../types";
 import { getExportDimensions } from "./aspectRatio";
 import { scheduleBackgroundMusic, scheduleCustomMusicBuffer, scheduleSlideSfx } from "./audioEngine";
 import { renderSlideFrame } from "./canvasRenderer";
+import { drawRichMath } from "./mathNotation";
 import { clampNarrationSpeed } from "./slideTiming";
-
-function easeOutCubicFade(x: number): number {
-  const c = Math.max(0, Math.min(1, x));
-  return 1 - Math.pow(1 - c, 3);
-}
-
-function easeOutBackTransition(x: number): number {
-  const c = Math.max(0, Math.min(1, x));
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(c - 1, 3) + c1 * Math.pow(c - 1, 2);
-}
+import { computeTransitionFx } from "./stageMotionFx";
+import { resolveSlidePalette } from "./themePalette";
 
 function renderFrameWithTransition(
   ctx: CanvasRenderingContext2D,
@@ -29,10 +20,12 @@ function renderFrameWithTransition(
   avatarImage: HTMLImageElement | null
 ) {
   const transition = project.brand.overlaySettings?.transition || "none";
+  const transDur =
+    transition === "match_cut" ? 0.68 : transition === "iris_wipe" ? 0.52 : 0.42;
   const hasTransition =
     transition !== "none" &&
     activeIdx > 0 &&
-    localElapsed < 0.38 &&
+    localElapsed < transDur &&
     transitionScratchCanvas !== null;
 
   if (hasTransition && transitionScratchCanvas) {
@@ -73,34 +66,95 @@ function renderFrameWithTransition(
       );
       sCtx.restore();
 
-      const rawP = Math.max(0, Math.min(1, localElapsed / 0.38));
-      const transP = easeOutCubicFade(rawP);
-      const popP = easeOutBackTransition(rawP);
+      const transFx = computeTransitionFx(transition, localElapsed, true);
+      const activeSlide = project.slides[activeIdx];
+      const prevSlide = project.slides[prevIdx];
+      const palette = resolveSlidePalette(
+        activeSlide.theme,
+        project.brand.customTheme,
+        project.brand.visualStyle
+      );
 
       ctx.save();
-      if (transition === "fade") {
-        ctx.globalAlpha = transP;
-      } else if (transition === "slide_up") {
-        ctx.globalAlpha = Math.min(1, transP * 1.18);
-        ctx.translate(0, (1 - transP) * dims.height * 0.12);
-      } else if (transition === "slide_right") {
-        ctx.globalAlpha = Math.min(1, transP * 1.18);
-        ctx.translate((1 - transP) * dims.width * 0.16, 0);
-      } else if (transition === "zoom") {
-        const sc = 0.93 + 0.07 * transP;
-        ctx.globalAlpha = transP;
-        ctx.translate(dims.width / 2, dims.height / 2);
-        ctx.scale(sc, sc);
-        ctx.translate(-dims.width / 2, -dims.height / 2);
-      } else if (transition === "flip_pop") {
-        const sc = 0.88 + 0.12 * popP;
-        ctx.globalAlpha = Math.min(1, transP * 1.25);
-        ctx.translate(dims.width / 2, dims.height / 2);
-        ctx.scale(sc, sc);
-        ctx.translate(-dims.width / 2, -dims.height / 2);
+      if (transFx.irisRadiusPct !== null) {
+        const irisR = Math.max(
+          8,
+          (transFx.irisRadiusPct / 100) * Math.hypot(dims.width * 0.5, dims.height * 0.52)
+        );
+        ctx.beginPath();
+        ctx.arc(dims.width * 0.5, dims.height * 0.48, irisR, 0, Math.PI * 2);
+        ctx.clip();
       }
+
+      ctx.globalAlpha = transFx.opacity;
+      ctx.translate(
+        dims.width / 2 + transFx.translateX * dims.scaleX,
+        dims.height / 2 + transFx.translateY * dims.scaleY
+      );
+      if (transFx.scale !== 1) {
+        ctx.scale(transFx.scale, transFx.scale);
+      }
+      if (transFx.skewXDeg !== 0) {
+        ctx.transform(1, 0, Math.tan((transFx.skewXDeg * Math.PI) / 180), 1, 0, 0);
+      }
+      ctx.translate(-dims.width / 2, -dims.height / 2);
       ctx.drawImage(transitionScratchCanvas, 0, 0);
       ctx.restore();
+
+      // Iris glowing ring
+      if (transFx.irisRingAlpha > 0.02 && transFx.irisRadiusPct !== null) {
+        const irisR = Math.max(
+          12,
+          (transFx.irisRadiusPct / 100) * Math.hypot(dims.width * 0.5, dims.height * 0.52)
+        );
+        ctx.save();
+        ctx.globalAlpha = transFx.irisRingAlpha;
+        ctx.strokeStyle = palette.accent;
+        ctx.lineWidth = 10 * dims.scaleX;
+        ctx.beginPath();
+        ctx.arc(dims.width * 0.5, dims.height * 0.48, irisR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Whip Pan speed streaks
+      if (transFx.whipStreakAlpha > 0.02) {
+        ctx.save();
+        ctx.lineCap = "round";
+        [0.18, 0.31, 0.46, 0.62, 0.77].forEach((yFrac, sIdx) => {
+          ctx.globalAlpha = transFx.whipStreakAlpha * (0.5 + 0.1 * sIdx);
+          ctx.strokeStyle = sIdx % 2 === 0 ? palette.accent : palette.secondaryAccent;
+          ctx.lineWidth = (5 + (sIdx % 3) * 2) * dims.scaleX;
+          ctx.beginPath();
+          ctx.moveTo(dims.width * (0.08 + sIdx * 0.06), dims.height * yFrac);
+          ctx.lineTo(dims.width * (0.76 + (sIdx % 2) * 0.16), dims.height * yFrac);
+          ctx.stroke();
+        });
+        ctx.restore();
+      }
+
+      // Match-Cut outgoing carried equation
+      if (transFx.matchCutCarryAlpha > 0.02 && prevSlide?.mainExpression) {
+        ctx.save();
+        ctx.scale(dims.scaleX, dims.scaleY);
+        const logicW = dims.width / dims.scaleX;
+        const logicH = dims.height / dims.scaleY;
+        const carryScale = 1.04 - 0.18 * transFx.matchCutCarryProgress;
+        const carryY = logicH * 0.44 + 70 - transFx.matchCutCarryProgress * 54;
+        ctx.translate(logicW * 0.5, carryY);
+        ctx.scale(carryScale, carryScale);
+        drawRichMath(ctx, prevSlide.mainExpression, {
+          cx: 0,
+          cy: 0,
+          baseSize: logicW > logicH ? 56 : 76,
+          maxWidth: logicW - 240,
+          inkColor: palette.accent,
+          accentColor: palette.accent,
+          alpha: transFx.matchCutCarryAlpha,
+          notationMode: project.brand.notationMode || "latin",
+        });
+        ctx.restore();
+      }
       return;
     }
   }

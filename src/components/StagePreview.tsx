@@ -36,6 +36,7 @@ import {
 import type {
   AudioSettings,
   BackgroundPattern,
+  CameraMotionMode,
   CaptionHighlightStyle,
   CardStylePreset,
   ChannelBrand,
@@ -997,6 +998,14 @@ export function StagePreview({
                 },
               })
             }
+            onChangeCameraMotion={(cameraMotion: CameraMotionMode) =>
+              onUpdateBrand({
+                visualStyle: {
+                  ...brand.visualStyle,
+                  cameraMotion,
+                },
+              })
+            }
           />
         </div>
       )}
@@ -1315,6 +1324,56 @@ export function StagePreview({
                             {m.label}
                           </option>
                         ))}
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-semibold text-slate-500">الكاميرا الذكية</span>
+                      <select
+                        value={brand.visualStyle?.cameraMotion || "auto"}
+                        onChange={(e) =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...brand.visualStyle,
+                              cameraMotion: e.target.value as CameraMotionMode,
+                            },
+                          })
+                        }
+                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                      >
+                        <option value="auto">تلقائي حسب الأسلوب</option>
+                        <option value="on">تتبع وتقريب نشط</option>
+                        <option value="off">ثابت بدون تقريب</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-semibold text-slate-500">مطياف الصوت</span>
+                      <select
+                        value={
+                          brand.visualStyle?.audioVisualizer === true
+                            ? "on"
+                            : brand.visualStyle?.audioVisualizer === false
+                            ? "off"
+                            : "auto"
+                        }
+                        onChange={(e) => {
+                          const nextVal =
+                            e.target.value === "on"
+                              ? true
+                              : e.target.value === "off"
+                              ? false
+                              : undefined;
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...brand.visualStyle,
+                              audioVisualizer: nextVal,
+                            },
+                          });
+                        }}
+                        className="min-h-[30px] px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold"
+                      >
+                        <option value="auto">تلقائي حسب الأسلوب</option>
+                        <option value="on">مفعّل دائماً</option>
+                        <option value="off">إيقاف</option>
                       </select>
                     </label>
                     <label className="flex flex-col gap-0.5">

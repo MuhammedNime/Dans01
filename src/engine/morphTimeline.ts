@@ -58,6 +58,10 @@ export interface MorphFrameState {
   flyScale: number;
   flyOpacity: number;
   landRingP: number;
+  relationSymbol: string;
+  relationFlipped: boolean;
+  midFlipStrength: number;
+  trailPoints: { x: number; y: number; alpha: number; radius: number }[];
 }
 
 function clamp01(v: number): number {
@@ -192,9 +196,10 @@ export function autoDetectMorphDiff(
     };
   }
 
-  // Pattern 2: Term crossing "=" with opposite sign (+A <-> -A)
-  const fromParts = fromClean.split("=");
-  const toParts = toClean.split("=");
+  // Pattern 2: Term crossing "=", "<", ">", "≤", "≥" with opposite sign (+A <-> -A)
+  const relSplitRe = /(?:<=|>=|\\le|\\ge|\\neq|[=<>≤≥≠])/;
+  const fromParts = fromClean.split(relSplitRe);
+  const toParts = toClean.split(relSplitRe);
   if (fromParts.length === 2 && toParts.length === 2) {
     const extractSignedTerms = (side: string) =>
       side.replace(/\s+/g, "").match(/[+-]?[^+-]+/g) || [];
@@ -484,6 +489,48 @@ export function computeMorphFrame(
       ? fromStage.note || toStage.note || slide.badgeText || ""
       : (transIdx === N - 2 ? toStage.note : fromStage.note) || toStage.note || slide.badgeText || "";
 
+  const relMatchFrom = fromStage.expr.match(/(<=|>=|\\le|\\ge|\\neq|[=<>≤≥≠])/);
+  const relMatchTo = toStage.expr.match(/(<=|>=|\\le|\\ge|\\neq|[=<>≤≥≠])/);
+  const normRel = (r?: string) => {
+    if (!r) return "=";
+    if (r === "<=" || r === "\\le") return "≤";
+    if (r === ">=" || r === "\\ge") return "≥";
+    if (r === "\\neq") return "≠";
+    return r;
+  };
+  const relA = normRel(relMatchFrom?.[1]);
+  const relB = normRel(relMatchTo?.[1] || relMatchFrom?.[1]);
+  const relationSymbol = relB;
+  const relationFlipped =
+    (relA === "<" && relB === ">") ||
+    (relA === ">" && relB === "<") ||
+    (relA === "≤" && relB === "≥") ||
+    (relA === "≥" && relB === "≤");
+
+  // Mid-air pulse/flip strength peaks sharply around flightT = 0.5 when term flips sign or operator
+  const isFlipTransition =
+    motionType === "flip_sign" || motionType === "cross_equals" || relationFlipped;
+  const midFlipStrength =
+    showFlight && isFlipTransition
+      ? Math.exp(-Math.pow((flightT - 0.5) / 0.17, 2))
+      : 0;
+
+  // Glowing comet trail particles trailing behind the flying Bezier coordinate
+  const trailPoints: { x: number; y: number; alpha: number; radius: number }[] = [];
+  if (showFlight && flyOpacity > 0.05) {
+    for (let k = 1; k <= 5; k++) {
+      const tt = Math.max(0, flightT - k * 0.048);
+      if (tt <= 0.01 && flightT < 0.06) continue;
+      const tInv = 1 - tt;
+      trailPoints.push({
+        x: tInv * tInv * startX + 2 * tInv * tt * ctrlX + tt * tt * endX,
+        y: tInv * tInv * startY + 2 * tInv * tt * ctrlY + tt * tt * endY,
+        alpha: flyOpacity * (1 - k * 0.16) * 0.65,
+        radius: Math.max(4, 13 - k * 1.8),
+      });
+    }
+  }
+
   return {
     stages,
     rows,
@@ -514,5 +561,9 @@ export function computeMorphFrame(
     flyScale,
     flyOpacity,
     landRingP,
+    relationSymbol,
+    relationFlipped,
+    midFlipStrength,
+    trailPoints,
   };
 }

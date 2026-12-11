@@ -23,6 +23,7 @@ import {
   normalizeSlidePayload,
   normalizeVisualDirection,
   parseApiKeyList,
+  parseModelJsonObject,
   PLAN_CHAT_SYSTEM_INSTRUCTION,
   planChatResponseSchema,
   type PlannedSlideOutline,
@@ -37,7 +38,7 @@ import {
   inferMathDomainFromTopic,
   resolveMathDomain,
 } from "./src/engine/mathDomains.ts";
-import type { MathSlide, QuestionAnalysisSummary, QuotaCategoryId, QuotaRole } from "./src/types.ts";
+import type { MathSlide, PlanChatStage, QuestionAnalysisSummary, QuotaCategoryId, QuotaRole } from "./src/types.ts";
 import { quotaTracker } from "./serverQuota.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -457,9 +458,8 @@ async function startServer() {
                 throw schemaErr;
               }
             }
-            const rawText = (response.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-            if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-            const parsed = JSON.parse(rawText) as Record<string, unknown>;
+            const rawText = response.text ?? "";
+            const parsed = parseModelJsonObject(rawText);
             quotaTracker.recordSuccess({
               category: callParams.callCategory,
               role: callParams.callRole,
@@ -486,10 +486,11 @@ async function startServer() {
         callRole?: KeyRole;
         callCategory?: QuotaCategoryId;
         itemCountHint?: number;
+        preferMedium?: boolean;
       }): Promise<Record<string, unknown>> => {
         const callRole = callParams.callRole ?? role;
         const callCategory = callParams.callCategory ?? lessonCategory;
-        const firstThinking = isDeep ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
+        const firstThinking = isDeep || callParams.preferMedium ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
         try {
           return await runStructuredJsonCall({
             ...callParams,
@@ -554,6 +555,9 @@ async function startServer() {
         return {
           coreQuestion,
           mathDomain: String(r.mathDomain || "").trim(),
+          ...(typeof r.foundationalRule === "string" && r.foundationalRule.trim()
+            ? { foundationalRule: r.foundationalRule.trim() }
+            : {}),
           solvedStepsCheck: String(r.solvedStepsCheck || "").trim(),
           exactFinalAnswer,
           ...(typeof r.strictScopeRule === "string" && r.strictScopeRule.trim()
@@ -588,8 +592,9 @@ async function startServer() {
             promptText: architectPrompt,
             schema: lessonArchitectSchema as Record<string, unknown>,
             withImage: hasImage,
-            primaryTimeoutMs: hasImage ? 48000 : 42000,
+            primaryTimeoutMs: hasImage ? 52000 : 46000,
             itemCountHint: 1,
+            preferMedium: true,
           });
 
           const planned = Array.isArray(arch.plannedSlides)
@@ -958,6 +963,10 @@ async function startServer() {
       );
       const gradeLevel =
         typeof req.body?.gradeLevel === "string" ? req.body.gradeLevel : "general";
+      const hasActivePlan = Boolean(req.body?.hasActivePlan);
+      const activePlanTitle =
+        typeof req.body?.activePlanTitle === "string" ? req.body.activePlanTitle.trim() : "";
+      const forceBuildPlan = Boolean(req.body?.forceBuildPlan);
       const role: KeyRole = hasImage ? "vision" : "ai";
 
       if (getServerKeys(role).length === 0) {
@@ -972,6 +981,9 @@ async function startServer() {
         gradeLevel,
         hasImage,
         mathDomain,
+        hasActivePlan,
+        activePlanTitle,
+        forceBuildPlan,
       });
 
       const contentsPayload = hasImage
@@ -1029,9 +1041,7 @@ async function startServer() {
               throw schemaErr;
             }
           }
-          const rawText = (response.text ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-          if (!rawText) throw new Error("EMPTY_MODEL_RESPONSE");
-          const parsedObj = JSON.parse(rawText) as Record<string, unknown>;
+          const parsedObj = parseModelJsonObject(response.text ?? "");
           quotaTracker.recordSuccess({
             category: chatCategory,
             role,
@@ -1046,20 +1056,32 @@ async function startServer() {
 
       let parsed: Record<string, unknown>;
       try {
-        parsed = await invokePlanChat("gemini-4-hydrogen", ThinkingLevel.LOW, 16000);
+        parsed = await invokePlanChat("gemini-4-hydrogen", ThinkingLevel.MEDIUM, 22000);
       } catch (primaryErr) {
         const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-        const canFallback = isTransientErrorText(msg) || msg.includes("EMPTY_MODEL_RESPONSE");
+        const canFallback =
+          isTransientErrorText(msg) ||
+          msg.includes("EMPTY_MODEL_RESPONSE") ||
+          msg.includes("INVALID_MODEL_JSON");
         if (!canFallback) throw primaryErr;
         parsed = await callWithRetry(
-          () => invokePlanChat("gemini-3.5-flash-lite", null, 18000),
+          () => invokePlanChat("gemini-3.5-flash-lite", null, 20000),
           2,
           750
         );
       }
 
+      const rawStage = String(parsed.chatStage || "").trim();
+      const chatStage: PlanChatStage =
+        rawStage === "execute_now"
+          ? "execute_now"
+          : rawStage === "plan_ready" || parsed.proposedPlan
+            ? "plan_ready"
+            : "discussing";
+
       return res.json({
-        reply: String(parsed.reply || "إليك مقترح الخطة بناءً على نقاشنا:"),
+        chatStage,
+        reply: String(parsed.reply || "أهلاً بك! لنناقش فكرة الفيديو والقاعدة الأساسية أولاً:"),
         proposedPlan: parsed.proposedPlan || null,
       });
     } catch (err) {

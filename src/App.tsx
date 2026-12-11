@@ -102,6 +102,7 @@ import { decodeWavDuration, exportProjectVideo } from "./engine/videoExporter";
 import { EXTRA_PRESETS, FORMAT_STYLE_OPTIONS, INITIAL_PROJECT, PRESET_TOPICS } from "./presets";
 import type {
   AudioSettings,
+  CameraMotionMode,
   CaptionHighlightStyle,
   CaptionPosition,
   ChannelBrand,
@@ -1274,17 +1275,20 @@ export default function App() {
     }
   };
 
-  const handleSendPlanMessage = async (overrideText?: string) => {
+  const handleSendPlanMessage = async (
+    overrideText?: string,
+    options?: { forceBuildPlan?: boolean }
+  ) => {
     const trimmed = (overrideText ?? planInput).trim();
     if (!trimmed && !problemImage?.base64) {
-      setErrorMsg("اكتب فكرتك أو سؤالك لمناقشة الخطة مع الذكاء.");
+      setErrorMsg("اكتب فكرتك أو رسالتك لبدء المحادثة مع الذكاء.");
       return;
     }
 
     const userMsg: PlanChatMessage = {
       id: `pm-u-${Date.now()}`,
       role: "user",
-      text: trimmed || "اقترح لي أفضل فكرة وخطة لشرح المسألة الظاهرة في الصورة.",
+      text: trimmed || "اقترح لي فكرة جميلة وطريقة واضحة لشرح المسألة الظاهرة في الصورة من الصفر.",
     };
     const nextHistory = [...planMessages, userMsg];
     setPlanMessages(nextHistory);
@@ -1293,13 +1297,20 @@ export default function App() {
     setIsPlanningChat(true);
 
     try {
-      let resPayload: { reply: string; proposedPlan: VideoPlanProposal | null };
+      let resPayload: {
+        chatStage: "discussing" | "plan_ready" | "execute_now";
+        reply: string;
+        proposedPlan: VideoPlanProposal | null;
+      };
       if (isStandaloneClientAiMode()) {
         resPayload = await planLessonChatDirect({
           messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
           formatStyle,
           gradeLevel,
           mathDomain,
+          hasActivePlan: Boolean(activeProposedPlan),
+          activePlanTitle: activeProposedPlan?.title,
+          forceBuildPlan: Boolean(options?.forceBuildPlan),
           ...(problemImage?.base64
             ? { imageBase64: problemImage.base64, imageMimeType: problemImage.mimeType }
             : {}),
@@ -1310,6 +1321,9 @@ export default function App() {
           formatStyle,
           gradeLevel,
           mathDomain,
+          hasActivePlan: Boolean(activeProposedPlan),
+          activePlanTitle: activeProposedPlan?.title,
+          forceBuildPlan: Boolean(options?.forceBuildPlan),
           ...(problemImage?.base64
             ? { imageBase64: problemImage.base64, imageMimeType: problemImage.mimeType }
             : {}),
@@ -1351,7 +1365,7 @@ export default function App() {
             lastErrText =
               "خوادم الذكاء الاصطناعي تشهد ضغطاً مؤقتاً الآن. انتظر ثوانٍ واضغط إرسال مجدداً.";
           } else {
-            lastErrText = `تعذّرت مناقشة الخطة (رمز ${res.status || "شبكة"}). حاول مجدداً.`;
+            lastErrText = `تعذّرت استجابة المحادثة (رمز ${res.status || "شبكة"}). حاول مجدداً.`;
           }
           break;
         }
@@ -1359,28 +1373,47 @@ export default function App() {
         if (!data) {
           throw new Error(
             lastErrText ||
-              `تعذّرت استجابة خدمة تخطيط الفيديو (${lastStatus || "خطأ اتصال"}).`
+              `تعذّرت استجابة خدمة المحادثة (${lastStatus || "خطأ اتصال"}).`
           );
         }
 
+        const rawStage = String(data.chatStage || "").trim();
         resPayload = {
+          chatStage:
+            rawStage === "execute_now"
+              ? "execute_now"
+              : rawStage === "plan_ready" || data.proposedPlan
+                ? "plan_ready"
+                : "discussing",
           reply: String(data.reply || ""),
           proposedPlan: (data.proposedPlan as VideoPlanProposal | undefined) || null,
         };
       }
 
+      const effectivePlan =
+        resPayload.chatStage === "discussing" && !options?.forceBuildPlan
+          ? null
+          : resPayload.proposedPlan;
+
       const assistantMsg: PlanChatMessage = {
         id: `pm-a-${Date.now()}`,
         role: "assistant",
-        text: resPayload.reply || "إليك الخطة المقترحة بناءً على طلبك:",
-        plan: resPayload.proposedPlan,
+        text: resPayload.reply || "أهلاً بك! أخبرني بما يناسبك لنكمّل النقاش.",
+        stage: resPayload.chatStage,
+        plan: effectivePlan,
       };
       setPlanMessages((prev) => [...prev, assistantMsg]);
-      if (resPayload.proposedPlan) {
-        setActiveProposedPlan(resPayload.proposedPlan);
+
+      const planToExecute = effectivePlan || activeProposedPlan;
+      if (effectivePlan) {
+        setActiveProposedPlan(effectivePlan);
+      }
+
+      if (resPayload.chatStage === "execute_now" && planToExecute && !options?.forceBuildPlan) {
+        await handleApproveAndGeneratePlan(planToExecute);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "حدث خطأ أثناء مناقشة الخطة.");
+      setErrorMsg(err instanceof Error ? err.message : "حدث خطأ أثناء المحادثة مع الذكاء.");
     } finally {
       setIsPlanningChat(false);
       void refreshQuotaStatus();
@@ -1402,6 +1435,9 @@ export default function App() {
     const planLines = [
       `العنوان المتفق عليه: ${plan.title}`,
       `أسلوب الفيديو: ${chosenFormat}`,
+      ...(plan.ruleSummary
+        ? [`القاعدة التأسيسية الواجب شرحها أولاً للمبتدئين: ${plan.ruleSummary}`]
+        : []),
       `الملخص: ${plan.summary}`,
       ...(Array.isArray(plan.slides)
         ? plan.slides.map(
@@ -2572,7 +2608,7 @@ export default function App() {
                     }`}
                   >
                     <MessageSquare className="w-3.5 h-3.5 text-[#0284C7]" />
-                    <span>مناقشة وبناء الخطة مع الذكاء</span>
+                    <span>محادثة مفتوحة ونقاش مع الذكاء</span>
                   </button>
                 </div>
 
@@ -2625,11 +2661,20 @@ export default function App() {
                     {/* Starter Prompt Ideas */}
                     {planMessages.length === 0 && (
                       <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col gap-2.5">
-                        <span className="text-xs font-bold text-slate-800">
-                          ناقش فكرتك ضمن ({getMathDomainSpec(mathDomain).badge}) قبل التوليد — ثم اعتمد الخطة:
-                        </span>
+                        <div className="flex flex-col gap-0.5">
+                          <span className="text-xs font-bold text-slate-800">
+                            محادثة مفتوحة ضمن ({getMathDomainSpec(mathDomain).badge})
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            ناقش الذكاء بحرية حتى تتفقا على القاعدة وطريقة العرض — لن يبدأ بصناعة الفيديو إلا عندما تتفق معه وتقول له «نفّذ» أو تضغط زر الاعتماد.
+                          </span>
+                        </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {getMathDomainSpec(mathDomain).starterIdeas.map((starter) => (
+                          {[
+                            "شو اقتراحك اليوم لفيديو جديد بعرض وموشن مميز؟",
+                            "بدي نشرح قاعدة من الصفر للمبتدئين قبل حل أي مثال",
+                            ...getMathDomainSpec(mathDomain).starterIdeas,
+                          ].map((starter) => (
                             <button
                               key={starter}
                               type="button"
@@ -2646,7 +2691,7 @@ export default function App() {
 
                     {/* Conversation Transcript */}
                     {planMessages.length > 0 && (
-                      <div className="max-h-[320px] overflow-y-auto flex flex-col gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="max-h-[340px] overflow-y-auto flex flex-col gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
                         {planMessages.map((msg) => (
                           <div
                             key={msg.id}
@@ -2666,7 +2711,7 @@ export default function App() {
                         {isPlanningChat && (
                           <div className="flex justify-end">
                             <div className="rounded-xl px-3.5 py-2 bg-white border border-slate-200 text-xs text-slate-500">
-                              جارٍ التفكير وصياغة الخطة...
+                              جارٍ قراءة رسالتك والرد عليك...
                             </div>
                           </div>
                         )}
@@ -2699,17 +2744,32 @@ export default function App() {
                           </select>
                         </div>
                         {planMessages.length > 0 && (
-                          <button
-                            type="button"
-                            disabled={isPlanningChat || isGeneratingLesson}
-                            onClick={() => {
-                              setPlanMessages([]);
-                              setActiveProposedPlan(null);
-                            }}
-                            className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-red-600 hover:bg-red-50"
-                          >
-                            بدء نقاش جديد
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isPlanningChat || isGeneratingLesson}
+                              onClick={() =>
+                                handleSendPlanMessage(
+                                  "ممتاز، لخّص الآن ما اتفقنا عليه في خطة واضحة تبدأ بشرح القاعدة الأساسية قبل التنفيذ.",
+                                  { forceBuildPlan: true }
+                                )
+                              }
+                              className="min-h-[32px] px-3 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                            >
+                              صياغة خطة مما اتفقنا عليه
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isPlanningChat || isGeneratingLesson}
+                              onClick={() => {
+                                setPlanMessages([]);
+                                setActiveProposedPlan(null);
+                              }}
+                              className="min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-red-600 hover:bg-red-50"
+                            >
+                              بدء نقاش جديد
+                            </button>
+                          </div>
                         )}
                       </div>
 
@@ -2746,7 +2806,7 @@ export default function App() {
                               handleSendPlanMessage();
                             }
                           }}
-                          placeholder="اكتب فكرتك، مثلاً: نريد فيديو صح أم خطأ عن جمع الكسور، أو اجعل المثال أصعب..."
+                          placeholder="احكِ مع الذكاء بشكل طبيعي... مثلاً: شو رأيك نشرح قاعدة المتراجحات من الصفر؟ وإذا اتفقنا اكتب له: نفّذ"
                           className="flex-1 min-w-0 px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
                         />
                         <button
@@ -2767,7 +2827,7 @@ export default function App() {
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="flex flex-col gap-0.5">
                             <span className="text-[11px] font-bold text-emerald-700">
-                              خطة الفيديو المقترحة ({activeProposedPlan.estimatedSlides} مشاهد ·{" "}
+                              الخطة المتفق عليها ({activeProposedPlan.estimatedSlides} مشاهد ·{" "}
                               {FORMAT_STYLE_OPTIONS.find((f) => f.value === activeProposedPlan.formatStyle)
                                 ?.label || activeProposedPlan.formatStyle}
                               )
@@ -2786,10 +2846,17 @@ export default function App() {
                             <span>
                               {isGeneratingLesson
                                 ? "جارٍ إنتاج الفيديو من الخطة..."
-                                : "اعتمد الخطة وأنشئ الفيديو الآن"}
+                                : "نفّذ الخطة واصنع الفيديو الآن"}
                             </span>
                           </button>
                         </div>
+
+                        {activeProposedPlan.ruleSummary && (
+                          <div className="rounded-xl bg-white border border-emerald-200 px-3 py-2 text-xs text-slate-800 leading-relaxed">
+                            <span className="font-bold text-emerald-800">القاعدة التي سنشرحها أولاً: </span>
+                            {activeProposedPlan.ruleSummary}
+                          </div>
+                        )}
 
                         <p className="text-xs text-slate-700 leading-relaxed">
                           {activeProposedPlan.summary}
@@ -3068,6 +3135,14 @@ export default function App() {
                             ...project.brand.visualStyle,
                             presentationPackId: undefined,
                             motionStyle,
+                          },
+                        });
+                      }}
+                      onChangeCameraMotion={(cameraMotion: CameraMotionMode) => {
+                        handleUpdateBrand({
+                          visualStyle: {
+                            ...project.brand.visualStyle,
+                            cameraMotion,
                           },
                         });
                       }}

@@ -320,9 +320,19 @@ export interface DiagramBoardBox {
   h: number;
 }
 
+export interface RiemannBarFrame {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  alpha: number;
+}
+
 export interface ComputedCurveFrame {
   segments: { x: number; y: number }[][];
   areaPolygon?: { x: number; y: number }[];
+  riemannBars?: RiemannBarFrame[];
+  riemannCount?: number;
   color: DiagramColorRole;
   label?: string;
   labelPos?: { x: number; y: number };
@@ -417,7 +427,8 @@ function sanitizeBound(raw: unknown, fallback: number): number {
 export function computeAnimatedDiagramFrame(
   rawData: AnimatedDiagramData | undefined,
   progress: number,
-  board: DiagramBoardBox
+  board: DiagramBoardBox,
+  options?: { riemannEnabled?: boolean }
 ): ComputedDiagramFrame {
   const data = rawData || ANIMATED_DIAGRAM_PRESETS[0].data;
   const xMin = sanitizeBound(data.xMin, -5);
@@ -516,8 +527,10 @@ export function computeAnimatedDiagramFrame(
     }
     if (currentSeg.length >= 2) segments.push(currentSeg);
 
-    // Optional shaded area under curve (or between two curves via areaToExpr)
+    // Optional shaded area under curve (or between two curves via areaToExpr) + progressive Riemann rectangles
     let areaPolygon: { x: number; y: number }[] | undefined;
+    let riemannBars: RiemannBarFrame[] | undefined;
+    let riemannCount: number | undefined;
     if (fn.fillUnderCurve && drawP > 0.04) {
       const aFromRaw = sanitizeBound(fn.areaFromX, xMin + spanX * 0.25);
       const aToRaw = sanitizeBound(fn.areaToX, xMax - spanX * 0.25);
@@ -565,6 +578,61 @@ export function computeAnimatedDiagramFrame(
           if (pts.length >= 4) {
             areaPolygon = pts;
           }
+        }
+
+        // Progressive Riemann approximation bars (subdividing 5 -> 9 -> 16 -> 24 as area grows)
+        const showRiemann =
+          fn.riemannMode !== "off" &&
+          (fn.riemannMode === "steps" || options?.riemannEnabled !== false);
+        if (showRiemann) {
+          const totalSpan = Math.max(0.05, aRight - aLeft);
+          const nCount =
+            fn.riemannMode === "steps"
+              ? areaP < 0.35
+                ? 5
+                : areaP < 0.65
+                  ? 10
+                  : 18
+              : areaP < 0.38
+                ? 5
+                : areaP < 0.72
+                  ? 10
+                  : 16;
+          riemannCount = nCount;
+          const dx = totalSpan / nCount;
+          const baseZeroY = Math.max(board.y, Math.min(board.y + board.h, toPy(0)));
+          const bars: RiemannBarFrame[] = [];
+          for (let k = 0; k < nCount; k++) {
+            const barStartFrac = k / nCount;
+            const barGrow = clamp01((areaP - barStartFrac * 0.75) / 0.25);
+            if (barGrow <= 0.02) continue;
+            const x0 = aLeft + k * dx;
+            const xMid = x0 + dx * 0.5;
+            const yTopVal = evaluateMathExpr(fn.expr, xMid);
+            if (yTopVal === null) continue;
+            const pyTop = Math.max(board.y, Math.min(board.y + board.h, toPy(yTopVal)));
+            let pyBot = baseZeroY;
+            if (lowerExpr) {
+              const yBotVal = evaluateMathExpr(lowerExpr, xMid);
+              if (yBotVal !== null) {
+                pyBot = Math.max(board.y, Math.min(board.y + board.h, toPy(yBotVal)));
+              }
+            }
+            const px0 = toPx(x0);
+            const px1 = toPx(x0 + dx);
+            const rawY = Math.min(pyTop, pyBot);
+            const rawH = Math.abs(pyBot - pyTop) * barGrow;
+            const animY = pyTop < pyBot ? pyBot - rawH : pyBot;
+            bars.push({
+              x: px0 + 1,
+              y: animY,
+              w: Math.max(3, px1 - px0 - 2),
+              h: Math.max(1, rawH),
+              alpha: fn.riemannMode === "steps" ? 0.52 : areaP > 0.85 ? (1 - (areaP - 0.85) / 0.15) * 0.42 + 0.16 : 0.44,
+            });
+            void rawY;
+          }
+          if (bars.length > 0) riemannBars = bars;
         }
       }
     }
@@ -631,6 +699,8 @@ export function computeAnimatedDiagramFrame(
     return {
       segments,
       areaPolygon,
+      riemannBars,
+      riemannCount,
       color: fn.color || "accent",
       label: fn.label,
       labelPos,

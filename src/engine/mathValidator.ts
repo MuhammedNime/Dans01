@@ -223,6 +223,137 @@ function validateEquationChain(exprs: string[]): SlideValidationIssue[] {
   return issues;
 }
 
+type IneqOp = "<" | ">" | "<=" | ">=";
+
+function parseNormalizedInequality(raw: string): {
+  raw: string;
+  lhs: string;
+  op: IneqOp;
+  rhs: string;
+} | null {
+  if (!raw || /(≠|≈|→|\\neq|\\approx|\\rightarrow|\\pm|±|=)/.test(raw.replace(/<=|>=|\\le|\\ge/g, ""))) {
+    return null;
+  }
+  if (isCalculusOrSymbolicEquation(raw)) return null;
+  const normalizedOps = raw
+    .replace(/\\leq?|≤/g, "<=")
+    .replace(/\\geq?|≥/g, ">=")
+    .replace(/\\lt/g, "<")
+    .replace(/\\gt/g, ">");
+
+  const opMatches = normalizedOps.match(/<=|>=|<|>/g);
+  if (!opMatches || opMatches.length !== 1) return null;
+  const op = opMatches[0] as IneqOp;
+  const splitIdx = normalizedOps.indexOf(op);
+  const lhsRaw = normalizedOps.slice(0, splitIdx);
+  const rhsRaw = normalizedOps.slice(splitIdx + op.length);
+  const lhs = normalizeToEvalExpr(lhsRaw);
+  const rhs = normalizeToEvalExpr(rhsRaw);
+  if (!lhs || !rhs) return null;
+  if (/[^\x00-\x7F]/.test(lhs) || /[^\x00-\x7F]/.test(rhs)) return null;
+  return { raw, lhs, op, rhs };
+}
+
+function compareIneq(lVal: number, op: IneqOp, rVal: number): boolean {
+  switch (op) {
+    case "<":
+      return lVal < rVal - 1e-6;
+    case "<=":
+      return lVal <= rVal + 1e-6;
+    case ">":
+      return lVal > rVal + 1e-6;
+    case ">=":
+      return lVal >= rVal - 1e-6;
+  }
+}
+
+function validateInequalityChain(exprs: string[]): SlideValidationIssue[] {
+  const issues: SlideValidationIssue[] = [];
+  const parsedList = exprs
+    .map((e) => parseNormalizedInequality(e))
+    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  if (parsedList.length < 2) return issues;
+
+  let solvedIneq: {
+    varName: string;
+    boundary: number;
+    isGreater: boolean;
+    inclusive: boolean;
+  } | null = null;
+
+  for (let i = parsedList.length - 1; i >= 0; i--) {
+    const item = parsedList[i];
+    if (/^[a-zA-Z]$/.test(item.lhs) && extractUnknownVars(item.rhs).length === 0) {
+      const b = evaluateMathExpr(item.rhs, 0);
+      if (b !== null) {
+        solvedIneq = {
+          varName: item.lhs.toLowerCase(),
+          boundary: b,
+          isGreater: item.op === ">" || item.op === ">=",
+          inclusive: item.op === "<=" || item.op === ">=",
+        };
+        break;
+      }
+    } else if (/^[a-zA-Z]$/.test(item.rhs) && extractUnknownVars(item.lhs).length === 0) {
+      const b = evaluateMathExpr(item.lhs, 0);
+      if (b !== null) {
+        solvedIneq = {
+          varName: item.rhs.toLowerCase(),
+          boundary: b,
+          isGreater: item.op === "<" || item.op === "<=",
+          inclusive: item.op === "<=" || item.op === ">=",
+        };
+        break;
+      }
+    }
+  }
+
+  if (!solvedIneq) return issues;
+
+  const varRe = new RegExp(`(?<![a-zA-Z])${solvedIneq.varName}(?![a-zA-Z])`, "gi");
+  const testPoint = solvedIneq.isGreater ? solvedIneq.boundary + 2.5 : solvedIneq.boundary - 2.5;
+
+  for (const item of parsedList) {
+    const vars = Array.from(
+      new Set([...extractUnknownVars(item.lhs), ...extractUnknownVars(item.rhs)])
+    );
+    if (vars.length !== 1 || vars[0] !== solvedIneq.varName) continue;
+
+    // Skip quadratic / nonlinear inequalities since linear ray doesn't uniquely describe 2 roots
+    if (/(\^2|\^3|\*\*|abs\(|sqrt\()/.test(item.lhs + item.rhs)) continue;
+
+    const subBoundL = evaluateMathExpr(item.lhs.replace(varRe, `(${solvedIneq.boundary})`), 0);
+    const subBoundR = evaluateMathExpr(item.rhs.replace(varRe, `(${solvedIneq.boundary})`), 0);
+    if (subBoundL !== null && subBoundR !== null && Math.abs(subBoundL - subBoundR) > 0.08) {
+      issues.push({
+        severity: "error",
+        message: `الحد النهائي (${solvedIneq.varName} ≈ ${roundShort(solvedIneq.boundary)}) لا يحقق تساوي طرفي "${item.raw.trim()}" عند الحد الفاصل.`,
+      });
+      continue;
+    }
+
+    const strictMatch = (item.op === "<=" || item.op === ">=") === solvedIneq.inclusive;
+    if (!strictMatch) {
+      issues.push({
+        severity: "error",
+        message: `تعارض في إشارة التباين المفتوحة/المغلقة (≤/≥ مقابل </>) في "${item.raw.trim()}".`,
+      });
+      continue;
+    }
+
+    const testL = evaluateMathExpr(item.lhs.replace(varRe, `(${testPoint})`), 0);
+    const testR = evaluateMathExpr(item.rhs.replace(varRe, `(${testPoint})`), 0);
+    if (testL !== null && testR !== null && !compareIneq(testL, item.op, testR)) {
+      issues.push({
+        severity: "error",
+        message: `خطأ في اتجاه إشارة المتراجحة في "${item.raw.trim()}" بالنسبة للحل النهائي (تحقّق من قلب الإشارة عند الضرب أو القسمة على عدد سالب).`,
+      });
+    }
+  }
+
+  return issues;
+}
+
 export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
   const issues: SlideValidationIssue[] = [];
   const vd = slide.visualData || {};
@@ -331,12 +462,16 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
         message: "أحد سطور الحل المتتابع لا يحتوي على معادلة.",
       });
     } else {
-      issues.push(...validateEquationChain(stages.map((st) => st.expr)));
+      const stageExprs = stages.map((st) => st.expr);
+      issues.push(...validateEquationChain(stageExprs));
+      issues.push(...validateInequalityChain(stageExprs));
     }
   }
 
   if (slide.layout === "steps_list" && slide.steps && slide.steps.length > 0) {
-    issues.push(...validateEquationChain(slide.steps.map((st) => st.expr)));
+    const stepExprs = slide.steps.map((st) => st.expr);
+    issues.push(...validateEquationChain(stepExprs));
+    issues.push(...validateInequalityChain(stepExprs));
   }
 
   if (slide.layout === "live_solve") {
@@ -353,7 +488,12 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
         message: "أحد سطور الحل المباشر لا يحتوي على معادلة.",
       });
     } else {
-      issues.push(...validateEquationChain(liveSteps.map((st) => st.expr)));
+      const liveExprs = [
+        ...(vd.liveSolveQuestion?.trim() ? [vd.liveSolveQuestion] : []),
+        ...liveSteps.map((st) => st.expr),
+      ];
+      issues.push(...validateEquationChain(liveExprs));
+      issues.push(...validateInequalityChain(liveExprs));
     }
   }
 

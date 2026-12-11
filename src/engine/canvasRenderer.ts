@@ -34,6 +34,24 @@ import {
   resolveEffectiveMotionStyle,
   resolveFontFamilies,
 } from "./visualDirector";
+import {
+  computeAnswerBurstFrame,
+  computeAudioSpectrumBars,
+  computeBalancePhysicsFrame,
+  computeCardFlip3D,
+  computeImpactShakeFrame,
+  computeQuadBezierPoint,
+  computeRollupDisplayExpression,
+  computeStageCameraFrame,
+  computeStampSlamFrame,
+  computeStepWritingState,
+  isBranchGlowMotion,
+  isBurstEnhancedMotion,
+  isCalculusRiemannMotion,
+  shouldEnablePenWriting,
+  shouldShowAudioSpectrum,
+  type AnswerBurstFrame,
+} from "./stageMotionFx";
 import type { CaptionHighlightStyle } from "../types";
 
 export const CANVAS_WIDTH = 1080;
@@ -94,6 +112,88 @@ function drawRadialTicks(
     ctx.moveTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
     ctx.lineTo(cx + Math.cos(angle) * r2, cy + Math.sin(angle) * r2);
     ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPenNibCanvas(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  accentColor: string,
+  isLightBoard: boolean,
+  scale = 1
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  if (scale !== 1) ctx.scale(scale, scale);
+
+  ctx.shadowColor = accentColor;
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = accentColor;
+  ctx.beginPath();
+  ctx.arc(0, 0, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(10, -16);
+  ctx.lineTo(32, -44);
+  ctx.lineTo(39, -38);
+  ctx.lineTo(17, -10);
+  ctx.closePath();
+  ctx.fillStyle = isLightBoard ? "#0F172A" : "#F8FAFC";
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = accentColor;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(10, -16);
+  ctx.lineTo(17, -10);
+  ctx.closePath();
+  ctx.fillStyle = accentColor;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawAnswerBurstAt(
+  ctx: CanvasRenderingContext2D,
+  burst: AnswerBurstFrame | null,
+  cx: number,
+  cy: number,
+  accentColor: string,
+  secondaryColor: string,
+  alphaScale = 1
+) {
+  if (!burst || !burst.active) return;
+  ctx.save();
+  if (burst.ring1Alpha > 0.02) {
+    ctx.globalAlpha = burst.ring1Alpha * alphaScale;
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, burst.ring1Radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  if (burst.ring2Alpha > 0.02) {
+    ctx.globalAlpha = burst.ring2Alpha * alphaScale;
+    ctx.strokeStyle = secondaryColor;
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, burst.ring2Radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  for (const pt of burst.particles) {
+    ctx.globalAlpha = pt.alpha * alphaScale;
+    ctx.fillStyle = pt.useSecondary ? secondaryColor : accentColor;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, Math.max(1.5, pt.radius), 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -754,6 +854,13 @@ export function renderSlideFrame(
   );
   const liveVoicePulse = cueState.voicePulse;
   const glowColor = "#F59E0B";
+  const impactShake = computeImpactShakeFrame({
+    slide,
+    motionStyle,
+    slideElapsedSec,
+    duration,
+    cameraMode: visualStyle?.cameraMotion || "auto",
+  });
 
   // 1. Background
   const grad = ctx.createLinearGradient(0, 0, 0, spec.height);
@@ -949,17 +1056,19 @@ export function renderSlideFrame(
       ctx.lineTo(cx0 + dx * bLen, cy0);
       ctx.stroke();
     }
-  } else if (cardStyle === "neon_glow" || motionStyle === "neon_pulse") {
+  } else if (cardStyle === "neon_glow" || motionStyle === "neon_pulse" || motionStyle === "cinematic_burst") {
     const pulseOsc = 0.5 + 0.5 * Math.sin(ambientT * 3.1);
     const neonAlpha =
       motionStyle === "neon_pulse"
         ? Math.min(0.95, 0.48 + 0.28 * pulseOsc + 0.22 * liveVoicePulse)
-        : 0.65;
+        : motionStyle === "cinematic_burst"
+          ? 0.42 + 0.24 * liveVoicePulse
+          : 0.65;
     ctx.save();
     ctx.globalAlpha = neonAlpha;
     drawRoundedRect(ctx, 20, 20, spec.width - 40, spec.height - 40, 28);
     ctx.strokeStyle = palette.accent;
-    ctx.lineWidth = motionStyle === "neon_pulse" ? 2.5 + 1.2 * pulseOsc : 2.5;
+    ctx.lineWidth = motionStyle === "neon_pulse" || motionStyle === "cinematic_burst" ? 2.5 + 1.2 * pulseOsc : 2.5;
     ctx.shadowColor = palette.accent;
     ctx.shadowBlur = motionStyle === "neon_pulse" ? 20 + 16 * pulseOsc : 22;
     ctx.stroke();
@@ -1058,18 +1167,23 @@ export function renderSlideFrame(
     if (
       motionStyle === "manim_glow" ||
       motionStyle === "chalk_sketch" ||
-      motionStyle === "handwriting_flow"
+      motionStyle === "handwriting_flow" ||
+      motionStyle === "pen_strike" ||
+      motionStyle === "branch_cascade"
     ) {
       const ruleSweep = easeOutCubic(Math.min(1, slideElapsedSec / 0.55));
       const ruleW = 240 * ruleSweep;
       const startX =
         headerAlign === "center" ? -ruleW / 2 : headerAlign === "left" ? 0 : -ruleW;
       ctx.save();
-      ctx.strokeStyle = motionStyle === "manim_glow" ? palette.secondaryAccent : palette.accent;
+      ctx.strokeStyle =
+        motionStyle === "manim_glow" || motionStyle === "branch_cascade"
+          ? palette.secondaryAccent
+          : palette.accent;
       ctx.lineWidth = motionStyle === "chalk_sketch" ? 4.5 : 3.5;
       ctx.lineCap = "round";
       if (motionStyle === "chalk_sketch") ctx.setLineDash([12, 8]);
-      if (motionStyle === "manim_glow") {
+      if (motionStyle === "manim_glow" || motionStyle === "branch_cascade") {
         ctx.shadowColor = palette.secondaryAccent;
         ctx.shadowBlur = 14;
       }
@@ -1099,9 +1213,36 @@ export function renderSlideFrame(
     );
   }
 
-  // 3. Central Motion Graphics Stage (virtual 1080x1920 scaled & centered into target canvas)
+  // 3. Central Motion Graphics Stage (virtual 1080x1920 scaled & centered + Smart Camera Pan/Zoom)
   const centerX = CANVAS_WIDTH / 2;
   const stageCenterY = 860;
+  const morphFrameForCam =
+    slide.layout === "equation_morph"
+      ? computeMorphFrame(
+          slide,
+          slideElapsedSec,
+          duration,
+          centerX,
+          stageCenterY,
+          (expr, tok, fSize, cx, maxW) => measureRichMathTokenX(expr, tok, fSize, cx, maxW, notationMode, ctx)
+        )
+      : undefined;
+  const liveSolveFrameForCam =
+    slide.layout === "live_solve"
+      ? computeLiveSolveFrame(slide, slideElapsedSec, duration)
+      : undefined;
+  const cameraFrame = computeStageCameraFrame({
+    slide,
+    motionStyle,
+    cameraMode: visualStyle?.cameraMotion || "auto",
+    slideElapsedSec,
+    duration,
+    progress,
+    stageCenterY,
+    morphFrame: morphFrameForCam,
+    liveSolveFrame: liveSolveFrameForCam,
+  });
+
   const slideOffsetX = motionStyle === "handwriting_flow" ? (1 - enter) * 28 : 0;
   const slideOffsetY =
     motionStyle === "kinetic_pop"
@@ -1110,20 +1251,30 @@ export function renderSlideFrame(
         ? (1 - enter) * 14
         : (1 - enter) * 44;
   const stageMotionScale = motionStyle === "kinetic_pop" ? 0.94 + 0.06 * pop : 1;
+  const totalCamScale = stageMotionScale * cameraFrame.zoom;
 
   ctx.save();
   ctx.translate(spec.stageOffsetX, spec.stageOffsetY);
   ctx.scale(spec.stageScale, spec.stageScale);
-  ctx.translate(slideOffsetX, slideOffsetY);
-  if (stageMotionScale !== 1) {
+  ctx.translate(
+    slideOffsetX + cameraFrame.translateX + impactShake.shakeX,
+    slideOffsetY + cameraFrame.translateY + impactShake.shakeY
+  );
+  if (totalCamScale !== 1 || impactShake.shakeRotDeg !== 0) {
     ctx.translate(centerX, stageCenterY);
-    ctx.scale(stageMotionScale, stageMotionScale);
+    if (impactShake.shakeRotDeg !== 0) {
+      ctx.rotate((impactShake.shakeRotDeg * Math.PI) / 180);
+    }
+    if (totalCamScale !== 1) {
+      ctx.scale(totalCamScale, totalCamScale);
+    }
     ctx.translate(-centerX, -stageCenterY);
   }
 
   if (slide.layout === "hero_hook") {
     const hookStyle = resolveHookStyle(slide, slideIndex);
     const lineSweep = easeOutCubic(Math.min(1, slideElapsedSec / 0.65));
+    const stamp = computeStampSlamFrame(motionStyle, slideElapsedSec);
 
     if (hookStyle === "orbital_ring") {
       const geom = computeOrbitalRingGeometry(slide.mainExpression, stageCenterY, {
@@ -1159,7 +1310,7 @@ export function renderSlideFrame(
 
       ctx.save();
       ctx.translate(geom.cx, geom.cy);
-      ctx.scale(0.88 + 0.12 * pop, 0.88 + 0.12 * pop);
+      ctx.scale((0.88 + 0.12 * pop) * stamp.scale, (0.88 + 0.12 * pop) * stamp.scale);
       drawRichMath(ctx, slide.mainExpression, {
         cx: 0,
         cy: 0,
@@ -1170,7 +1321,7 @@ export function renderSlideFrame(
         accentPart: slide.accentPart,
         crossOutPart: slide.crossOutPart,
         crossProgress,
-        alpha: enter,
+        alpha: enter * stamp.opacity,
         notationMode,
       });
       ctx.restore();
@@ -1206,9 +1357,9 @@ export function renderSlideFrame(
 
       // Top primary question/equation card
       ctx.save();
-      ctx.globalAlpha = enter;
+      ctx.globalAlpha = enter * stamp.opacity;
       const topY = stageCenterY - 295;
-      const topScale = 0.92 + 0.08 * pop;
+      const topScale = (0.92 + 0.08 * pop) * stamp.scale;
       ctx.translate(centerX, topY + 127.5);
       ctx.scale(topScale, topScale);
       ctx.translate(-centerX, -(topY + 127.5));
@@ -1224,6 +1375,17 @@ export function renderSlideFrame(
       ctx.clip();
       ctx.fillStyle = palette.accent;
       ctx.fillRect(CANVAS_WIDTH - 100, topY, 12, 255);
+      if (stamp.sheenVisible) {
+        const cardW = CANVAS_WIDTH - 176;
+        const swW = cardW * 0.28;
+        const sx = 88 + (stamp.sheenPct / 100) * cardW;
+        const sg = ctx.createLinearGradient(sx, topY, sx + swW, topY + 70);
+        sg.addColorStop(0, "rgba(255,255,255,0)");
+        sg.addColorStop(0.5, "rgba(255,255,255,0.28)");
+        sg.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = sg;
+        ctx.fillRect(sx - 30, topY - 20, swW + 60, 295);
+      }
       ctx.restore();
 
       drawRichMath(ctx, slide.mainExpression, {
@@ -1236,7 +1398,7 @@ export function renderSlideFrame(
         accentPart: slide.accentPart,
         crossOutPart: slide.crossOutPart,
         crossProgress,
-        alpha: enter,
+        alpha: enter * stamp.opacity,
         notationMode,
       });
       ctx.restore();
@@ -1381,7 +1543,7 @@ export function renderSlideFrame(
 
       ctx.save();
       ctx.translate(centerX, stageCenterY - 90);
-      ctx.scale(0.9 + 0.1 * pop, 0.9 + 0.1 * pop);
+      ctx.scale((0.9 + 0.1 * pop) * stamp.scale, (0.9 + 0.1 * pop) * stamp.scale);
       drawRichMath(ctx, slide.mainExpression, {
         cx: 0,
         cy: 0,
@@ -1392,7 +1554,7 @@ export function renderSlideFrame(
         accentPart: slide.accentPart,
         crossOutPart: slide.crossOutPart,
         crossProgress,
-        alpha: enter,
+        alpha: enter * stamp.opacity,
         notationMode,
       });
       ctx.restore();
@@ -1453,7 +1615,7 @@ export function renderSlideFrame(
 
       ctx.save();
       ctx.translate(centerX, stageCenterY - 95);
-      ctx.scale(0.88 + 0.12 * pop, 0.88 + 0.12 * pop);
+      ctx.scale((0.88 + 0.12 * pop) * stamp.scale, (0.88 + 0.12 * pop) * stamp.scale);
       drawRichMath(ctx, slide.mainExpression, {
         cx: 0,
         cy: 0,
@@ -1464,7 +1626,7 @@ export function renderSlideFrame(
         accentPart: slide.accentPart,
         crossOutPart: slide.crossOutPart,
         crossProgress,
-        alpha: enter,
+        alpha: enter * stamp.opacity,
         notationMode,
       });
       ctx.restore();
@@ -1509,9 +1671,9 @@ export function renderSlideFrame(
 
       const cardY = stageCenterY - 255;
       const cardH = 335;
-      const cardScale = 0.9 + 0.1 * pop;
+      const cardScale = (0.9 + 0.1 * pop) * stamp.scale;
       ctx.save();
-      ctx.globalAlpha = enter;
+      ctx.globalAlpha = enter * stamp.opacity;
       ctx.translate(centerX, cardY + cardH / 2);
       ctx.scale(cardScale, cardScale);
       ctx.translate(-centerX, -(cardY + cardH / 2));
@@ -1528,6 +1690,17 @@ export function renderSlideFrame(
       ctx.clip();
       ctx.fillStyle = palette.accent;
       ctx.fillRect(84, cardY, CANVAS_WIDTH - 168, 10);
+      if (stamp.sheenVisible) {
+        const cardW = CANVAS_WIDTH - 168;
+        const swW = cardW * 0.28;
+        const sx = 84 + (stamp.sheenPct / 100) * cardW;
+        const sg = ctx.createLinearGradient(sx, cardY, sx + swW, cardY + 80);
+        sg.addColorStop(0, "rgba(255,255,255,0)");
+        sg.addColorStop(0.5, "rgba(255,255,255,0.32)");
+        sg.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = sg;
+        ctx.fillRect(sx - 30, cardY - 20, swW + 60, cardH + 40);
+      }
       ctx.restore();
 
       drawRichMath(ctx, slide.mainExpression, {
@@ -1540,7 +1713,7 @@ export function renderSlideFrame(
         accentPart: slide.accentPart,
         crossOutPart: slide.crossOutPart,
         crossProgress,
-        alpha: enter,
+        alpha: enter * stamp.opacity,
         notationMode,
       });
       ctx.restore();
@@ -1585,6 +1758,9 @@ export function renderSlideFrame(
     const cardTone = resolveCardTone(slide, slideIndex);
     const isEditorial = cardTone === "editorial";
     const isTech = cardTone === "tech_grid";
+    const pen1 = computeStepWritingState(0, slideElapsedSec, motionStyle, 0.06, 0.52);
+    const pen2 = computeStepWritingState(1, slideElapsedSec, motionStyle, 0.34, 0.56);
+    const slashP = slide.crossOutPart && slideElapsedSec >= 0.55 ? easeOutCubic(Math.min(1, (slideElapsedSec - 0.55) / 0.35)) : 0;
 
     ctx.save();
     ctx.globalAlpha = enter;
@@ -1605,19 +1781,73 @@ export function renderSlideFrame(
     }
     ctx.restore();
 
-    drawRichMath(ctx, slide.mainExpression, {
-      cx: centerX,
-      cy: stageCenterY - 212,
+    const mainBox = measureRichMathBox(ctx, slide.mainExpression, {
       baseSize: 74,
       maxWidth: 810,
-      inkColor: palette.ink,
-      accentColor: palette.accent,
-      accentPart: slide.accentPart,
-      crossOutPart: slide.crossOutPart,
-      crossProgress,
-      alpha: enter,
       notationMode,
     });
+    const mainLeft = centerX - mainBox.width / 2;
+    const mainCy = stageCenterY - 212;
+    if (pen1.enabled) {
+      const revealW1 = mainBox.width * pen1.revealP;
+      const clipTop1 = mainCy - Math.max(54, mainBox.height * 0.85);
+      const clipH1 = Math.max(108, mainBox.height * 1.7);
+      ctx.save();
+      ctx.beginPath();
+      if (mainBox.isRtl) {
+        ctx.rect(mainLeft + mainBox.width - revealW1 - 20, clipTop1, revealW1 + 40, clipH1);
+      } else {
+        ctx.rect(mainLeft - 20, clipTop1, revealW1 + 40, clipH1);
+      }
+      ctx.clip();
+      drawRichMath(ctx, slide.mainExpression, {
+        cx: centerX,
+        cy: mainCy,
+        baseSize: 74,
+        maxWidth: 810,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        accentPart: slide.accentPart,
+        crossOutPart: slide.crossOutPart,
+        crossProgress,
+        alpha: enter,
+        notationMode,
+      });
+      ctx.restore();
+      if (pen1.penActive) {
+        const pen1X = mainBox.isRtl ? mainLeft + mainBox.width - revealW1 : mainLeft + revealW1;
+        drawPenNibCanvas(ctx, pen1X, mainCy + pen1.penBobY, palette.accent, !isDarkStage, 1);
+      }
+    } else {
+      drawRichMath(ctx, slide.mainExpression, {
+        cx: centerX,
+        cy: mainCy,
+        baseSize: 74,
+        maxWidth: 810,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        accentPart: slide.accentPart,
+        crossOutPart: slide.crossOutPart,
+        crossProgress,
+        alpha: enter,
+        notationMode,
+      });
+    }
+
+    if (slashP > 0.04 && shouldEnablePenWriting(motionStyle)) {
+      const sLeft = centerX - Math.min(360, mainBox.width * 0.45);
+      const sW = Math.min(720, mainBox.width * 0.9);
+      ctx.save();
+      ctx.globalAlpha = enter * 0.78;
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(sLeft, mainCy + 26);
+      ctx.lineTo(sLeft + sW * slashP, mainCy + 26 - 52 * slashP);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     ctx.save();
     ctx.globalAlpha = enter * 0.85;
@@ -1661,17 +1891,54 @@ export function renderSlideFrame(
       ctx.fillRect(96, resY, CANVAS_WIDTH - 192, 8);
       ctx.restore();
 
-      drawRichMath(ctx, slide.secondaryExpression, {
-        cx: centerX,
-        cy: resY + resH / 2,
+      const secBox = measureRichMathBox(ctx, slide.secondaryExpression, {
         baseSize: 74,
         maxWidth: 820,
-        inkColor: palette.ink,
-        accentColor: palette.accent,
-        accentPart: slide.accentPart,
-        alpha: secReveal,
         notationMode,
       });
+      const secLeft = centerX - secBox.width / 2;
+      const secCy = resY + resH / 2;
+      if (pen2.enabled) {
+        const revealW2 = secBox.width * pen2.revealP;
+        const clipTop2 = secCy - Math.max(54, secBox.height * 0.85);
+        const clipH2 = Math.max(108, secBox.height * 1.7);
+        ctx.save();
+        ctx.beginPath();
+        if (secBox.isRtl) {
+          ctx.rect(secLeft + secBox.width - revealW2 - 20, clipTop2, revealW2 + 40, clipH2);
+        } else {
+          ctx.rect(secLeft - 20, clipTop2, revealW2 + 40, clipH2);
+        }
+        ctx.clip();
+        drawRichMath(ctx, slide.secondaryExpression, {
+          cx: centerX,
+          cy: secCy,
+          baseSize: 74,
+          maxWidth: 820,
+          inkColor: palette.ink,
+          accentColor: palette.accent,
+          accentPart: slide.accentPart,
+          alpha: secReveal,
+          notationMode,
+        });
+        ctx.restore();
+        if (pen2.penActive) {
+          const pen2X = secBox.isRtl ? secLeft + secBox.width - revealW2 : secLeft + revealW2;
+          drawPenNibCanvas(ctx, pen2X, secCy + pen2.penBobY, palette.accent, !isDarkStage, 1);
+        }
+      } else {
+        drawRichMath(ctx, slide.secondaryExpression, {
+          cx: centerX,
+          cy: secCy,
+          baseSize: 74,
+          maxWidth: 820,
+          inkColor: palette.ink,
+          accentColor: palette.accent,
+          accentPart: slide.accentPart,
+          alpha: secReveal,
+          notationMode,
+        });
+      }
       ctx.restore();
     }
 
@@ -1689,14 +1956,7 @@ export function renderSlideFrame(
       );
     }
   } else if (slide.layout === "equation_morph") {
-    const m = computeMorphFrame(
-      slide,
-      slideElapsedSec,
-      duration,
-      centerX,
-      stageCenterY,
-      (expr, tok, fSize, cx, maxW) => measureRichMathTokenX(expr, tok, fSize, cx, maxW, notationMode, ctx)
-    );
+    const m = morphFrameForCam!;
     const quizMasked = Boolean(slide.visualData?.stepQuizMode) && progress < 0.7;
 
     // Top stage progress header & segments
@@ -1717,11 +1977,14 @@ export function renderSlideFrame(
     ctx.fillStyle = palette.accent;
     ctx.textAlign = "left";
     ctx.direction = "rtl";
-    const modeLabel =
-      m.motionType === "to_exponent"
+    const modeLabel = m.relationFlipped
+      ? "عكس المتراجحة!"
+      : m.motionType === "to_exponent"
         ? "رفع للأس"
         : m.motionType === "flip_sign" || m.motionType === "cross_equals"
-          ? "نقل عبر ="
+          ? m.relationSymbol === "="
+            ? "نقل عبر ="
+            : `نقل عبر ${m.relationSymbol}`
           : m.motionType === "cancel_merge"
             ? "اختصار وتبسيط"
             : "خطوة تالية";
@@ -1821,7 +2084,7 @@ export function renderSlideFrame(
       ctx.restore();
     });
 
-    // Bezier curved trajectory & arrowhead
+    // Bezier curved trajectory, trail particles & arrowhead
     if (m.movingToken && m.arcDrawP > 0.02) {
       ctx.save();
       ctx.lineCap = "round";
@@ -1871,6 +2134,19 @@ export function renderSlideFrame(
       ctx.restore();
     }
 
+    // Glowing Bezier trail particles
+    if (m.trailPoints.length > 0) {
+      m.trailPoints.forEach((tp, idx) => {
+        ctx.save();
+        ctx.globalAlpha = enter * tp.alpha;
+        ctx.fillStyle = idx % 2 === 0 ? palette.accent : palette.secondaryAccent;
+        ctx.beginPath();
+        ctx.arc(tp.x, tp.y, tp.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+    }
+
     // Landing impact ring
     if (m.landRingP > 0) {
       ctx.save();
@@ -1883,22 +2159,30 @@ export function renderSlideFrame(
       ctx.restore();
     }
 
-    // Flying token pill (compact + smoothly fades out before target equation pops in)
+    // Flying token pill with Mid-Air Sign/Operator Flip Aura
     if (m.showFlight && m.displayFlyingToken && m.flyOpacity > 0.02) {
       const chipText = localizeMathString(m.displayFlyingToken, notationMode);
+      const isFlippedMid = m.midFlipStrength > 0.45;
+      const showFlipBadge = m.midFlipStrength > 0.42;
       ctx.save();
       ctx.globalAlpha = enter * m.flyOpacity;
       ctx.translate(m.flyX, m.flyY);
-      ctx.scale(m.flyScale, m.flyScale);
+      ctx.scale(
+        m.flyScale * (1 + m.midFlipStrength * 0.16),
+        m.flyScale * (1 - m.midFlipStrength * 0.14)
+      );
       ctx.font = `800 32px ${fontPair.canvasDisplay}`;
       const tw = ctx.measureText(chipText).width;
-      const chipW = Math.max(58, tw + 36);
-      const chipH = 54;
-      ctx.shadowColor = "rgba(230, 57, 40, 0.34)";
+      const flipBadgeStr = m.relationFlipped ? "عكس الإشارة!" : `عبر ${m.relationSymbol}`;
+      ctx.font = `800 15px ${fontPair.canvasSans}`;
+      const bwText = showFlipBadge ? ctx.measureText(flipBadgeStr).width : 0;
+      const chipW = Math.max(58, Math.max(tw, bwText) + 36);
+      const chipH = showFlipBadge ? 72 : 54;
+      ctx.shadowColor = isFlippedMid ? "rgba(245, 158, 11, 0.48)" : "rgba(230, 57, 40, 0.34)";
       ctx.shadowBlur = 18;
       ctx.shadowOffsetY = 8;
       drawRoundedRect(ctx, -chipW / 2, -chipH / 2, chipW, chipH, 16);
-      ctx.fillStyle = palette.accent;
+      ctx.fillStyle = isFlippedMid ? palette.secondaryAccent : palette.accent;
       ctx.fill();
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
@@ -1906,7 +2190,13 @@ export function renderSlideFrame(
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.direction = "ltr";
-      ctx.fillText(chipText, 0, 2);
+      ctx.font = `800 32px ${fontPair.canvasDisplay}`;
+      ctx.fillText(chipText, 0, showFlipBadge ? -8 : 2);
+      if (showFlipBadge) {
+        ctx.font = `800 15px ${fontPair.canvasSans}`;
+        ctx.direction = "rtl";
+        ctx.fillText(flipBadgeStr, 0, 20);
+      }
       ctx.restore();
     }
 
@@ -1925,7 +2215,7 @@ export function renderSlideFrame(
       );
     }
   } else if (slide.layout === "live_solve") {
-    const m = computeLiveSolveFrame(slide, slideElapsedSec, duration);
+    const m = liveSolveFrameForCam!;
     const activeRow = m.rows[m.activeStepIndex];
     const isLightBoard = slide.theme === "light";
     const sheetLeft = 72;
@@ -2023,12 +2313,21 @@ export function renderSlideFrame(
         ctx.globalAlpha = rowAlpha;
       }
 
-      // Final answer perimeter highlight
+      // Final answer perimeter highlight + Celebration Burst
       if (row.isFinalAnswer && row.finalBoxP > 0.02) {
         const bx = sheetLeft + 26;
         const by = row.topY + 4;
         const bw = sheetW - 52;
         const bh = row.height - 8;
+        const ansBurst = computeAnswerBurstFrame(
+          bx + bw / 2,
+          by + bh / 2,
+          row.finalBoxP,
+          isBurstEnhancedMotion(motionStyle) ? 1.15 : 0.75,
+          row.index
+        );
+        drawAnswerBurstAt(ctx, ansBurst, bx + bw / 2, by + bh / 2, palette.accent, palette.secondaryAccent, rowAlpha);
+
         drawRoundedRect(ctx, bx, by, bw, bh, 22);
         ctx.fillStyle = palette.accentSoft;
         ctx.globalAlpha = rowAlpha * 0.55 * row.finalBoxP;
@@ -3032,12 +3331,49 @@ export function renderSlideFrame(
     const exprBaseSz = isSix ? 30 : isDense ? 33 : isCompact ? 36 : 40;
     const baseNoteSz = isSix ? 21 : isDense ? 23 : isCompact ? 25 : 27;
 
+    // Branch Cascade Glowing Vertical Spine behind step cards
+    const showCascadeSpine = isBranchGlowMotion(motionStyle) && steps.length >= 2;
+    if (showCascadeSpine) {
+      const spineProgress = easeOutCubic(Math.min(1, slideElapsedSec / Math.max(0.8, steps.length * 0.45)));
+      const sx = 948;
+      const sy1 = startY;
+      const sy2 = startY + (steps.length - 1) * rowGap;
+      const curY = sy1 + (sy2 - sy1) * spineProgress;
+      ctx.save();
+      ctx.globalAlpha = enter * 0.45;
+      ctx.strokeStyle = palette.cardBorder;
+      ctx.lineWidth = 4;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy1);
+      ctx.lineTo(sx, sy2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.globalAlpha = enter * 0.85;
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(sx, sy1);
+      ctx.lineTo(sx, curY);
+      ctx.stroke();
+      if (spineProgress < 0.99) {
+        ctx.fillStyle = palette.accent;
+        ctx.beginPath();
+        ctx.arc(sx, curY, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     steps.forEach((step, idx) => {
       const stepDelay = idx * 0.45;
       const stepEnter = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - stepDelay) / 0.45)));
       const ry = startY + idx * rowGap + (1 - stepEnter) * 24;
       const stepPulse = matchStepCue(step.note, step.expr, cueState);
       const isSpokenActive = stepPulse > 0.16;
+      const rowPen = computeStepWritingState(idx, slideElapsedSec, motionStyle, stepDelay + 0.08, 0.48);
 
       ctx.save();
       ctx.globalAlpha = stepEnter;
@@ -3066,19 +3402,79 @@ export function renderSlideFrame(
 
       const hideStepForQuiz =
         Boolean(slide.visualData?.stepQuizMode) && idx === steps.length - 1 && progress < 0.7;
+      const stepExprStr = hideStepForQuiz ? "؟" : step.expr;
 
-      // Rich math on left half
-      drawRichMath(ctx, hideStepForQuiz ? "؟" : step.expr, {
-        cx: 332,
-        cy: ry,
+      // Rich math on left half with optional live pen reveal + animated slash
+      const sBox = measureRichMathBox(ctx, stepExprStr, {
         baseSize: exprBaseSz,
         maxWidth: 430,
         maxHeight: rowH - 14,
-        inkColor: idx === steps.length - 1 ? palette.accent : palette.ink,
-        accentColor: palette.accent,
-        alpha: stepEnter,
         notationMode,
       });
+      const sLeft = 332 - sBox.width / 2;
+      if (rowPen.enabled && !hideStepForQuiz) {
+        const sRevealW = sBox.width * rowPen.revealP;
+        const sClipTop = ry - Math.max(40, sBox.height * 0.8);
+        const sClipH = Math.max(80, sBox.height * 1.6);
+        ctx.save();
+        ctx.beginPath();
+        if (sBox.isRtl) {
+          ctx.rect(sLeft + sBox.width - sRevealW - 14, sClipTop, sRevealW + 28, sClipH);
+        } else {
+          ctx.rect(sLeft - 14, sClipTop, sRevealW + 28, sClipH);
+        }
+        ctx.clip();
+        drawRichMath(ctx, stepExprStr, {
+          cx: 332,
+          cy: ry,
+          baseSize: exprBaseSz,
+          maxWidth: 430,
+          maxHeight: rowH - 14,
+          inkColor: idx === steps.length - 1 ? palette.accent : palette.ink,
+          accentColor: palette.accent,
+          accentPart: step.accentPart,
+          crossOutPart: step.crossOutPart,
+          crossProgress,
+          alpha: stepEnter,
+          notationMode,
+        });
+        ctx.restore();
+
+        if (rowPen.penActive) {
+          const sPenX = sBox.isRtl ? sLeft + sBox.width - sRevealW : sLeft + sRevealW;
+          drawPenNibCanvas(ctx, sPenX, ry + rowPen.penBobY, palette.accent, !isDarkStage, 0.76);
+        }
+      } else {
+        drawRichMath(ctx, stepExprStr, {
+          cx: 332,
+          cy: ry,
+          baseSize: exprBaseSz,
+          maxWidth: 430,
+          maxHeight: rowH - 14,
+          inkColor: idx === steps.length - 1 ? palette.accent : palette.ink,
+          accentColor: palette.accent,
+          accentPart: hideStepForQuiz ? undefined : step.accentPart,
+          crossOutPart: hideStepForQuiz ? undefined : step.crossOutPart,
+          crossProgress: hideStepForQuiz ? 0 : crossProgress,
+          alpha: stepEnter,
+          notationMode,
+        });
+      }
+
+      if (!hideStepForQuiz && step.crossOutPart && rowPen.slashP > 0.05) {
+        const slX = 332 - Math.min(180, sBox.width * 0.44);
+        const slW = Math.min(360, sBox.width * 0.88);
+        ctx.save();
+        ctx.globalAlpha = stepEnter * 0.82;
+        ctx.strokeStyle = palette.accent;
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(slX, ry + 18);
+        ctx.lineTo(slX + slW * rowPen.slashP, ry + 18 - 36 * rowPen.slashP);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // Numbered Step Index Badge on far right
       const isHighlight = isSpokenActive || idx === steps.length - 1;
@@ -3132,6 +3528,14 @@ export function renderSlideFrame(
       maxInnerR: 268,
       baseFontPx: 132,
     });
+    const burstIntensity = isBurstEnhancedMotion(motionStyle) ? 1.3 : 0.92;
+    const ansBurst = computeAnswerBurstFrame(
+      geom.cx,
+      geom.cy,
+      Math.max(0, (slideElapsedSec - 0.14) / 1.15),
+      burstIntensity,
+      slideIndex
+    );
 
     drawRichMath(ctx, slide.mainExpression, {
       cx: centerX,
@@ -3143,6 +3547,8 @@ export function renderSlideFrame(
       alpha: enter,
       notationMode,
     });
+
+    drawAnswerBurstAt(ctx, ansBurst, geom.cx, geom.cy, palette.accent, palette.secondaryAccent, enter);
 
     ctx.save();
     ctx.globalAlpha = 0.65 * enter;
@@ -3168,17 +3574,20 @@ export function renderSlideFrame(
       0.85 * enter
     );
 
+    const rolledAnsExpr = computeRollupDisplayExpression(ansText, slideElapsedSec, 0.1, 0.62);
+    const displayAnsText = rolledAnsExpr ?? ansText;
+
     ctx.save();
     ctx.translate(geom.cx, geom.cy);
     ctx.scale(0.82 + 0.18 * pop, 0.82 + 0.18 * pop);
-    drawRichMath(ctx, ansText, {
+    drawRichMath(ctx, displayAnsText, {
       cx: 0,
       cy: 0,
       baseSize: geom.exprFontPx,
       maxWidth: geom.exprMaxWidthPx,
       inkColor: palette.ink,
       accentColor: palette.accent,
-      accentPart: slide.accentPart || ".",
+      accentPart: rolledAnsExpr ? undefined : (slide.accentPart || "."),
       alpha: enter,
       notationMode,
     });
@@ -3331,15 +3740,31 @@ export function renderSlideFrame(
       ctx.fill();
     }
 
-    // Slice division lines + center hub & concentric inner accent ring
+    // Staggered slice cut lines + sweeping laser edge + concentric inner accent ring
     ctx.strokeStyle = denPulse > 0.25 ? glowColor : palette.bg;
     ctx.lineWidth = 6 + 3 * denPulse;
+    ctx.lineCap = "round";
     for (let i = 0; i < den; i++) {
       const a = -Math.PI / 2 + (i / den) * Math.PI * 2;
+      const cutP = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - i * 0.04) / 0.35)));
       ctx.beginPath();
       ctx.moveTo(centerX, pieY);
-      ctx.lineTo(centerX + Math.cos(a) * pieR, pieY + Math.sin(a) * pieR);
+      ctx.lineTo(centerX + Math.cos(a) * pieR * cutP, pieY + Math.sin(a) * pieR * cutP);
       ctx.stroke();
+    }
+
+    if (animFill > 0.03 && animFill < 0.995 && slideElapsedSec < 1.15) {
+      const endAng = -Math.PI / 2 + animFill * Math.PI * 2;
+      ctx.save();
+      ctx.globalAlpha = enter * 0.78;
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(centerX, pieY);
+      ctx.lineTo(centerX + Math.cos(endAng) * (pieR - 3), pieY + Math.sin(endAng) * (pieR - 3));
+      ctx.stroke();
+      ctx.restore();
     }
 
     ctx.save();
@@ -3440,6 +3865,42 @@ export function renderSlideFrame(
     });
     ctx.restore();
 
+    // Construction Ruler Dimension Brackets along Top & Side
+    const rulerP = easeOutCubic(Math.min(1, slideElapsedSec / 0.55));
+    if (rulerP > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = enter * 0.62 * rulerP;
+      ctx.strokeStyle = palette.muted;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy - 16);
+      ctx.lineTo(gx + gridW * rulerP, gy - 16);
+      ctx.moveTo(gx, gy - 24);
+      ctx.lineTo(gx, gy - 8);
+      if (rulerP > 0.5) {
+        ctx.moveTo(gx + splitX, gy - 24);
+        ctx.lineTo(gx + splitX, gy - 8);
+      }
+      if (rulerP > 0.92) {
+        ctx.moveTo(gx + gridW, gy - 24);
+        ctx.lineTo(gx + gridW, gy - 8);
+      }
+      ctx.moveTo(gx - 18, gy);
+      ctx.lineTo(gx - 18, gy + gridH * rulerP);
+      ctx.moveTo(gx - 26, gy);
+      ctx.lineTo(gx - 10, gy);
+      if (rulerP > 0.5) {
+        ctx.moveTo(gx - 26, gy + splitY);
+        ctx.lineTo(gx - 10, gy + splitY);
+      }
+      if (rulerP > 0.92) {
+        ctx.moveTo(gx - 26, gy + gridH);
+        ctx.lineTo(gx - 10, gy + gridH);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
     const boxes = [
       {
         x: gx,
@@ -3483,31 +3944,85 @@ export function renderSlideFrame(
       },
     ];
 
-    boxes.forEach((b) => {
+    boxes.forEach((b, idx) => {
       const boxEnter = easeOutBack(Math.max(0, Math.min(1, (slideElapsedSec - b.delay) / 0.45)));
+      const clampedEnter = Math.min(1, boxEnter);
+      const slideDx = idx % 2 === 0 ? -28 : 28;
+      const slideDy = idx < 2 ? -24 : 24;
       const bScale = 0.86 + 0.14 * boxEnter;
       const bcx = b.x + b.w / 2;
       const bcy = b.y + b.h / 2;
       ctx.save();
-      ctx.globalAlpha = Math.min(1, boxEnter);
+      ctx.globalAlpha = clampedEnter;
+      ctx.translate((1 - clampedEnter) * slideDx, (1 - clampedEnter) * slideDy);
       ctx.translate(bcx, bcy);
       ctx.scale(bScale, bScale);
       ctx.translate(-bcx, -bcy);
       drawRoundedRect(ctx, b.x, b.y, b.w, b.h, 20);
       ctx.fillStyle = b.fill;
       ctx.fill();
+
+      // Animated Algebra Unit Sub-Tiles Grid
+      const tileProg = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - (b.delay + 0.12)) / 0.55)));
+      const tileCols = idx === 0 ? 3 : idx === 1 ? 3 : idx === 2 ? 2 : 3;
+      const tileRows = idx === 0 ? 3 : idx === 1 ? 1 : idx === 2 ? 3 : 2;
+      const totalSubTiles = tileCols * tileRows;
+      const insetPad = 12;
+      const tileGap = 7;
+      const subW = (b.w - insetPad * 2 - tileGap * (tileCols - 1)) / tileCols;
+      const subH = (b.h - insetPad * 2 - tileGap * (tileRows - 1)) / tileRows;
+      for (let tr = 0; tr < tileRows; tr++) {
+        for (let tc = 0; tc < tileCols; tc++) {
+          const ti = tr * tileCols + tc;
+          const subP = Math.max(0, Math.min(1, tileProg * totalSubTiles - ti * 0.72));
+          if (subP <= 0.02) continue;
+          const scTile = 0.7 + 0.3 * subP;
+          const tx = b.x + insetPad + tc * (subW + tileGap) + subW / 2;
+          const ty = b.y + insetPad + tr * (subH + tileGap) + subH / 2;
+          ctx.save();
+          ctx.globalAlpha = clampedEnter * 0.12 * subP;
+          ctx.translate(tx, ty);
+          ctx.scale(scTile, scTile);
+          drawRoundedRect(ctx, -subW / 2, -subH / 2, subW, subH, 8);
+          ctx.fillStyle = idx === 3 ? "#FFFFFF" : palette.accent;
+          ctx.fill();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = idx === 3 ? "#FFFFFF" : palette.accent;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Diagonal shimmer sweep clipped inside box
+      if (slideElapsedSec > b.delay && slideElapsedSec < b.delay + 0.85) {
+        const sweepFrac = (slideElapsedSec - b.delay) / 0.72 - 0.14;
+        const swW = b.w * 0.42;
+        const sx = b.x + sweepFrac * b.w * 1.4;
+        ctx.save();
+        drawRoundedRect(ctx, b.x, b.y, b.w, b.h, 20);
+        ctx.clip();
+        const sg = ctx.createLinearGradient(sx, b.y, sx + swW, b.y);
+        sg.addColorStop(0, "rgba(255,255,255,0)");
+        sg.addColorStop(0.5, "rgba(255,255,255,0.28)");
+        sg.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = sg;
+        ctx.fillRect(sx - 20, b.y, swW + 40, b.h);
+        ctx.restore();
+      }
+
       ctx.lineWidth = 3;
       ctx.strokeStyle = palette.cardBorder;
+      drawRoundedRect(ctx, b.x, b.y, b.w, b.h, 20);
       ctx.stroke();
 
       drawRichMath(ctx, b.label, {
         cx: b.x + b.w / 2,
         cy: b.y + b.h / 2,
         baseSize: 52,
-        maxWidth: b.w - 24,
+        maxWidth: b.w - 32,
         inkColor: b.color,
         accentColor: b.color,
-        alpha: Math.min(1, boxEnter),
+        alpha: clampedEnter,
         notationMode,
       });
       ctx.restore();
@@ -3699,6 +4214,15 @@ export function renderSlideFrame(
       ctx.beginPath();
       ctx.arc(hypMidX, hypMidY, hypR, -Math.PI / 2, -Math.PI / 2 + circDraw * Math.PI * 2);
       ctx.stroke();
+      ctx.setLineDash([]);
+      if (circDraw > 0.05 && circDraw < 0.98) {
+        const tipAng = -Math.PI / 2 + circDraw * Math.PI * 2;
+        ctx.fillStyle = palette.accent;
+        ctx.globalAlpha = enter;
+        ctx.beginPath();
+        ctx.arc(hypMidX + Math.cos(tipAng) * hypR, hypMidY + Math.sin(tipAng) * hypR, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
@@ -3875,6 +4399,36 @@ export function renderSlideFrame(
       ctx.restore();
     };
 
+    // Congruent 180-deg Rotated Ghost Triangle demonstrating Rectangle Complement
+    if (progress > 0.56) {
+      const rotGhostP = easeOutCubic(Math.min(1, (progress - 0.56) / 0.28));
+      ctx.save();
+      ctx.translate(hypMidX, hypMidY);
+      ctx.rotate((rotGhostP * Math.PI));
+      ctx.translate(-hypMidX, -hypMidY);
+
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.lineTo(cxPt, cyPt);
+      ctx.closePath();
+
+      ctx.save();
+      ctx.globalAlpha = enter * 0.72 * rotGhostP * 0.08 * rotGhostP;
+      ctx.fillStyle = palette.secondaryAccent;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.globalAlpha = enter * 0.72 * rotGhostP;
+      ctx.strokeStyle = palette.secondaryAccent;
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([10, 8]);
+      ctx.lineJoin = "round";
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
     drawSideEdge(ax, ay, bx, by, p1t, sideAPulse, palette.ink, -1, 0);
     drawSideEdge(bx, by, cxPt, cyPt, p2t, sideBPulse, palette.ink, 0, 1);
     drawSideEdge(cxPt, cyPt, ax, ay, p3t, sideCPulse, palette.accent, 0.6, -0.8);
@@ -3984,7 +4538,8 @@ export function renderSlideFrame(
     }
   } else if (slide.layout === "balance_scale") {
     const vd = slide.visualData || {};
-    const tilt = Math.sin(slideElapsedSec * 3.5) * Math.max(0, 0.08 - slideElapsedSec * 0.04);
+    const hasCancellation = Boolean(slide.crossOutPart && slide.crossOutPart.trim());
+    const bal = computeBalancePhysicsFrame(slideElapsedSec, duration, hasCancellation);
     const pivotY = stageCenterY + 55;
 
     ctx.save();
@@ -4004,7 +4559,7 @@ export function renderSlideFrame(
     // Beam
     ctx.save();
     ctx.translate(centerX, pivotY);
-    ctx.rotate(tilt);
+    ctx.rotate(bal.tiltRad);
     ctx.strokeStyle = palette.ink;
     ctx.lineWidth = 12;
     ctx.lineCap = "round";
@@ -4021,20 +4576,33 @@ export function renderSlideFrame(
       ctx.fill();
     });
 
-    // Left & Right pans + support stems
+    // Left & Right pans with drop-bounce & squash physics
     [-290, 290].forEach((px, i) => {
+      const dropY = i === 0 ? bal.leftDropY : bal.rightDropY;
+      const scaleY = i === 0 ? bal.leftScaleY : bal.rightScaleY;
+
       ctx.strokeStyle = i === 0 ? palette.ink : palette.accent;
       ctx.lineWidth = 6;
       ctx.beginPath();
       ctx.moveTo(px, 0);
-      ctx.lineTo(px, -22);
+      ctx.lineTo(px, -22 + dropY * 0.45);
       ctx.stroke();
 
+      ctx.save();
+      ctx.translate(px, -20 + dropY);
+      ctx.scale(1, scaleY);
+      ctx.translate(-px, 20);
+
+      if (bal.settledGlowAlpha > 0.05) {
+        ctx.shadowColor = i === 0 ? `rgba(16,185,129,${0.25 * bal.settledGlowAlpha})` : palette.accentSoft;
+        ctx.shadowBlur = 24;
+      }
       ctx.fillStyle = palette.cardBg;
       ctx.strokeStyle = i === 0 ? palette.ink : palette.accent;
       ctx.lineWidth = 4;
       drawRoundedRect(ctx, px - 145, -135, 290, 115, 24);
       ctx.fill();
+      ctx.shadowBlur = 0;
       ctx.stroke();
 
       const panText = i === 0 ? vd.leftPan || "2x + 4" : vd.rightPan || "14";
@@ -4049,6 +4617,45 @@ export function renderSlideFrame(
         crossProgress,
         notationMode,
       });
+      ctx.restore();
+
+      // Dual-sided simultaneous cancellation lift-off ghost badge
+      if (hasCancellation && bal.cancelFadeAlpha > 0.02 && slide.crossOutPart) {
+        const gy = -169 - bal.cancelLiftP * 75;
+        const gScale = 1 - bal.cancelLiftP * 0.18;
+        ctx.save();
+        ctx.globalAlpha = enter * bal.cancelFadeAlpha;
+        ctx.translate(px, gy);
+        ctx.scale(gScale, gScale);
+        drawRoundedRect(ctx, -75, -26, 150, 52, 26);
+        ctx.fillStyle = "#EF4444";
+        ctx.fill();
+
+        drawRichMath(ctx, slide.crossOutPart, {
+          cx: 0,
+          cy: 0,
+          baseSize: 28,
+          maxWidth: 125,
+          inkColor: "#FFFFFF",
+          accentColor: "#FFFFFF",
+          notationMode,
+        });
+
+        if (bal.cancelSlashP > 0.02) {
+          ctx.save();
+          ctx.rotate(-0.24);
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 5;
+          ctx.lineCap = "round";
+          const halfSpan = 56 * bal.cancelSlashP;
+          ctx.beginPath();
+          ctx.moveTo(-halfSpan, 0);
+          ctx.lineTo(halfSpan, 0);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+      }
     });
 
     // Center '=' equality pivot badge
@@ -4099,6 +4706,11 @@ export function renderSlideFrame(
     const mistakeIdx = slide.visualData?.mistakeLineIndex ?? 1;
     const revealAt = Math.min(duration * 0.52, 1.75);
     const revealed = slideElapsedSec >= revealAt;
+    const sinceReveal = Math.max(0, slideElapsedSec - revealAt);
+    const slashAnimP = revealed ? easeOutCubic(Math.min(1, sinceReveal / 0.36)) : 0;
+    const mistakeBurst = revealed
+      ? computeAnswerBurstFrame(centerX, stageCenterY - 125 + mistakeIdx * 160, sinceReveal / 0.95, 0.85, slideIndex)
+      : null;
 
     drawRichMath(ctx, slide.mainExpression, {
       cx: centerX,
@@ -4110,13 +4722,24 @@ export function renderSlideFrame(
       notationMode,
     });
 
+    if (mistakeBurst && mistakeBurst.active) {
+      drawAnswerBurstAt(
+        ctx,
+        mistakeBurst,
+        centerX,
+        stageCenterY - 125 + mistakeIdx * 160,
+        palette.accent,
+        palette.secondaryAccent,
+        enter
+      );
+    }
+
     const steps = slide.steps && slide.steps.length > 0 ? slide.steps : [];
     const startY = stageCenterY - 125;
     const rowGap = 160;
 
     steps.forEach((st, idx) => {
       const isMistake = idx === mistakeIdx;
-      const sinceReveal = Math.max(0, slideElapsedSec - revealAt);
       const shakeX =
         revealed && isMistake && sinceReveal < 0.75
           ? Math.sin(sinceReveal * 34) * 10 * Math.exp(-sinceReveal * 4.5)
@@ -4151,9 +4774,36 @@ export function renderSlideFrame(
         inkColor: revealed && isMistake ? palette.accent : palette.ink,
         accentColor: palette.accent,
         crossOutPart: revealed && isMistake ? st.expr : undefined,
-        crossProgress: revealed && isMistake ? 1 : 0,
+        crossProgress: revealed && isMistake ? slashAnimP : 0,
         notationMode,
       });
+
+      if (revealed && isMistake && slashAnimP > 0.04) {
+        const mBox = measureRichMathBox(ctx, st.expr, {
+          baseSize: 40,
+          maxWidth: 420,
+          notationMode,
+        });
+        const slX = 385 - Math.min(180, mBox.width * 0.48);
+        const slW = Math.min(360, mBox.width * 0.96);
+        const ex = slX + slW * slashAnimP;
+        const ey = ry + 20 - 40 * slashAnimP;
+        ctx.save();
+        ctx.strokeStyle = palette.accent;
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(slX, ry + 20);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        if (slashAnimP < 0.96) {
+          ctx.fillStyle = palette.accent;
+          ctx.beginPath();
+          ctx.arc(ex, ey, 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
 
       const statusText = revealed
         ? isMistake
@@ -4207,28 +4857,42 @@ export function renderSlideFrame(
     const vd = slide.visualData || {};
     const tradLines = vd.traditionalLines || ["الخطوة 1...", "الخطوة 2...", "الخطوة 3..."];
     const shortcut = vd.shortcutLine || slide.mainExpression;
+    const smartEnter = easeOutBack(Math.max(0, Math.min(1, (slideElapsedSec - 0.4) / 0.5)));
+    const divWipe = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.22) / 0.42)));
 
     // Top Panel: Traditional Method
     ctx.save();
     ctx.globalAlpha = enter;
-    drawRoundedRect(ctx, 88, stageCenterY - 350, CANVAS_WIDTH - 176, 310, 28);
+    drawRoundedRect(ctx, 88, stageCenterY - 350, CANVAS_WIDTH - 176, 300, 28);
     ctx.fillStyle = palette.cardBg;
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = palette.cardBorder;
     ctx.stroke();
 
+    drawPill(
+      ctx,
+      "✗ طريقة مطوّلة",
+      214,
+      stageCenterY - 302,
+      palette.bgSecondary,
+      palette.muted,
+      undefined,
+      20,
+      enter
+    );
+
     ctx.font = `700 30px ${fontPair.canvasDisplay}`;
     ctx.fillStyle = palette.muted;
     ctx.textAlign = "right";
     ctx.direction = "rtl";
-    ctx.fillText(vd.traditionalLabel || "الطريقة التقليدية", CANVAS_WIDTH - 128, stageCenterY - 295);
+    ctx.fillText(vd.traditionalLabel || "الطريقة التقليدية", CANVAS_WIDTH - 128, stageCenterY - 300);
 
     tradLines.slice(0, 4).forEach((ln, idx) => {
       drawRichMath(ctx, ln, {
         cx: centerX,
         cy: stageCenterY - 220 + idx * 52,
-        baseSize: 40,
+        baseSize: 38,
         maxWidth: 780,
         inkColor: palette.muted,
         accentColor: palette.accent,
@@ -4237,28 +4901,79 @@ export function renderSlideFrame(
     });
     ctx.restore();
 
+    // Animated VS Divider Wipe & Emblem
+    ctx.save();
+    ctx.globalAlpha = enter * 0.78 * divWipe;
+    const divW = 904 * divWipe;
+    const divGrad = ctx.createLinearGradient(centerX - divW / 2, stageCenterY - 20, centerX + divW / 2, stageCenterY - 20);
+    divGrad.addColorStop(0, "rgba(0,0,0,0)");
+    divGrad.addColorStop(0.5, palette.accent);
+    divGrad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = divGrad;
+    ctx.fillRect(centerX - divW / 2, stageCenterY - 22, divW, 4);
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = enter;
+    ctx.translate(centerX, stageCenterY - 20);
+    ctx.scale(0.6 + 0.4 * smartEnter, 0.6 + 0.4 * smartEnter);
+    ctx.rotate((((1 - Math.min(1, smartEnter)) * -18) * Math.PI) / 180);
+    ctx.shadowColor = "rgba(230, 57, 40, 0.34)";
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 8;
+    drawRoundedRect(ctx, -42, -26, 84, 52, 26);
+    ctx.fillStyle = palette.accent;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = palette.bg;
+    ctx.stroke();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `800 26px "IBM Plex Mono", monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = "ltr";
+    ctx.fillText("VS", 0, 2);
+    ctx.restore();
+
     // Bottom Panel: Smart Shortcut
-    const smartEnter = easeOutBack(Math.max(0, Math.min(1, (slideElapsedSec - 0.4) / 0.5)));
     ctx.save();
     ctx.globalAlpha = smartEnter;
-    drawRoundedRect(ctx, 88, stageCenterY + 10, CANVAS_WIDTH - 176, 260, 28);
+    const sScale = 0.92 + 0.08 * smartEnter;
+    ctx.translate(centerX, stageCenterY + 144);
+    ctx.scale(sScale, sScale);
+    ctx.translate(-centerX, -(stageCenterY + 144));
+    drawRoundedRect(ctx, 88, stageCenterY + 14, CANVAS_WIDTH - 176, 260, 28);
     ctx.fillStyle = palette.accentSoft;
     ctx.fill();
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = palette.accent;
     ctx.stroke();
 
+    drawPill(
+      ctx,
+      "⚡ أسرع 5× بالذهن",
+      228,
+      stageCenterY + 66,
+      palette.accent,
+      "#FFFFFF",
+      undefined,
+      20,
+      smartEnter
+    );
+
     ctx.font = `800 34px ${fontPair.canvasDisplay}`;
     ctx.fillStyle = palette.accent;
     ctx.textAlign = "right";
     ctx.direction = "rtl";
-    ctx.fillText(vd.shortcutLabel || "الطريقة الذهنية السريعة", CANVAS_WIDTH - 128, stageCenterY + 70);
+    ctx.fillText(vd.shortcutLabel || "الطريقة الذهنية السريعة", CANVAS_WIDTH - 128, stageCenterY + 68);
 
     drawRichMath(ctx, shortcut, {
       cx: centerX,
-      cy: stageCenterY + 170,
-      baseSize: 56,
-      maxWidth: 820,
+      cy: stageCenterY + 172,
+      baseSize: 54,
+      maxWidth: 800,
       inkColor: palette.ink,
       accentColor: palette.accent,
       alpha: smartEnter,
@@ -4293,7 +5008,40 @@ export function renderSlideFrame(
       baseFontPx: 102,
     });
 
+    const challengeAnswer = slide.visualData?.challengeAnswer?.trim() || "";
+    const flip3D = challengeAnswer ? computeCardFlip3D(slideElapsedSec, 2.9, 0.56) : null;
+    const showAnswer = Boolean(
+      challengeAnswer && (flip3D ? flip3D.showingBack : slideElapsedSec >= 3.05)
+    );
+    const rolledChallengeAns = challengeAnswer
+      ? (computeRollupDisplayExpression(challengeAnswer, slideElapsedSec, 3.16, 0.55) ??
+          challengeAnswer)
+      : "";
+    const secondTickBeat = rem > 0.1 ? Math.pow(rem - Math.floor(rem), 2) : 0;
+    const pillCenterY = useOrbital ? Math.max(stageCenterY + 342, geom.cy + geom.outerR + 172) : stageCenterY + 292;
+    const outBurst = showAnswer
+      ? computeAnswerBurstFrame(
+          centerX,
+          pillCenterY,
+          Math.min(1, (slideElapsedSec - 3.05) / 1.05),
+          isBurstEnhancedMotion(motionStyle) ? 1.25 : 0.95,
+          slideIndex + 3
+        )
+      : null;
+
+    if (outBurst && outBurst.active) {
+      drawAnswerBurstAt(ctx, outBurst, centerX, pillCenterY, palette.accent, palette.secondaryAccent, enter);
+    }
+
     ctx.save();
+    if (secondTickBeat > 0.02) {
+      ctx.globalAlpha = enter * 0.42 * secondTickBeat;
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(centerX, ringY, 52 + 12 * secondTickBeat, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.globalAlpha = enter * 0.85;
     ctx.strokeStyle = palette.cardBorder;
     ctx.lineWidth = 10;
@@ -4386,48 +5134,44 @@ export function renderSlideFrame(
       });
     }
 
-    const challengeAnswer = slide.visualData?.challengeAnswer?.trim() || "";
-    const showAnswer = Boolean(challengeAnswer && slideElapsedSec >= 3.05);
     const answerPop = showAnswer ? easeOutBack(Math.min(1, (slideElapsedSec - 3.05) / 0.45)) : 1;
-    const pillY = useOrbital ? Math.max(stageCenterY + 342, geom.cy + geom.outerR + 172) : stageCenterY + 292;
+    const pillY = pillCenterY;
 
     ctx.save();
-    if (showAnswer) {
-      const sc = 0.82 + 0.18 * answerPop;
-      ctx.translate(centerX, pillY);
-      ctx.scale(sc, sc);
-      drawPill(
-        ctx,
-        `الإجابة: ${challengeAnswer}`,
-        0,
-        0,
-        palette.accent,
-        "#FFFFFF",
-        undefined,
-        36,
-        enter,
-        notationMode,
-        "#FFFFFF"
-      );
-    } else {
-      drawPill(
-        ctx,
-        slide.badgeText || "اكتب الإجابة بالتعليقات",
-        centerX,
-        pillY,
-        palette.badgeBg,
-        palette.badgeText,
-        undefined,
-        36,
-        enter,
-        notationMode,
-        palette.accent
-      );
+    ctx.translate(centerX, pillY);
+    const sc = showAnswer ? 0.86 + 0.14 * answerPop : 1;
+    if (flip3D) {
+      ctx.scale(flip3D.scaleX * sc, sc);
+      ctx.transform(1, Math.tan((flip3D.skewYDeg * Math.PI) / 180), 0, 1, 0, 0);
+      if (flip3D.highlightRim > 0.15) {
+        ctx.shadowColor = palette.accent;
+        ctx.shadowBlur = 18 * flip3D.highlightRim;
+      }
+    } else if (showAnswer) {
+      const altSc = 0.82 + 0.18 * answerPop;
+      ctx.scale(altSc, altSc);
     }
+    drawPill(
+      ctx,
+      showAnswer
+        ? `الإجابة: ${rolledChallengeAns}`
+        : slide.badgeText || "اكتب الإجابة بالتعليقات",
+      0,
+      0,
+      showAnswer ? palette.accent : palette.badgeBg,
+      showAnswer ? "#FFFFFF" : palette.badgeText,
+      undefined,
+      36,
+      enter,
+      notationMode,
+      showAnswer ? "#FFFFFF" : palette.accent
+    );
     ctx.restore();
   } else if (slide.layout === "animated_diagram") {
     const board = { x: 140, y: stageCenterY - 360, w: 800, h: 560 };
-    const frame = computeAnimatedDiagramFrame(slide.visualData?.animatedDiagram, progress, board);
+    const frame = computeAnimatedDiagramFrame(slide.visualData?.animatedDiagram, progress, board, {
+      riemannEnabled: isCalculusRiemannMotion(motionStyle),
+    });
     const resolveDiagramColor = (role: DiagramColorRole) => {
       if (role === "secondary") return palette.secondaryAccent;
       if (role === "muted") return palette.muted;
@@ -4537,9 +5281,42 @@ export function renderSlideFrame(
 
       ctx.save();
 
+      if (curve.riemannBars && curve.riemannBars.length > 0) {
+        const barCol = areaPulse > 0.2 ? glowColor : col;
+        for (const bar of curve.riemannBars) {
+          ctx.save();
+          drawRoundedRect(ctx, bar.x, bar.y, bar.w, bar.h, 2);
+          ctx.globalAlpha = enter * bar.alpha;
+          ctx.fillStyle = barCol;
+          ctx.fill();
+          ctx.globalAlpha = enter * Math.min(0.9, bar.alpha + 0.35);
+          ctx.strokeStyle = barCol;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (curve.riemannCount && curve.riemannCount > 0) {
+          ctx.save();
+          drawRoundedRect(ctx, board.x + board.w - 134, board.y + 18 + cIdx * 42, 116, 34, 12);
+          ctx.fillStyle = palette.cardBg;
+          ctx.globalAlpha = enter * 0.92;
+          ctx.fill();
+          ctx.globalAlpha = enter;
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = col;
+          ctx.stroke();
+          ctx.fillStyle = col;
+          ctx.font = `800 19px "IBM Plex Mono", monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(`n = ${curve.riemannCount}`, board.x + board.w - 76, board.y + 35 + cIdx * 42);
+          ctx.restore();
+        }
+      }
+
       if (curve.areaPolygon && curve.areaPolygon.length >= 4) {
         ctx.save();
-        ctx.globalAlpha = enter * (0.22 + 0.22 * areaPulse);
+        ctx.globalAlpha = enter * (curve.riemannBars && curve.riemannBars.length > 0 ? 0.1 + 0.14 * areaPulse : 0.22 + 0.22 * areaPulse);
         ctx.fillStyle = areaPulse > 0.2 ? glowColor : col;
         ctx.beginPath();
         ctx.moveTo(curve.areaPolygon[0].x, curve.areaPolygon[0].y);
@@ -5091,13 +5868,21 @@ export function renderSlideFrame(
       ctx.fill();
       ctx.restore();
 
-      // Animated circumference stroke
+      // Animated circumference stroke + compass drawing point
       ctx.strokeStyle = palette.accent;
       ctx.lineWidth = 8;
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.arc(cx, cy, rad, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * lineDraw);
       ctx.stroke();
+
+      if (lineDraw > 0.04 && lineDraw < 0.98) {
+        const cAng = -Math.PI / 2 + lineDraw * Math.PI * 2;
+        ctx.fillStyle = palette.secondaryAccent;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(cAng) * rad, cy + Math.sin(cAng) * rad, 9, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       // Animated radius line
       ctx.strokeStyle = palette.ink;
@@ -5612,8 +6397,16 @@ export function renderSlideFrame(
     }
     ctx.restore();
 
-    // Curved Branching Arrows
+    // Curved Branching Arrows + Animated Energy Beads
     if (branchP > 0.04) {
+      const beadT1 = (slideElapsedSec * 0.95) % 1;
+      const beadT2 = (slideElapsedSec * 0.95 + 0.5) % 1;
+      const l1 = computeQuadBezierPoint(304, stageCenterY - 114, 255, stageCenterY - 72, 298, stageCenterY - 38, beadT1);
+      const r1 = computeQuadBezierPoint(776, stageCenterY - 114, 825, stageCenterY - 72, 782, stageCenterY - 38, beadT1);
+      const l2 = computeQuadBezierPoint(304, stageCenterY - 114, 255, stageCenterY - 72, 298, stageCenterY - 38, beadT2);
+      const r2 = computeQuadBezierPoint(776, stageCenterY - 114, 825, stageCenterY - 72, 782, stageCenterY - 38, beadT2);
+      const glowAmp = isBranchGlowMotion(motionStyle) ? 1 : 0.72;
+
       ctx.save();
       ctx.globalAlpha = branchP;
       ctx.lineWidth = 5.5;
@@ -5632,6 +6425,18 @@ export function renderSlideFrame(
       ctx.closePath();
       ctx.fill();
 
+      ctx.globalAlpha = branchP * 0.9;
+      ctx.fillStyle = palette.secondaryAccent;
+      ctx.beginPath();
+      ctx.arc(l1.x, l1.y, 6.5 * glowAmp, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = branchP * 0.55;
+      ctx.fillStyle = palette.ink;
+      ctx.beginPath();
+      ctx.arc(l2.x, l2.y, 4.5 * glowAmp, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = branchP;
       ctx.strokeStyle = palette.accent;
       ctx.beginPath();
       ctx.moveTo(776, stageCenterY - 114);
@@ -5643,6 +6448,17 @@ export function renderSlideFrame(
       ctx.lineTo(782, stageCenterY - 54);
       ctx.lineTo(798, stageCenterY - 48);
       ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = branchP * 0.95;
+      ctx.fillStyle = palette.accent;
+      ctx.beginPath();
+      ctx.arc(r1.x, r1.y, 7 * glowAmp, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = branchP * 0.65;
+      ctx.fillStyle = palette.secondaryAccent;
+      ctx.beginPath();
+      ctx.arc(r2.x, r2.y, 4.5 * glowAmp, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -5920,11 +6736,14 @@ export function renderSlideFrame(
         { val: qc.bottomLeft, x: diagX + 82, y: diagY + 186, border: palette.ink },
         { val: qc.topRight, x: diagX + 562, y: diagY + 54, border: palette.accent },
         { val: qc.bottomRight, x: diagX + 562, y: diagY + 186, border: palette.secondaryAccent },
-      ].forEach((tile) => {
+      ].forEach((tile, tIdx) => {
+        const tileFlip = computeCardFlip3D(progress, 0.12 + tIdx * 0.06, 0.22);
+        const tileScale = 0.86 + 0.14 * step1P;
         ctx.save();
         ctx.globalAlpha = step1P;
         ctx.translate(tile.x + 92, tile.y + 46);
-        ctx.scale(0.86 + 0.14 * step1P, 0.86 + 0.14 * step1P);
+        ctx.scale(tileFlip.scaleX * tileScale, tileScale);
+        ctx.transform(1, Math.tan((tileFlip.skewYDeg * Math.PI) / 180), 0, 1, 0, 0);
         ctx.translate(-(tile.x + 92), -(tile.y + 46));
         drawRoundedRect(ctx, tile.x, tile.y, 184, 92, 20);
         ctx.fillStyle = palette.bgSecondary;
@@ -5932,12 +6751,12 @@ export function renderSlideFrame(
         ctx.lineWidth = 3;
         ctx.strokeStyle = tile.border;
         ctx.stroke();
-        drawRichMath(ctx, tile.val, {
+        drawRichMath(ctx, tileFlip.showingBack ? tile.val : "?", {
           cx: tile.x + 92,
           cy: tile.y + 46,
           baseSize: 42,
           maxWidth: 156,
-          inkColor: palette.ink,
+          inkColor: tileFlip.showingBack ? palette.ink : palette.muted,
           accentColor: palette.accent,
           alpha: step1P,
           notationMode,
@@ -6035,6 +6854,50 @@ export function renderSlideFrame(
 
   ctx.restore();
   ctx.restore(); // end transition transform/alpha
+
+  // 3B. Impact Reveal Micro-Flash Overlay
+  if (impactShake.flashAlpha > 0.01) {
+    ctx.save();
+    ctx.globalAlpha = impactShake.flashAlpha;
+    ctx.fillStyle = isDarkStage ? "#FFFFFF" : palette.accent;
+    ctx.fillRect(0, 0, spec.width, spec.height);
+    ctx.restore();
+  }
+
+  // 3C. Audio-Reactive 16-Bar Studio Equalizer
+  if (shouldShowAudioSpectrum(motionStyle, visualStyle?.audioVisualizer)) {
+    const spectrumBars = computeAudioSpectrumBars(liveVoicePulse, ambientT, 16);
+    const isVert = spec.id === "9:16";
+    const eqW = isVert ? 390 : 320;
+    const eqH = isVert ? 54 : 28;
+    const eqTop = isVert ? 1692 : 988;
+    const eqLeft = (spec.width - eqW) / 2 + 8;
+    const usableW = eqW - 16;
+    const barW = isVert ? 12 : 9;
+    const maxBarH = isVert ? 50 : 24;
+    const step = (usableW - barW) / 15;
+    const centerY = eqTop + eqH / 2;
+
+    ctx.save();
+    spectrumBars.forEach((val, bIdx) => {
+      const barH = Math.max(6, Math.round(val * maxBarH));
+      const bx = eqLeft + bIdx * step;
+      const by = centerY - barH / 2;
+      const isMid = bIdx >= 5 && bIdx <= 10;
+      const barCol = isMid ? palette.accent : palette.secondaryAccent;
+      ctx.globalAlpha = 0.45 + 0.55 * val;
+      if (val > 0.62) {
+        ctx.shadowColor = barCol;
+        ctx.shadowBlur = 10;
+      } else {
+        ctx.shadowBlur = 0;
+      }
+      ctx.fillStyle = barCol;
+      drawRoundedRect(ctx, bx, by, barW, barH, barW / 2);
+      ctx.fill();
+    });
+    ctx.restore();
+  }
 
   // 4. Synchronized Word-by-Word Arabic Captions (Optional & Customizable)
   if (overlay.showCaptions && !slide.hideCaption) {

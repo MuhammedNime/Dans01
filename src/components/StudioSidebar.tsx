@@ -33,6 +33,7 @@ import {
 } from "../engine/visualDirector";
 import { EXTRA_PRESETS } from "../presets";
 import type {
+  CameraMotionMode,
   CaptionHighlightStyle,
   MathProject,
   NotationMode,
@@ -561,6 +562,14 @@ export function StudioSidebar({
                     STAGE_MOTION_OPTIONS.find((m) => m.id === motionStyle)?.label || "حركة مخصّصة"
                   );
                 }}
+                onChangeCameraMotion={(cameraMotion: CameraMotionMode) => {
+                  onUpdateBrand({
+                    visualStyle: {
+                      ...project.brand.visualStyle,
+                      cameraMotion,
+                    },
+                  });
+                }}
               />
 
               {/* 16 Palettes + Custom Color Toggle */}
@@ -814,10 +823,10 @@ export function StudioSidebar({
                 </div>
               </div>
 
-              {/* 6 Stage Motion & Animation Personalities */}
+              {/* Stage Motion & Animation Personalities */}
               <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
                 <span className="text-xs font-semibold text-slate-700">
-                  شخصية الحركة والأنيميشن (6 أنماط)
+                  شخصية الحركة والأنيميشن ({STAGE_MOTION_OPTIONS.length} أنماط)
                 </span>
                 <div className="grid grid-cols-2 gap-1.5">
                   {STAGE_MOTION_OPTIONS.map((m) => {
@@ -852,6 +861,88 @@ export function StudioSidebar({
                       </button>
                     );
                   })}
+                </div>
+
+                {/* Smart Camera Pan & Zoom Mode */}
+                <div className="pt-2 flex flex-col gap-1">
+                  <span className="text-[11px] font-semibold text-slate-600">
+                    تتبع الكاميرا الذكي (Pan & Zoom)
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: "auto", label: "تلقائي" },
+                        { id: "on", label: "مفعّل دائماً" },
+                        { id: "off", label: "إيقاف" },
+                      ] as const
+                    ).map((camOpt) => {
+                      const activeCam = (project.brand.visualStyle?.cameraMotion || "auto") === camOpt.id;
+                      return (
+                        <button
+                          key={camOpt.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateBrand({
+                              visualStyle: {
+                                ...project.brand.visualStyle,
+                                cameraMotion: camOpt.id,
+                              },
+                            })
+                          }
+                          className={`min-h-[34px] px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
+                            activeCam
+                              ? "border-slate-900 bg-slate-900 text-white"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {camOpt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Audio-Reactive Spectrum Bars Toggle */}
+                <div className="pt-2 flex flex-col gap-1">
+                  <span className="text-[11px] font-semibold text-slate-600">
+                    مطياف الصوت التفاعلي (Audio Bars)
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: "auto", value: undefined, label: "تلقائي" },
+                        { id: "on", value: true, label: "مفعّل دائماً" },
+                        { id: "off", value: false, label: "إيقاف" },
+                      ] as const
+                    ).map((audioOpt) => {
+                      const currentVal = project.brand.visualStyle?.audioVisualizer;
+                      const activeAudio =
+                        audioOpt.value === undefined
+                          ? currentVal === undefined
+                          : currentVal === audioOpt.value;
+                      return (
+                        <button
+                          key={audioOpt.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateBrand({
+                              visualStyle: {
+                                ...project.brand.visualStyle,
+                                audioVisualizer: audioOpt.value,
+                              },
+                            })
+                          }
+                          className={`min-h-[34px] px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
+                            activeAudio
+                              ? "border-slate-900 bg-slate-900 text-white"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {audioOpt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

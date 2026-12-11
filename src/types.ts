@@ -26,7 +26,16 @@ export type SlideLayout =
 
 export type SlideTheme = "light" | "dark" | "navy" | "chalkboard" | "paper";
 
-export type SlideTransitionType = "none" | "fade" | "slide_up" | "zoom" | "slide_right" | "flip_pop";
+export type SlideTransitionType =
+  | "none"
+  | "fade"
+  | "slide_up"
+  | "zoom"
+  | "slide_right"
+  | "flip_pop"
+  | "iris_wipe"
+  | "whip_pan"
+  | "match_cut";
 
 export type VoiceName = "Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr";
 
@@ -191,10 +200,13 @@ export interface VideoPlanSlideHint {
   goal: string;
 }
 
+export type PlanChatStage = "discussing" | "plan_ready" | "execute_now";
+
 export interface VideoPlanProposal {
   title: string;
   formatStyle: VideoFormatStyle;
   estimatedSlides: number;
+  ruleSummary?: string;
   summary: string;
   slides: VideoPlanSlideHint[];
 }
@@ -203,6 +215,7 @@ export interface PlanChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  stage?: PlanChatStage;
   plan?: VideoPlanProposal | null;
 }
 
@@ -210,6 +223,8 @@ export interface SlideStep {
   expr: string;
   note: string;
   spokenCue?: string;
+  accentPart?: string;
+  crossOutPart?: string;
 }
 
 export interface StripItem {
@@ -293,6 +308,7 @@ export interface AnimatedFunctionCurve {
   areaToX?: number;
   areaToExpr?: string;
   tangentDot?: boolean;
+  riemannMode?: "auto" | "steps" | "off";
 }
 
 export type AnimatedShapeKind =
@@ -433,7 +449,16 @@ export type StageMotionPreset =
   | "manim_glow"
   | "neon_pulse"
   | "chalk_sketch"
-  | "handwriting_flow";
+  | "handwriting_flow"
+  | "pen_strike"
+  | "camera_focus"
+  | "cinematic_burst"
+  | "branch_cascade"
+  | "kinetic_slam"
+  | "calculus_riemann"
+  | "audio_reactive";
+
+export type CameraMotionMode = "auto" | "on" | "off";
 
 export interface BrandVisualStyle {
   presentationPackId?: string;
@@ -441,6 +466,8 @@ export interface BrandVisualStyle {
   fontPreset?: FontStylePreset;
   cardStyle?: CardStylePreset;
   motionStyle?: StageMotionPreset;
+  cameraMotion?: CameraMotionMode;
+  audioVisualizer?: boolean;
   patternOpacity?: number; // 0.4 to 1.6 multiplier
 }
 
@@ -535,6 +562,7 @@ export type ExportQuality = "1080p" | "720p";
 export interface QuestionAnalysisSummary {
   coreQuestion: string;
   mathDomain: string;
+  foundationalRule?: string;
   solvedStepsCheck: string;
   exactFinalAnswer: string;
   strictScopeRule?: string;

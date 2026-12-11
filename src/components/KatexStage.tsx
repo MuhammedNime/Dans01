@@ -29,6 +29,25 @@ import {
   resolveEffectiveMotionStyle,
   resolveFontFamilies,
 } from "../engine/visualDirector";
+import {
+  computeAnswerBurstFrame,
+  computeAudioSpectrumBars,
+  computeBalancePhysicsFrame,
+  computeCardFlip3D,
+  computeImpactShakeFrame,
+  computeQuadBezierPoint,
+  computeRollupDisplayExpression,
+  computeStageCameraFrame,
+  computeStampSlamFrame,
+  computeStepWritingState,
+  computeTransitionFx,
+  isBranchGlowMotion,
+  isBurstEnhancedMotion,
+  isCalculusRiemannMotion,
+  shouldEnablePenWriting,
+  shouldShowAudioSpectrum,
+  type AnswerBurstFrame,
+} from "../engine/stageMotionFx";
 import type { ChannelBrand, DiagramColorRole, MathSlide, VideoAspectRatio } from "../types";
 import { KatexMath } from "./KatexMath";
 
@@ -82,6 +101,94 @@ function RadialTicksSvg({
           />
         );
       })}
+    </g>
+  );
+}
+
+function PenNibSvg({
+  accentColor,
+  isLightBoard,
+}: {
+  accentColor: string;
+  isLightBoard: boolean;
+}) {
+  return (
+    <div style={{ position: "relative", width: "46px", height: "54px" }}>
+      <div
+        style={{
+          position: "absolute",
+          left: "-4px",
+          bottom: "-5px",
+          width: "12px",
+          height: "12px",
+          borderRadius: "9999px",
+          backgroundColor: accentColor,
+          boxShadow: `0 0 14px ${accentColor}`,
+        }}
+      />
+      <svg width="46" height="54" viewBox="0 0 46 54" fill="none">
+        <path
+          d="M4 50 L14 34 L36 6 C38 3 42 4 43 7 C44 9 43 12 41 14 L19 40 Z"
+          fill={isLightBoard ? "#0F172A" : "#F8FAFC"}
+          stroke={accentColor}
+          strokeWidth="2.5"
+          strokeLinejoin="round"
+        />
+        <path d="M4 50 L14 34 L19 40 Z" fill={accentColor} />
+      </svg>
+    </div>
+  );
+}
+
+function AnswerBurstSvg({
+  burst,
+  cx,
+  cy,
+  accentColor,
+  secondaryColor,
+}: {
+  burst: AnswerBurstFrame;
+  cx: number;
+  cy: number;
+  accentColor: string;
+  secondaryColor: string;
+}) {
+  if (!burst.active) return null;
+  return (
+    <g>
+      {burst.ring1Alpha > 0.02 && (
+        <circle
+          cx={cx}
+          cy={cy}
+          r={burst.ring1Radius}
+          fill="none"
+          stroke={accentColor}
+          strokeWidth={5}
+          opacity={burst.ring1Alpha}
+        />
+      )}
+      {burst.ring2Alpha > 0.02 && (
+        <circle
+          cx={cx}
+          cy={cy}
+          r={burst.ring2Radius}
+          fill="none"
+          stroke={secondaryColor}
+          strokeWidth={3.5}
+          strokeDasharray="10 8"
+          opacity={burst.ring2Alpha}
+        />
+      )}
+      {burst.particles.map((pt, i) => (
+        <circle
+          key={i}
+          cx={pt.x}
+          cy={pt.y}
+          r={Math.max(1.5, pt.radius)}
+          fill={pt.useSecondary ? secondaryColor : accentColor}
+          opacity={pt.alpha}
+        />
+      ))}
     </g>
   );
 }
@@ -212,19 +319,6 @@ export function KatexStage({
         : (1 - enter) * 44;
   const stageMotionScale = motionStyle === "kinetic_pop" ? 0.94 + 0.06 * pop : 1;
 
-  const transType = overlay.transition || "none";
-  const transP = easeOutCubic(Math.min(1, slideElapsedSec / 0.38));
-  const transPop = easeOutBack(Math.min(1, slideElapsedSec / 0.42));
-  const transOpacity = transType === "none" ? 1 : transP;
-  const transTranslateX = transType === "slide_right" ? (1 - transP) * 90 : 0;
-  const transTranslateY = transType === "slide_up" ? (1 - transP) * 70 : 0;
-  const transScale =
-    transType === "zoom"
-      ? 0.92 + 0.08 * transP
-      : transType === "flip_pop"
-        ? 0.86 + 0.14 * transPop
-        : 1;
-
   // Captions logic matching 6-word karaoke window + Voice-Synced Cue Engine
   const cueState = computeNarrationCueState(
     slide.narration,
@@ -233,6 +327,20 @@ export function KatexStage({
     getSpeechWindowRatio(slide, brand.audioSettings)
   );
   const liveVoicePulse = Math.max(cueState.voicePulse, Math.min(1, audioAmplitude * 1.45));
+
+  const transType = overlay.transition || "none";
+  const prevSlide = slideIndex > 0 && allSlides ? allSlides[slideIndex - 1] : null;
+  const transFx = computeTransitionFx(transType, slideElapsedSec, Boolean(prevSlide));
+  const showAudioBars = shouldShowAudioSpectrum(motionStyle, visualStyle?.audioVisualizer);
+  const spectrumBars = showAudioBars ? computeAudioSpectrumBars(liveVoicePulse, ambientT, 16) : [];
+  const impactShake = computeImpactShakeFrame({
+    slide,
+    motionStyle,
+    slideElapsedSec,
+    duration,
+    cameraMode: visualStyle?.cameraMotion || "auto",
+  });
+
   const words = cueState.words;
   const activeWordIdx = cueState.activeWordIdx;
   const windowSize = 6;
@@ -242,6 +350,33 @@ export function KatexStage({
 
   const overallProgress = (slideIndex + progress) / Math.max(1, totalSlides);
   const stageCenterY = 860;
+
+  const morphFrameForCam =
+    slide.layout === "equation_morph"
+      ? computeMorphFrame(
+          slide,
+          slideElapsedSec,
+          duration,
+          540,
+          stageCenterY,
+          (expr, tok, fSize, cx, maxW) => measureRichMathTokenX(expr, tok, fSize, cx, maxW, notationMode)
+        )
+      : undefined;
+  const liveSolveFrameForCam =
+    slide.layout === "live_solve"
+      ? computeLiveSolveFrame(slide, slideElapsedSec, duration)
+      : undefined;
+  const cameraFrame = computeStageCameraFrame({
+    slide,
+    motionStyle,
+    cameraMode: visualStyle?.cameraMotion || "auto",
+    slideElapsedSec,
+    duration,
+    progress,
+    stageCenterY,
+    morphFrame: morphFrameForCam,
+    liveSolveFrame: liveSolveFrameForCam,
+  });
 
   const logoTime = globalElapsedSec ?? slideElapsedSec;
   const logoPlacement = computeLogoPlacement(brand, logoTime, spec.width, spec.height);
@@ -512,18 +647,20 @@ export function KatexStage({
             <span style={{ position: "absolute", bottom: -2, right: -2, width: 28, height: 28, borderBottom: `4px solid ${palette.accent}`, borderRight: `4px solid ${palette.accent}` }} />
           </div>
         )}
-        {(cardStyle === "neon_glow" || motionStyle === "neon_pulse") && (
+        {(cardStyle === "neon_glow" || motionStyle === "neon_pulse" || motionStyle === "cinematic_burst") && (
           <div
             style={{
               position: "absolute",
               inset: "20px",
               borderRadius: "28px",
-              border: `${motionStyle === "neon_pulse" ? 2 + 1.2 * (0.5 + 0.5 * Math.sin(ambientT * 3.1)) : 2}px solid ${palette.accent}`,
+              border: `${motionStyle === "neon_pulse" || motionStyle === "cinematic_burst" ? 2 + 1.2 * (0.5 + 0.5 * Math.sin(ambientT * 3.1)) : 2}px solid ${palette.accent}`,
               boxShadow: `inset 0 0 ${motionStyle === "neon_pulse" ? 28 + 14 * (0.5 + 0.5 * Math.sin(ambientT * 3.1)) : 28}px ${palette.accentSoft}, 0 0 ${motionStyle === "neon_pulse" ? 22 + 16 * (0.5 + 0.5 * Math.sin(ambientT * 3.1)) : 24}px ${palette.accentSoft}`,
               opacity:
                 motionStyle === "neon_pulse"
                   ? Math.min(0.95, 0.48 + 0.28 * (0.5 + 0.5 * Math.sin(ambientT * 3.1)) + 0.22 * liveVoicePulse)
-                  : 0.65,
+                  : motionStyle === "cinematic_burst"
+                    ? 0.42 + 0.24 * liveVoicePulse
+                    : 0.65,
               pointerEvents: "none",
             }}
           />
@@ -555,10 +692,17 @@ export function KatexStage({
           style={{
             position: "absolute",
             inset: 0,
-            opacity: transOpacity,
+            opacity: transFx.opacity,
             transform:
-              transTranslateX !== 0 || transTranslateY !== 0 || transScale !== 1
-                ? `translate(${transTranslateX}px, ${transTranslateY}px) scale(${transScale})`
+              transFx.translateX !== 0 ||
+              transFx.translateY !== 0 ||
+              transFx.scale !== 1 ||
+              transFx.skewXDeg !== 0
+                ? `translate(${transFx.translateX}px, ${transFx.translateY}px) scale(${transFx.scale}) skewX(${transFx.skewXDeg}deg)`
+                : undefined,
+            clipPath:
+              transFx.irisRadiusPct !== null
+                ? `circle(${transFx.irisRadiusPct}% at 50% 48%)`
                 : undefined,
             transformOrigin: "center center",
           }}
@@ -654,7 +798,9 @@ export function KatexStage({
               )}
               {(motionStyle === "manim_glow" ||
                 motionStyle === "chalk_sketch" ||
-                motionStyle === "handwriting_flow") && (
+                motionStyle === "handwriting_flow" ||
+                motionStyle === "pen_strike" ||
+                motionStyle === "branch_cascade") && (
                 <div
                   style={{
                     width: `${Math.round(240 * easeOutCubic(Math.min(1, slideElapsedSec / 0.55)))}px`,
@@ -664,11 +810,11 @@ export function KatexStage({
                     background:
                       motionStyle === "chalk_sketch"
                         ? `repeating-linear-gradient(to right, ${palette.accent} 0px, ${palette.accent} 12px, transparent 12px, transparent 20px)`
-                        : motionStyle === "manim_glow"
+                        : motionStyle === "manim_glow" || motionStyle === "branch_cascade"
                           ? palette.secondaryAccent
                           : palette.accent,
                     boxShadow:
-                      motionStyle === "manim_glow"
+                      motionStyle === "manim_glow" || motionStyle === "branch_cascade"
                         ? `0 0 14px ${palette.secondaryAccent}`
                         : undefined,
                   }}
@@ -878,7 +1024,7 @@ export function KatexStage({
           );
         })()}
 
-        {/* Central Motion Stage (scaled uniformly from 1080x1920 virtual layout) */}
+        {/* Central Motion Stage (scaled uniformly from 1080x1920 virtual layout + Smart Camera Pan/Zoom + Impact Shake) */}
         <div
           style={{
             position: "absolute",
@@ -886,7 +1032,7 @@ export function KatexStage({
             top: `${spec.stageOffsetY}px`,
             width: "1080px",
             height: "1920px",
-            transform: `scale(${spec.stageScale}) translate(${slideOffsetX}px, ${slideOffsetY}px) scale(${stageMotionScale})`,
+            transform: `scale(${spec.stageScale}) translate(${slideOffsetX + cameraFrame.translateX + impactShake.shakeX}px, ${slideOffsetY + cameraFrame.translateY + impactShake.shakeY}px) scale(${stageMotionScale * cameraFrame.zoom}) rotate(${impactShake.shakeRotDeg}deg)`,
             transformOrigin: "center 44.8%",
             opacity: enter,
           }}
@@ -895,6 +1041,7 @@ export function KatexStage({
           {slide.layout === "hero_hook" && (() => {
             const hookStyle = resolveHookStyle(slide, slideIndex);
             const lineSweep = easeOutCubic(Math.min(1, slideElapsedSec / 0.65));
+            const stamp = computeStampSlamFrame(motionStyle, slideElapsedSec);
 
             if (hookStyle === "orbital_ring") {
               const geom = computeOrbitalRingGeometry(slide.mainExpression, stageCenterY, {
@@ -933,7 +1080,8 @@ export function KatexStage({
                       width: `${geom.exprMaxWidthPx}px`,
                       top: `${geom.cy - 145}px`,
                       height: "290px",
-                      transform: `scale(${0.88 + 0.12 * pop})`,
+                      opacity: stamp.opacity,
+                      transform: `scale(${(0.88 + 0.12 * pop) * stamp.scale})`,
                     }}
                     className="flex items-center justify-center"
                   >
@@ -1011,10 +1159,25 @@ export function KatexStage({
                       border: `2.5px solid ${palette.cardBorder}`,
                       borderRadius: "34px",
                       overflow: "hidden",
-                      transform: `scale(${0.92 + 0.08 * pop})`,
+                      opacity: stamp.opacity,
+                      transform: `scale(${(0.92 + 0.08 * pop) * stamp.scale})`,
                     }}
                     className="flex items-center justify-center px-8"
                   >
+                    {stamp.sheenVisible && (
+                      <div
+                        style={{
+                          position: "absolute",
+                          top: "-20%",
+                          bottom: "-20%",
+                          left: `${stamp.sheenPct}%`,
+                          width: "26%",
+                          background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent)",
+                          transform: "skewX(-20deg)",
+                          pointerEvents: "none",
+                        }}
+                      />
+                    )}
                     <div
                       style={{
                         position: "absolute",
@@ -1178,7 +1341,8 @@ export function KatexStage({
                       right: "110px",
                       top: `${stageCenterY - 230}px`,
                       height: "280px",
-                      transform: `scale(${0.9 + 0.1 * pop})`,
+                      opacity: stamp.opacity,
+                      transform: `scale(${(0.9 + 0.1 * pop) * stamp.scale})`,
                     }}
                     className="flex items-center justify-center"
                   >
@@ -1282,7 +1446,8 @@ export function KatexStage({
                       right: "70px",
                       top: `${stageCenterY - 245}px`,
                       height: "300px",
-                      transform: `scale(${0.88 + 0.12 * pop})`,
+                      opacity: stamp.opacity,
+                      transform: `scale(${(0.88 + 0.12 * pop) * stamp.scale})`,
                     }}
                     className="flex items-center justify-center"
                   >
@@ -1369,11 +1534,26 @@ export function KatexStage({
                     border: `2.5px solid ${palette.cardBorder}`,
                     borderRadius: "36px",
                     overflow: "hidden",
-                    transform: `scale(${0.9 + 0.1 * pop})`,
+                    opacity: stamp.opacity,
+                    transform: `scale(${(0.9 + 0.1 * pop) * stamp.scale})`,
                     boxShadow: "0 18px 42px rgba(15, 23, 42, 0.08)",
                   }}
                   className="flex items-center justify-center px-8"
                 >
+                  {stamp.sheenVisible && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: "-20%",
+                        bottom: "-20%",
+                        left: `${stamp.sheenPct}%`,
+                        width: "26%",
+                        background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.32), transparent)",
+                        transform: "skewX(-20deg)",
+                        pointerEvents: "none",
+                      }}
+                    />
+                  )}
                   {/* Top glowing accent ribbon */}
                   <div
                     style={{
@@ -1453,6 +1633,22 @@ export function KatexStage({
             const secReveal = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.25) / 0.45)));
             const isEditorial = cardTone === "editorial";
             const isTech = cardTone === "tech_grid";
+            const pen1 = computeStepWritingState(0, slideElapsedSec, motionStyle, 0.06, 0.52);
+            const pen2 = computeStepWritingState(1, slideElapsedSec, motionStyle, 0.34, 0.56);
+            const isRtl1 = isPureArabicText(localizeMathString(slide.mainExpression, notationMode));
+            const isRtl2 = isPureArabicText(localizeMathString(slide.secondaryExpression || "", notationMode));
+            const clip1 = pen1.enabled
+              ? isRtl1
+                ? `inset(-12px 0px -12px ${(1 - pen1.revealP) * 100}%)`
+                : `inset(-12px ${(1 - pen1.revealP) * 100}% -12px 0px)`
+              : undefined;
+            const clip2 = pen2.enabled
+              ? isRtl2
+                ? `inset(-12px 0px -12px ${(1 - pen2.revealP) * 100}%)`
+                : `inset(-12px ${(1 - pen2.revealP) * 100}% -12px 0px)`
+              : undefined;
+            const slashP = slide.crossOutPart && crossActive ? easeOutCubic(Math.min(1, (slideElapsedSec - 0.55) / 0.35)) : 0;
+
             return (
               <>
                 <div
@@ -1482,17 +1678,53 @@ export function KatexStage({
                       }}
                     />
                   )}
-                  <KatexMath
-                    expr={slide.mainExpression}
-                    notationMode={notationMode}
-                    accentPart={slide.accentPart}
-                    crossOutPart={slide.crossOutPart}
-                    accentColor={palette.accent}
-                    crossActive={crossActive}
-                    fontSizePx={72}
-                    maxWidthPx={810}
-                    color={palette.ink}
-                  />
+                  <div className="relative inline-flex items-center justify-center">
+                    <div style={{ clipPath: clip1 }}>
+                      <KatexMath
+                        expr={slide.mainExpression}
+                        notationMode={notationMode}
+                        accentPart={slide.accentPart}
+                        crossOutPart={slide.crossOutPart}
+                        accentColor={palette.accent}
+                        crossActive={crossActive}
+                        fontSizePx={72}
+                        maxWidthPx={810}
+                        color={palette.ink}
+                      />
+                    </div>
+                    {pen1.penActive && (
+                      <div
+                        style={{
+                          position: "absolute",
+                          left: `${isRtl1 ? (1 - pen1.revealP) * 100 : pen1.revealP * 100}%`,
+                          top: "50%",
+                          transform: `translate(-4px, calc(-100% + ${pen1.penBobY}px))`,
+                        }}
+                      >
+                        <PenNibSvg accentColor={palette.accent} isLightBoard={!isDarkStage} />
+                      </div>
+                    )}
+                    {slashP > 0.04 && shouldEnablePenWriting(motionStyle) && (
+                      <svg
+                        width="100%"
+                        height="100%"
+                        viewBox="0 0 240 80"
+                        preserveAspectRatio="none"
+                        style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+                      >
+                        <line
+                          x1="28"
+                          y1="62"
+                          x2={28 + 184 * slashP}
+                          y2={62 - 44 * slashP}
+                          stroke={palette.accent}
+                          strokeWidth="5"
+                          strokeLinecap="round"
+                          opacity={0.78}
+                        />
+                      </svg>
+                    )}
+                  </div>
                 </div>
 
                 <svg width="1080" height="1920" className="absolute inset-0">
@@ -1531,15 +1763,31 @@ export function KatexStage({
                         opacity: cardTone === "bold_accent" ? 1 : 0.45,
                       }}
                     />
-                    <KatexMath
-                      expr={slide.secondaryExpression}
-                      notationMode={notationMode}
-                      accentPart={slide.accentPart}
-                      accentColor={palette.accent}
-                      fontSizePx={72}
-                      maxWidthPx={820}
-                      color={palette.ink}
-                    />
+                    <div className="relative inline-flex items-center justify-center">
+                      <div style={{ clipPath: clip2 }}>
+                        <KatexMath
+                          expr={slide.secondaryExpression}
+                          notationMode={notationMode}
+                          accentPart={slide.accentPart}
+                          accentColor={palette.accent}
+                          fontSizePx={72}
+                          maxWidthPx={820}
+                          color={palette.ink}
+                        />
+                      </div>
+                      {pen2.penActive && (
+                        <div
+                          style={{
+                            position: "absolute",
+                            left: `${isRtl2 ? (1 - pen2.revealP) * 100 : pen2.revealP * 100}%`,
+                            top: "50%",
+                            transform: `translate(-4px, calc(-100% + ${pen2.penBobY}px))`,
+                          }}
+                        >
+                          <PenNibSvg accentColor={palette.accent} isLightBoard={!isDarkStage} />
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1570,14 +1818,7 @@ export function KatexStage({
           })()}
 
           {slide.layout === "equation_morph" && (() => {
-            const m = computeMorphFrame(
-              slide,
-              slideElapsedSec,
-              duration,
-              540,
-              stageCenterY,
-              (expr, tok, fSize, cx, maxW) => measureRichMathTokenX(expr, tok, fSize, cx, maxW, notationMode)
-            );
+            const m = morphFrameForCam!;
             const quizMasked = Boolean(slide.visualData?.stepQuizMode) && progress < 0.7;
             const arrowAngle = Math.atan2(m.endY - m.ctrlY, m.endX - m.ctrlX);
             const arrowSize = 18;
@@ -1618,13 +1859,17 @@ export function KatexStage({
                       }}
                       className="font-bold"
                     >
-                      {m.motionType === "to_exponent"
-                        ? "رفع للأس"
-                        : m.motionType === "flip_sign" || m.motionType === "cross_equals"
-                          ? "نقل عبر ="
-                          : m.motionType === "cancel_merge"
-                            ? "اختصار وتبسيط"
-                            : "خطوة تالية"}
+                      {m.relationFlipped
+                        ? "عكس المتراجحة!"
+                        : m.motionType === "to_exponent"
+                          ? "رفع للأس"
+                          : m.motionType === "flip_sign" || m.motionType === "cross_equals"
+                            ? m.relationSymbol === "="
+                              ? "نقل عبر ="
+                              : `نقل عبر ${m.relationSymbol}`
+                            : m.motionType === "cancel_merge"
+                              ? "اختصار وتبسيط"
+                              : "خطوة تالية"}
                     </span>
                   </div>
                   <div className="flex items-center gap-2.5">
@@ -1755,7 +2000,7 @@ export function KatexStage({
                   );
                 })}
 
-                {/* Animated Bezier Curved Path & Landing Ring from Line k to Line k+1 */}
+                {/* Animated Bezier Curved Path, Trail Particles & Landing Ring */}
                 <svg width="1080" height="1920" className="absolute inset-0">
                   {m.movingToken && m.arcDrawP > 0.02 && (
                     <>
@@ -1793,6 +2038,17 @@ export function KatexStage({
                     </>
                   )}
 
+                  {m.trailPoints.map((tp, idx) => (
+                    <circle
+                      key={`tp-${idx}`}
+                      cx={tp.x}
+                      cy={tp.y}
+                      r={tp.radius}
+                      fill={idx % 2 === 0 ? palette.accent : palette.secondaryAccent}
+                      opacity={tp.alpha}
+                    />
+                  ))}
+
                   {m.landRingP > 0 && (
                     <circle
                       cx={m.endX}
@@ -1806,22 +2062,22 @@ export function KatexStage({
                   )}
                 </svg>
 
-                {/* Physically Flying KaTeX Token along Downward Bezier Arc */}
+                {/* Physically Flying KaTeX Token with Mid-Air Sign/Operator Flip Aura */}
                 {m.showFlight && m.displayFlyingToken && m.flyOpacity > 0.02 && (
                   <div
                     style={{
                       position: "absolute",
                       left: `${m.flyX}px`,
                       top: `${m.flyY}px`,
-                      transform: `translate(-50%, -50%) scale(${m.flyScale})`,
+                      transform: `translate(-50%, -50%) scale(${m.flyScale * (1 + m.midFlipStrength * 0.16)}, ${m.flyScale * (1 - m.midFlipStrength * 0.14)})`,
                       opacity: m.flyOpacity,
-                      backgroundColor: palette.accent,
+                      backgroundColor: m.midFlipStrength > 0.45 ? palette.secondaryAccent : palette.accent,
                       color: "#FFFFFF",
                       borderRadius: "16px",
                       padding: "6px 18px",
-                      boxShadow: "0 12px 26px rgba(230, 57, 40, 0.34)",
+                      boxShadow: `0 12px 28px ${m.midFlipStrength > 0.45 ? "rgba(245, 158, 11, 0.48)" : "rgba(230, 57, 40, 0.34)"}`,
                     }}
-                    className="flex items-center justify-center"
+                    className="flex flex-col items-center justify-center gap-0.5"
                   >
                     <KatexMath
                       expr={m.displayFlyingToken}
@@ -1830,6 +2086,15 @@ export function KatexStage({
                       fontSizePx={32}
                       color="#FFFFFF"
                     />
+                    {m.midFlipStrength > 0.42 && (
+                      <span
+                        dir="rtl"
+                        style={{ fontSize: "15px", fontFamily: "var(--font-sans)" }}
+                        className="font-extrabold text-white/95 whitespace-nowrap leading-none pb-0.5"
+                      >
+                        {m.relationFlipped ? "عكس الإشارة!" : `عبر ${m.relationSymbol}`}
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -1860,7 +2125,7 @@ export function KatexStage({
           })()}
 
           {slide.layout === "live_solve" && (() => {
-            const m = computeLiveSolveFrame(slide, slideElapsedSec, duration);
+            const m = liveSolveFrameForCam!;
             const activeRow = m.rows[m.activeStepIndex];
             const isLightBoard = slide.theme === "light";
             const sheetSurface = isLightBoard ? "rgba(255,255,255,0.92)" : palette.cardBg;
@@ -2006,8 +2271,16 @@ export function KatexStage({
                             />
                           )}
 
-                          {/* Final Answer Animated Frame */}
-                          {row.isFinalAnswer && row.finalBoxP > 0.02 && (
+                          {/* Final Answer Animated Frame + Celebration Burst */}
+                          {row.isFinalAnswer && row.finalBoxP > 0.02 && (() => {
+                            const ansBurst = computeAnswerBurstFrame(
+                              boxW / 2,
+                              boxH / 2,
+                              row.finalBoxP,
+                              isBurstEnhancedMotion(motionStyle) ? 1.15 : 0.75,
+                              row.index
+                            );
+                            return (
                             <>
                               <div
                                 style={{
@@ -2024,6 +2297,13 @@ export function KatexStage({
                                 viewBox={`0 0 ${boxW} ${boxH}`}
                                 style={{ position: "absolute", inset: "4px 6px", width: "calc(100% - 12px)", height: "calc(100% - 8px)", overflow: "visible" }}
                               >
+                                <AnswerBurstSvg
+                                  burst={ansBurst}
+                                  cx={boxW / 2}
+                                  cy={boxH / 2}
+                                  accentColor={palette.accent}
+                                  secondaryColor={palette.secondaryAccent}
+                                />
                                 <rect
                                   x="2"
                                   y="2"
@@ -2053,7 +2333,8 @@ export function KatexStage({
                                 ✓ النتيجة
                               </div>
                             </>
-                          )}
+                            );
+                          })()}
 
                           {/* Step Number Badge on Right */}
                           <div
@@ -3407,6 +3688,8 @@ export function KatexStage({
             const exprFont = isSix ? 30 : isDense ? 33 : isCompact ? 36 : 40;
             const noteFont = isSix ? "21px" : isDense ? "23px" : isCompact ? "25px" : "27px";
             const pillTop = Math.min(1235, startY + Math.max(1, stepCount) * rowGap + 24);
+            const showCascadeSpine = isBranchGlowMotion(motionStyle) && stepCount >= 2;
+            const spineProgress = easeOutCubic(Math.min(1, slideElapsedSec / Math.max(0.8, stepCount * 0.45)));
 
             return (
               <>
@@ -3434,6 +3717,27 @@ export function KatexStage({
                   />
                 </div>
 
+                {/* Branch Cascade Glowing Vertical Spine behind step cards */}
+                {showCascadeSpine && (
+                  <svg width="1080" height="1920" className="absolute inset-0">
+                    {(() => {
+                      const sx = 948;
+                      const sy1 = startY + rowH / 2;
+                      const sy2 = startY + (stepCount - 1) * rowGap + rowH / 2;
+                      const curY = sy1 + (sy2 - sy1) * spineProgress;
+                      return (
+                        <g>
+                          <line x1={sx} y1={sy1} x2={sx} y2={sy2} stroke={palette.cardBorder} strokeWidth={4} strokeDasharray="8 8" opacity={0.45} />
+                          <line x1={sx} y1={sy1} x2={sx} y2={curY} stroke={palette.accent} strokeWidth={5} strokeLinecap="round" opacity={0.85} />
+                          {spineProgress < 0.99 && (
+                            <circle cx={sx} cy={curY} r={8} fill={palette.accent} />
+                          )}
+                        </g>
+                      );
+                    })()}
+                  </svg>
+                )}
+
                 {(slide.steps || []).map((step, idx) => {
                   const stepDelay = idx * 0.45;
                   const stepEnter = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - stepDelay) / 0.45)));
@@ -3442,6 +3746,15 @@ export function KatexStage({
                   const hideStepForQuiz = Boolean(slide.visualData?.stepQuizMode) && isLast && progress < 0.7;
                   const stepPulse = matchStepCue(step.note, step.expr, cueState);
                   const isSpokenActive = stepPulse > 0.16;
+                  const rowPen = computeStepWritingState(idx, slideElapsedSec, motionStyle, stepDelay + 0.08, 0.48);
+                  const stepExprStr = hideStepForQuiz ? "؟" : step.expr;
+                  const isRtlStep = isPureArabicText(localizeMathString(stepExprStr, notationMode));
+                  const stepClip = rowPen.enabled && !hideStepForQuiz
+                    ? isRtlStep
+                      ? `inset(-10px 0px -10px ${(1 - rowPen.revealP) * 100}%)`
+                      : `inset(-10px ${(1 - rowPen.revealP) * 100}% -10px 0px)`
+                    : undefined;
+
                   return (
                     <div
                       key={idx}
@@ -3474,16 +3787,55 @@ export function KatexStage({
                         }}
                       />
                       <div className="flex-1 flex items-center justify-center overflow-hidden pl-2">
-                        <KatexMath
-                          expr={hideStepForQuiz ? "؟" : step.expr}
-                          notationMode={notationMode}
-                          accentColor={palette.accent}
-                          fontSizePx={exprFont}
-                          maxWidthPx={440}
-                          maxHeightPx={rowH - 14}
-                          color={isLast ? palette.accent : palette.ink}
-                          displayMode={false}
-                        />
+                        <div className="relative inline-flex items-center justify-center">
+                          <div style={{ clipPath: stepClip }}>
+                            <KatexMath
+                              expr={stepExprStr}
+                              notationMode={notationMode}
+                              accentPart={hideStepForQuiz ? undefined : step.accentPart}
+                              crossOutPart={hideStepForQuiz ? undefined : step.crossOutPart}
+                              accentColor={palette.accent}
+                              crossActive={crossActive && !hideStepForQuiz}
+                              fontSizePx={exprFont}
+                              maxWidthPx={440}
+                              maxHeightPx={rowH - 14}
+                              color={isLast ? palette.accent : palette.ink}
+                              displayMode={false}
+                            />
+                          </div>
+                          {rowPen.penActive && !hideStepForQuiz && (
+                            <div
+                              style={{
+                                position: "absolute",
+                                left: `${isRtlStep ? (1 - rowPen.revealP) * 100 : rowPen.revealP * 100}%`,
+                                top: "50%",
+                                transform: `translate(-4px, calc(-100% + ${rowPen.penBobY}px)) scale(0.76)`,
+                              }}
+                            >
+                              <PenNibSvg accentColor={palette.accent} isLightBoard={!isDarkStage} />
+                            </div>
+                          )}
+                          {!hideStepForQuiz && step.crossOutPart && rowPen.slashP > 0.05 && (
+                            <svg
+                              width="100%"
+                              height="100%"
+                              viewBox="0 0 200 60"
+                              preserveAspectRatio="none"
+                              style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+                            >
+                              <line
+                                x1="16"
+                                y1="48"
+                                x2={16 + 168 * rowPen.slashP}
+                                y2={48 - 36 * rowPen.slashP}
+                                stroke={palette.accent}
+                                strokeWidth="4.5"
+                                strokeLinecap="round"
+                                opacity={0.82}
+                              />
+                            </svg>
+                          )}
+                        </div>
                       </div>
                       <div
                         dir="rtl"
@@ -3547,6 +3899,16 @@ export function KatexStage({
               maxInnerR: 268,
               baseFontPx: 132,
             });
+            const burstIntensity = isBurstEnhancedMotion(motionStyle) ? 1.3 : 0.92;
+            const ansBurst = computeAnswerBurstFrame(
+              geom.cx,
+              geom.cy,
+              Math.max(0, (slideElapsedSec - 0.14) / 1.15),
+              burstIntensity,
+              slideIndex
+            );
+            const rolledAnsExpr = computeRollupDisplayExpression(ansExpr, slideElapsedSec, 0.1, 0.62);
+            const displayAnsExpr = rolledAnsExpr ?? ansExpr;
             return (
               <>
                 <div
@@ -3570,6 +3932,13 @@ export function KatexStage({
                 </div>
 
                 <svg width="1080" height="1920" className="absolute inset-0">
+                  <AnswerBurstSvg
+                    burst={ansBurst}
+                    cx={geom.cx}
+                    cy={geom.cy}
+                    accentColor={palette.accent}
+                    secondaryColor={palette.secondaryAccent}
+                  />
                   <circle
                     cx={geom.cx}
                     cy={geom.cy}
@@ -3603,9 +3972,9 @@ export function KatexStage({
                   className="flex items-center justify-center"
                 >
                   <KatexMath
-                    expr={ansExpr}
+                    expr={displayAnsExpr}
                     notationMode={notationMode}
-                    accentPart={slide.accentPart || "."}
+                    accentPart={rolledAnsExpr ? undefined : (slide.accentPart || ".")}
                     accentColor={palette.accent}
                     fontSizePx={geom.exprFontPx}
                     maxWidthPx={geom.exprMaxWidthPx}
@@ -3788,18 +4157,31 @@ export function KatexStage({
                     ) : null}
                     {Array.from({ length: den }).map((_, i) => {
                       const a = -Math.PI / 2 + (i / den) * Math.PI * 2;
+                      const cutP = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - i * 0.04) / 0.35)));
                       return (
                         <line
                           key={i}
                           x1={pieX}
                           y1={pieY}
-                          x2={pieX + Math.cos(a) * pieR}
-                          y2={pieY + Math.sin(a) * pieR}
+                          x2={pieX + Math.cos(a) * pieR * cutP}
+                          y2={pieY + Math.sin(a) * pieR * cutP}
                           stroke={denPulse > 0.25 ? "#F59E0B" : palette.bg}
                           strokeWidth={6 + 3 * denPulse}
                         />
                       );
                     })}
+                    {animFill > 0.03 && animFill < 0.995 && slideElapsedSec < 1.15 && (
+                      <line
+                        x1={pieX}
+                        y1={pieY}
+                        x2={wedgeEndX}
+                        y2={wedgeEndY}
+                        stroke="#FFFFFF"
+                        strokeWidth={5}
+                        strokeLinecap="round"
+                        opacity={0.78}
+                      />
+                    )}
                     <circle
                       cx={pieX}
                       cy={pieY}
@@ -4000,9 +4382,37 @@ export function KatexStage({
                   <KatexMath expr={vd.sideLabelB || "b"} notationMode={notationMode} fontSizePx={42} color={palette.accent} />
                 </div>
 
-                {/* 4 Area Quadrants */}
+                {/* Construction Ruler Dimension Brackets along Top & Side */}
+                <svg width="1080" height="1920" className="absolute inset-0">
+                  {(() => {
+                    const rulerP = easeOutCubic(Math.min(1, slideElapsedSec / 0.55));
+                    return (
+                      <g stroke={palette.muted} strokeWidth={2.5} opacity={0.62 * rulerP} fill="none">
+                        <line x1={gx} y1={gy - 16} x2={gx + gridW * rulerP} y2={gy - 16} />
+                        <line x1={gx} y1={gy - 24} x2={gx} y2={gy - 8} />
+                        {rulerP > 0.5 && <line x1={gx + splitX} y1={gy - 24} x2={gx + splitX} y2={gy - 8} />}
+                        {rulerP > 0.92 && <line x1={gx + gridW} y1={gy - 24} x2={gx + gridW} y2={gy - 8} />}
+                        <line x1={gx - 18} y1={gy} x2={gx - 18} y2={gy + gridH * rulerP} />
+                        <line x1={gx - 26} y1={gy} x2={gx - 10} y2={gy} />
+                        {rulerP > 0.5 && <line x1={gx - 26} y1={gy + splitY} x2={gx - 10} y2={gy + splitY} />}
+                        {rulerP > 0.92 && <line x1={gx - 26} y1={gy + gridH} x2={gx - 10} y2={gy + gridH} />}
+                      </g>
+                    );
+                  })()}
+                </svg>
+
+                {/* 4 Area Quadrants with Cut-and-Snap Slide + Algebra Tiles + Shimmer Sweep */}
                 {boxes.map((b, idx) => {
                   const boxEnter = easeOutBack(Math.max(0, Math.min(1, (slideElapsedSec - b.delay) / 0.45)));
+                  const slideDx = idx % 2 === 0 ? -28 : 28;
+                  const slideDy = idx < 2 ? -24 : 24;
+                  const clampedEnter = Math.min(1, boxEnter);
+                  const sweepX = ((slideElapsedSec - b.delay) / 0.72) * 140 - 20;
+                  const showSweep = slideElapsedSec > b.delay && slideElapsedSec < b.delay + 0.85;
+                  const tileProg = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - (b.delay + 0.12)) / 0.55)));
+                  const tileCols = idx === 0 ? 3 : idx === 1 ? 3 : idx === 2 ? 2 : 3;
+                  const tileRows = idx === 0 ? 3 : idx === 1 ? 1 : idx === 2 ? 3 : 2;
+                  const totalSubTiles = tileCols * tileRows;
                   return (
                     <div
                       key={idx}
@@ -4015,19 +4425,75 @@ export function KatexStage({
                         backgroundColor: b.fill,
                         border: `3px solid ${palette.cardBorder}`,
                         borderRadius: "20px",
-                        opacity: boxEnter,
-                        transform: `scale(${0.86 + 0.14 * boxEnter})`,
+                        opacity: clampedEnter,
+                        transform: `translate(${(1 - clampedEnter) * slideDx}px, ${(1 - clampedEnter) * slideDy}px) scale(${0.86 + 0.14 * boxEnter})`,
+                        overflow: "hidden",
                       }}
                       className="flex items-center justify-center px-2"
                     >
-                      <KatexMath
-                        expr={b.label}
-                        notationMode={notationMode}
-                        fontSizePx={48}
-                        maxWidthPx={b.w - 24}
-                        color={b.color}
-                        displayMode={false}
-                      />
+                      {/* Animated Algebra Unit Sub-Tiles Grid */}
+                      <div
+                        style={{
+                          position: "absolute",
+                          inset: "12px",
+                          display: "grid",
+                          gridTemplateColumns: `repeat(${tileCols}, 1fr)`,
+                          gridTemplateRows: `repeat(${tileRows}, 1fr)`,
+                          gap: "7px",
+                          pointerEvents: "none",
+                        }}
+                      >
+                        {Array.from({ length: totalSubTiles }).map((_, ti) => {
+                          const subP = Math.max(
+                            0,
+                            Math.min(1, tileProg * totalSubTiles - ti * 0.72)
+                          );
+                          return (
+                            <div
+                              key={ti}
+                              style={{
+                                borderRadius: "8px",
+                                border: `1.5px solid ${idx === 3 ? "#FFFFFF" : palette.accent}`,
+                                backgroundColor: idx === 3 ? "#FFFFFF" : palette.accent,
+                                opacity: 0.12 * subP,
+                                transform: `scale(${0.7 + 0.3 * subP})`,
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+
+                      {showSweep && (
+                        <div
+                          style={{
+                            position: "absolute",
+                            top: 0,
+                            bottom: 0,
+                            left: `${sweepX}%`,
+                            width: "42%",
+                            background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent)",
+                            transform: "skewX(-18deg)",
+                          }}
+                        />
+                      )}
+                      <div
+                        style={{
+                          position: "relative",
+                          zIndex: 2,
+                          padding: "6px 14px",
+                          borderRadius: "14px",
+                          backgroundColor: idx === 3 ? "rgba(0,0,0,0.14)" : "transparent",
+                        }}
+                      >
+                        <KatexMath
+                          expr={b.label}
+                          notationMode={notationMode}
+                          fontSizePx={48}
+                          maxWidthPx={b.w - 32}
+                          color={b.color}
+                          displayMode={false}
+                        />
+                      </div>
                     </div>
                   );
                 })}
@@ -4371,7 +4837,7 @@ export function KatexStage({
               <>
                 <svg width="1080" height="1920" className="absolute inset-0">
                   <g transform={`translate(${triCx}, ${triCy}) scale(${triScale}) translate(${-triCx}, ${-triCy})`}>
-                    {/* Auxiliary Thales circumcircle */}
+                    {/* Auxiliary Thales circumcircle with Moving Compass Sweep Point */}
                     {circDraw > 0.02 && (
                       <g>
                         {circlePulse > 0.08 && (
@@ -4398,6 +4864,17 @@ export function KatexStage({
                           strokeDashoffset={circDraw < 0.99 ? 1 - circDraw : undefined}
                           opacity={0.18 + 0.58 * circlePulse}
                         />
+                        {circDraw > 0.05 && circDraw < 0.98 && (() => {
+                          const tipAng = -Math.PI / 2 + circDraw * Math.PI * 2;
+                          return (
+                            <circle
+                              cx={hypMidX + Math.cos(tipAng) * hypR}
+                              cy={hypMidY + Math.sin(tipAng) * hypR}
+                              r={8}
+                              fill={palette.accent}
+                            />
+                          );
+                        })()}
                       </g>
                     )}
 
@@ -4486,6 +4963,27 @@ export function KatexStage({
                       stroke={rightAnglePulse > 0.2 ? glowColor : palette.accent}
                       strokeWidth={5 + 4 * rightAnglePulse}
                     />
+
+                    {/* Congruent 180-deg Rotated Ghost Triangle demonstrating Rectangle Complement */}
+                    {progress > 0.56 && (() => {
+                      const rotGhostP = easeOutCubic(Math.min(1, (progress - 0.56) / 0.28));
+                      return (
+                        <g
+                          transform={`rotate(${rotGhostP * 180} ${hypMidX} ${hypMidY})`}
+                          opacity={0.72 * rotGhostP}
+                        >
+                          <polygon
+                            points={`${ax},${ay} ${bx},${by} ${cxPt},${cyPt}`}
+                            fill={palette.secondaryAccent}
+                            fillOpacity={0.08 * rotGhostP}
+                            stroke={palette.secondaryAccent}
+                            strokeWidth={3.5}
+                            strokeDasharray="10 8"
+                            strokeLinejoin="round"
+                          />
+                        </g>
+                      );
+                    })()}
 
                     {/* Individual voice-synced glowing & elongating edges */}
                     {renderSideEdge("sideA", ax, ay, bx, by, p1t, sideAPulse, palette.ink, -1, 0)}
@@ -4670,7 +5168,8 @@ export function KatexStage({
 
           {slide.layout === "balance_scale" && (() => {
             const vd = slide.visualData || {};
-            const tiltRad = Math.sin(slideElapsedSec * 3.5) * Math.max(0, 0.08 - slideElapsedSec * 0.04);
+            const hasCancellation = Boolean(slide.crossOutPart && slide.crossOutPart.trim());
+            const bal = computeBalancePhysicsFrame(slideElapsedSec, duration, hasCancellation);
             const pivotY = stageCenterY + 55;
 
             return (
@@ -4713,7 +5212,7 @@ export function KatexStage({
                   />
                 </svg>
 
-                {/* Rotating Beam + Two KaTeX Pans */}
+                {/* Rotating Beam + Drop-Bounce KaTeX Pans + Dual Cancellation Ghost Tags */}
                 <div
                   style={{
                     position: "absolute",
@@ -4721,7 +5220,7 @@ export function KatexStage({
                     top: `${pivotY}px`,
                     width: "0px",
                     height: "0px",
-                    transform: `rotate(${tiltRad}rad)`,
+                    transform: `rotate(${bal.tiltRad}rad)`,
                   }}
                 >
                   <div
@@ -4755,6 +5254,7 @@ export function KatexStage({
                       width: "6px",
                       height: "22px",
                       backgroundColor: palette.ink,
+                      transform: `translateY(${bal.leftDropY * 0.45}px)`,
                     }}
                   />
                   {/* Right Pan Stem & End Cap */}
@@ -4777,6 +5277,7 @@ export function KatexStage({
                       width: "6px",
                       height: "22px",
                       backgroundColor: palette.accent,
+                      transform: `translateY(${bal.rightDropY * 0.45}px)`,
                     }}
                   />
                   {/* Left Pan */}
@@ -4790,6 +5291,9 @@ export function KatexStage({
                       backgroundColor: palette.cardBg,
                       border: `4px solid ${palette.ink}`,
                       borderRadius: "24px",
+                      transform: `translateY(${bal.leftDropY}px) scaleY(${bal.leftScaleY})`,
+                      transformOrigin: "center bottom",
+                      boxShadow: bal.settledGlowAlpha > 0.05 ? `0 8px 26px rgba(16,185,129,${0.18 * bal.settledGlowAlpha})` : undefined,
                     }}
                     className="flex items-center justify-center px-3"
                   >
@@ -4816,6 +5320,9 @@ export function KatexStage({
                       backgroundColor: palette.cardBg,
                       border: `4px solid ${palette.accent}`,
                       borderRadius: "24px",
+                      transform: `translateY(${bal.rightDropY}px) scaleY(${bal.rightScaleY})`,
+                      transformOrigin: "center bottom",
+                      boxShadow: bal.settledGlowAlpha > 0.05 ? `0 8px 26px ${palette.accentSoft}` : undefined,
                     }}
                     className="flex items-center justify-center px-3"
                   >
@@ -4831,6 +5338,54 @@ export function KatexStage({
                       displayMode={false}
                     />
                   </div>
+
+                  {/* Simultaneous Symmetric Term Cancellation Lift-Off Ghosts */}
+                  {hasCancellation && bal.cancelFadeAlpha > 0.02 && (
+                    <>
+                      {[-290, 290].map((ghostX, gIdx) => (
+                        <div
+                          key={gIdx}
+                          style={{
+                            position: "absolute",
+                            left: `${ghostX - 75}px`,
+                            top: `${-195 - bal.cancelLiftP * 75}px`,
+                            width: "150px",
+                            height: "52px",
+                            borderRadius: "9999px",
+                            backgroundColor: "#EF4444",
+                            color: "#FFFFFF",
+                            opacity: bal.cancelFadeAlpha,
+                            transform: `scale(${1 - bal.cancelLiftP * 0.18})`,
+                            boxShadow: "0 8px 22px rgba(239,68,68,0.34)",
+                            overflow: "hidden",
+                          }}
+                          className="flex items-center justify-center px-3"
+                        >
+                          <KatexMath
+                            expr={slide.crossOutPart!}
+                            notationMode={notationMode}
+                            fontSizePx={28}
+                            maxWidthPx={125}
+                            color="#FFFFFF"
+                            displayMode={false}
+                          />
+                          <div
+                            style={{
+                              position: "absolute",
+                              left: "12%",
+                              top: "50%",
+                              width: `${Math.round(76 * bal.cancelSlashP)}%`,
+                              height: "5px",
+                              backgroundColor: "#FFFFFF",
+                              borderRadius: "9999px",
+                              transform: "translateY(-50%) rotate(-14deg)",
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </>
+                  )}
+
                   {/* Center '=' pivot hub */}
                   <div
                     style={{
@@ -4881,6 +5436,11 @@ export function KatexStage({
             const revealed = slideElapsedSec >= revealAt;
             const steps = slide.steps || [];
             const secLeft = Math.max(1, Math.ceil(revealAt - slideElapsedSec));
+            const sinceReveal = Math.max(0, slideElapsedSec - revealAt);
+            const slashAnimP = revealed ? easeOutCubic(Math.min(1, sinceReveal / 0.36)) : 0;
+            const mistakeBurst = revealed
+              ? computeAnswerBurstFrame(540, stageCenterY - 125 + mistakeIdx * 160, sinceReveal / 0.95, 0.85, slideIndex)
+              : null;
 
             return (
               <>
@@ -4903,9 +5463,20 @@ export function KatexStage({
                   />
                 </div>
 
+                {mistakeBurst && mistakeBurst.active && (
+                  <svg width="1080" height="1920" className="absolute inset-0">
+                    <AnswerBurstSvg
+                      burst={mistakeBurst}
+                      cx={540}
+                      cy={stageCenterY - 125 + mistakeIdx * 160}
+                      accentColor={palette.accent}
+                      secondaryColor={palette.secondaryAccent}
+                    />
+                  </svg>
+                )}
+
                 {steps.map((st, idx) => {
                   const isMistake = idx === mistakeIdx;
-                  const sinceReveal = Math.max(0, slideElapsedSec - revealAt);
                   const shakeX =
                     revealed && isMistake && sinceReveal < 0.75
                       ? Math.sin(sinceReveal * 34) * 10 * Math.exp(-sinceReveal * 4.5)
@@ -4949,18 +5520,47 @@ export function KatexStage({
                         {localizeMathString(String(idx + 1), notationMode)}
                       </div>
                       <div className="flex-1 flex items-center justify-center overflow-hidden">
-                        <KatexMath
-                          expr={st.expr}
-                          notationMode={notationMode}
-                          accentColor={palette.accent}
-                          crossOutPart={revealed && isMistake ? st.expr : undefined}
-                          crossActive={revealed && isMistake}
-                          fontSizePx={38}
-                          maxWidthPx={410}
-                          maxHeightPx={108}
-                          color={revealed && isMistake ? palette.accent : palette.ink}
-                          displayMode={false}
-                        />
+                        <div className="relative inline-flex items-center justify-center">
+                          <KatexMath
+                            expr={st.expr}
+                            notationMode={notationMode}
+                            accentColor={palette.accent}
+                            crossOutPart={revealed && isMistake ? st.expr : undefined}
+                            crossActive={revealed && isMistake && slashAnimP > 0.35}
+                            fontSizePx={38}
+                            maxWidthPx={410}
+                            maxHeightPx={108}
+                            color={revealed && isMistake ? palette.accent : palette.ink}
+                            displayMode={false}
+                          />
+                          {revealed && isMistake && slashAnimP > 0.04 && (
+                            <svg
+                              width="100%"
+                              height="100%"
+                              viewBox="0 0 220 68"
+                              preserveAspectRatio="none"
+                              style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+                            >
+                              <line
+                                x1="18"
+                                y1="54"
+                                x2={18 + 184 * slashAnimP}
+                                y2={54 - 40 * slashAnimP}
+                                stroke={palette.accent}
+                                strokeWidth="6"
+                                strokeLinecap="round"
+                              />
+                              {slashAnimP < 0.96 && (
+                                <circle
+                                  cx={18 + 184 * slashAnimP}
+                                  cy={54 - 40 * slashAnimP}
+                                  r="7"
+                                  fill={palette.accent}
+                                />
+                              )}
+                            </svg>
+                          )}
+                        </div>
                       </div>
                       <div
                         dir="rtl"
@@ -5017,6 +5617,7 @@ export function KatexStage({
             const tradLines = vd.traditionalLines || ["الخطوة 1...", "الخطوة 2...", "الخطوة 3..."];
             const shortcut = vd.shortcutLine || slide.mainExpression;
             const smartEnter = easeOutBack(Math.max(0, Math.min(1, (slideElapsedSec - 0.4) / 0.5)));
+            const divWipe = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - 0.22) / 0.42)));
 
             return (
               <>
@@ -5026,24 +5627,38 @@ export function KatexStage({
                     left: "88px",
                     right: "88px",
                     top: `${stageCenterY - 350}px`,
-                    height: "310px",
+                    height: "300px",
                     backgroundColor: palette.cardBg,
                     border: `2px solid ${palette.cardBorder}`,
                     borderRadius: "28px",
-                    padding: "28px 40px",
+                    padding: "26px 40px",
                   }}
                   className="flex flex-col justify-between"
                 >
-                  <div
-                    dir="rtl"
-                    style={{
-                      fontSize: "30px",
-                      color: palette.muted,
-                      fontFamily: "var(--font-display)",
-                    }}
-                    className="font-bold text-right"
-                  >
-                    {vd.traditionalLabel || "الطريقة التقليدية"}
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      dir="rtl"
+                      style={{
+                        fontSize: "20px",
+                        backgroundColor: palette.bgSecondary,
+                        color: palette.muted,
+                        fontFamily: "var(--font-sans)",
+                      }}
+                      className="px-3 py-1 rounded-full font-bold"
+                    >
+                      ✗ طريقة مطوّلة
+                    </span>
+                    <div
+                      dir="rtl"
+                      style={{
+                        fontSize: "30px",
+                        color: palette.muted,
+                        fontFamily: "var(--font-display)",
+                      }}
+                      className="font-bold text-right"
+                    >
+                      {vd.traditionalLabel || "الطريقة التقليدية"}
+                    </div>
                   </div>
                   <div className="flex-1 flex flex-col items-center justify-center gap-2">
                     {tradLines.slice(0, 4).map((ln, idx) => (
@@ -5060,32 +5675,85 @@ export function KatexStage({
                   </div>
                 </div>
 
+                {/* Animated VS Divider Wipe & Emblem */}
                 <div
                   style={{
                     position: "absolute",
                     left: "88px",
                     right: "88px",
-                    top: `${stageCenterY + 10}px`,
+                    top: `${stageCenterY - 46}px`,
+                    height: "52px",
+                  }}
+                  className="flex items-center justify-center"
+                >
+                  <div
+                    style={{
+                      width: `${Math.round(904 * divWipe)}px`,
+                      height: "4px",
+                      background: `linear-gradient(90deg, transparent, ${palette.accent}, transparent)`,
+                      opacity: 0.78 * divWipe,
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      width: "84px",
+                      height: "52px",
+                      borderRadius: "9999px",
+                      backgroundColor: palette.accent,
+                      border: `4px solid ${palette.bg}`,
+                      color: "#FFFFFF",
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "26px",
+                      transform: `scale(${0.6 + 0.4 * smartEnter}) rotate(${(1 - Math.min(1, smartEnter)) * -18}deg)`,
+                      boxShadow: `0 8px 22px rgba(230, 57, 40, 0.34)`,
+                    }}
+                    className="flex items-center justify-center font-extrabold tracking-wider"
+                  >
+                    VS
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    position: "absolute",
+                    left: "88px",
+                    right: "88px",
+                    top: `${stageCenterY + 14}px`,
                     height: "260px",
                     backgroundColor: palette.accentSoft,
                     border: `3.5px solid ${palette.accent}`,
                     borderRadius: "28px",
-                    padding: "28px 40px",
+                    padding: "26px 40px",
                     opacity: smartEnter,
                     transform: `scale(${0.92 + 0.08 * smartEnter})`,
                   }}
                   className="flex flex-col justify-between"
                 >
-                  <div
-                    dir="rtl"
-                    style={{
-                      fontSize: "34px",
-                      color: palette.accent,
-                      fontFamily: "var(--font-display)",
-                    }}
-                    className="font-extrabold text-right"
-                  >
-                    {vd.shortcutLabel || "الطريقة الذهنية السريعة"}
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      dir="rtl"
+                      style={{
+                        fontSize: "20px",
+                        backgroundColor: palette.accent,
+                        color: "#FFFFFF",
+                        fontFamily: "var(--font-sans)",
+                      }}
+                      className="px-3.5 py-1 rounded-full font-extrabold"
+                    >
+                      ⚡ أسرع 5× بالذهن
+                    </span>
+                    <div
+                      dir="rtl"
+                      style={{
+                        fontSize: "34px",
+                        color: palette.accent,
+                        fontFamily: "var(--font-display)",
+                      }}
+                      className="font-extrabold text-right"
+                    >
+                      {vd.shortcutLabel || "الطريقة الذهنية السريعة"}
+                    </div>
                   </div>
                   <div className="flex-1 flex items-center justify-center">
                     <KatexMath
@@ -5105,7 +5773,7 @@ export function KatexStage({
                       position: "absolute",
                       left: 0,
                       right: 0,
-                      top: `${stageCenterY + 315}px`,
+                      top: `${stageCenterY + 318}px`,
                       opacity: smartEnter,
                     }}
                     className="flex justify-center"
@@ -5132,7 +5800,14 @@ export function KatexStage({
             const circ = 2 * Math.PI * r;
             const ringY = stageCenterY - 355;
             const challengeAnswer = slide.visualData?.challengeAnswer?.trim() || "";
-            const showAnswer = Boolean(challengeAnswer && slideElapsedSec >= 3.05);
+            const flip3D = challengeAnswer ? computeCardFlip3D(slideElapsedSec, 2.9, 0.56) : null;
+            const showAnswer = Boolean(
+              challengeAnswer && (flip3D ? flip3D.showingBack : slideElapsedSec >= 3.05)
+            );
+            const rolledChallengeAns = challengeAnswer
+              ? (computeRollupDisplayExpression(challengeAnswer, slideElapsedSec, 3.16, 0.55) ??
+                  challengeAnswer)
+              : "";
             const answerPop = showAnswer ? easeOutBack(Math.min(1, (slideElapsedSec - 3.05) / 0.45)) : 1;
             const useOrbital = isOrbitalRingCompatible(slide);
             const geom = computeOrbitalRingGeometry(slide.mainExpression, stageCenterY, {
@@ -5141,10 +5816,39 @@ export function KatexStage({
               maxInnerR: 245,
               baseFontPx: 102,
             });
+            const secondTickBeat = rem > 0.1 ? Math.pow(rem - Math.floor(rem), 2) : 0;
+            const pillCenterY = useOrbital ? Math.max(stageCenterY + 342, geom.cy + geom.outerR + 172) : stageCenterY + 292;
+            const outBurst = showAnswer
+              ? computeAnswerBurstFrame(
+                  540,
+                  pillCenterY,
+                  Math.min(1, (slideElapsedSec - 3.05) / 1.05),
+                  isBurstEnhancedMotion(motionStyle) ? 1.25 : 0.95,
+                  slideIndex + 3
+                )
+              : null;
 
             return (
               <>
                 <svg width="1080" height="1920" className="absolute inset-0">
+                  {outBurst && outBurst.active && (
+                    <AnswerBurstSvg
+                      burst={outBurst}
+                      cx={540}
+                      cy={pillCenterY}
+                      accentColor={palette.accent}
+                      secondaryColor={palette.secondaryAccent}
+                    />
+                  )}
+                  <circle
+                    cx={540}
+                    cy={ringY}
+                    r={r + 12 * secondTickBeat}
+                    fill="none"
+                    stroke={palette.accent}
+                    strokeWidth={3}
+                    opacity={0.42 * secondTickBeat}
+                  />
                   <circle
                     cx={540}
                     cy={ringY}
@@ -5263,14 +5967,19 @@ export function KatexStage({
                     left: 0,
                     right: 0,
                     top: `${useOrbital ? Math.max(stageCenterY + 305, geom.cy + geom.outerR + 135) : stageCenterY + 255}px`,
-                    transform: showAnswer ? `scale(${0.82 + 0.18 * answerPop})` : undefined,
+                    transform: flip3D
+                      ? `perspective(900px) scaleX(${flip3D.scaleX}) skewY(${flip3D.skewYDeg}deg) scale(${showAnswer ? 0.86 + 0.14 * answerPop : 1})`
+                      : showAnswer
+                        ? `scale(${0.82 + 0.18 * answerPop})`
+                        : undefined,
+                    filter: flip3D && flip3D.highlightRim > 0.15 ? `drop-shadow(0 0 ${Math.round(18 * flip3D.highlightRim)}px ${palette.accent})` : undefined,
                   }}
                   className="flex justify-center"
                 >
                   <StagePill
                     text={
                       showAnswer
-                        ? `الإجابة: ${challengeAnswer}`
+                        ? `الإجابة: ${rolledChallengeAns}`
                         : slide.badgeText || "اكتب الإجابة بالتعليقات"
                     }
                     bgColor={showAnswer ? palette.accent : palette.badgeBg}
@@ -5286,7 +5995,9 @@ export function KatexStage({
 
           {slide.layout === "animated_diagram" && (() => {
             const board = { x: 140, y: stageCenterY - 360, w: 800, h: 560 };
-            const frame = computeAnimatedDiagramFrame(slide.visualData?.animatedDiagram, progress, board);
+            const frame = computeAnimatedDiagramFrame(slide.visualData?.animatedDiagram, progress, board, {
+              riemannEnabled: isCalculusRiemannMotion(motionStyle),
+            });
             const resolveDiagramColor = (role: DiagramColorRole) => {
               if (role === "secondary") return palette.secondaryAccent;
               if (role === "muted") return palette.muted;
@@ -5442,13 +6153,59 @@ export function KatexStage({
 
                         return (
                           <g key={`curve-${cIdx}`}>
+                            {curve.riemannBars && curve.riemannBars.length > 0 && (
+                              <g>
+                                {curve.riemannBars.map((bar, rIdx) => (
+                                  <rect
+                                    key={`rm-${rIdx}`}
+                                    x={bar.x}
+                                    y={bar.y}
+                                    width={bar.w}
+                                    height={bar.h}
+                                    rx={2}
+                                    fill={areaPulse > 0.2 ? glowColor : col}
+                                    fillOpacity={bar.alpha}
+                                    stroke={areaPulse > 0.2 ? glowColor : col}
+                                    strokeOpacity={Math.min(0.9, bar.alpha + 0.35)}
+                                    strokeWidth={1.6}
+                                  />
+                                ))}
+                                {curve.riemannCount && curve.riemannCount > 0 && (
+                                  <g>
+                                    <rect
+                                      x={board.x + board.w - 134}
+                                      y={board.y + 18 + cIdx * 42}
+                                      width={116}
+                                      height={34}
+                                      rx={12}
+                                      fill={palette.cardBg}
+                                      fillOpacity={0.92}
+                                      stroke={col}
+                                      strokeWidth={2}
+                                    />
+                                    <text
+                                      x={board.x + board.w - 76}
+                                      y={board.y + 41 + cIdx * 42}
+                                      textAnchor="middle"
+                                      fill={col}
+                                      fontSize="19"
+                                      fontFamily="var(--font-mono)"
+                                      fontWeight="800"
+                                    >
+                                      n = {curve.riemannCount}
+                                    </text>
+                                  </g>
+                                )}
+                              </g>
+                            )}
+
                             {curve.areaPolygon && curve.areaPolygon.length >= 4 && (
                               <polygon
                                 points={curve.areaPolygon
                                   .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
                                   .join(" ")}
                                 fill={areaPulse > 0.2 ? glowColor : col}
-                                fillOpacity={0.22 + 0.22 * areaPulse}
+                                fillOpacity={curve.riemannBars && curve.riemannBars.length > 0 ? 0.1 + 0.14 * areaPulse : 0.22 + 0.22 * areaPulse}
                               />
                             )}
 
@@ -6093,6 +6850,17 @@ export function KatexStage({
                             strokeDashoffset={circ * (1 - lineDraw)}
                             transform={`rotate(-90 ${cx} ${cy})`}
                           />
+                          {lineDraw > 0.04 && lineDraw < 0.98 && (() => {
+                            const cAng = -Math.PI / 2 + lineDraw * Math.PI * 2;
+                            return (
+                              <circle
+                                cx={cx + Math.cos(cAng) * rad}
+                                cy={cy + Math.sin(cAng) * rad}
+                                r={9}
+                                fill={palette.secondaryAccent}
+                              />
+                            );
+                          })()}
                           <line x1={cx} y1={cy} x2={cx + rad * lineDraw} y2={cy} stroke={palette.ink} strokeWidth={5} strokeLinecap="round" />
                           <circle cx={cx} cy={cy} r={8} fill={palette.accent} />
                         </g>
@@ -6650,9 +7418,17 @@ export function KatexStage({
                   </div>
                 </div>
 
-                {/* Curved Branching Arrows SVG */}
+                {/* Curved Branching Arrows SVG + Animated Energy Beads */}
                 <svg width="1080" height="1920" viewBox="0 0 1080 1920" className="absolute inset-0">
-                  {branchP > 0.04 && (
+                  {branchP > 0.04 && (() => {
+                    const beadT1 = (slideElapsedSec * 0.95) % 1;
+                    const beadT2 = (slideElapsedSec * 0.95 + 0.5) % 1;
+                    const l1 = computeQuadBezierPoint(304, stageCenterY - 114, 255, stageCenterY - 72, 298, stageCenterY - 38, beadT1);
+                    const r1 = computeQuadBezierPoint(776, stageCenterY - 114, 825, stageCenterY - 72, 782, stageCenterY - 38, beadT1);
+                    const l2 = computeQuadBezierPoint(304, stageCenterY - 114, 255, stageCenterY - 72, 298, stageCenterY - 38, beadT2);
+                    const r2 = computeQuadBezierPoint(776, stageCenterY - 114, 825, stageCenterY - 72, 782, stageCenterY - 38, beadT2);
+                    const glowAmp = isBranchGlowMotion(motionStyle) ? 1 : 0.72;
+                    return (
                     <>
                       <g opacity={branchP}>
                         <path
@@ -6666,6 +7442,8 @@ export function KatexStage({
                           points={`298,${stageCenterY - 34} 282,${stageCenterY - 48} 298,${stageCenterY - 54}`}
                           fill={palette.ink}
                         />
+                        <circle cx={l1.x} cy={l1.y} r={6.5 * glowAmp} fill={palette.secondaryAccent} opacity={0.9 * branchP} />
+                        <circle cx={l2.x} cy={l2.y} r={4.5 * glowAmp} fill={palette.ink} opacity={0.55 * branchP} />
                       </g>
                       <g opacity={branchP}>
                         <path
@@ -6679,9 +7457,12 @@ export function KatexStage({
                           points={`782,${stageCenterY - 34} 782,${stageCenterY - 54} 798,${stageCenterY - 48}`}
                           fill={palette.accent}
                         />
+                        <circle cx={r1.x} cy={r1.y} r={7 * glowAmp} fill={palette.accent} opacity={0.95 * branchP} />
+                        <circle cx={r2.x} cy={r2.y} r={4.5 * glowAmp} fill={palette.secondaryAccent} opacity={0.65 * branchP} />
                       </g>
                     </>
-                  )}
+                    );
+                  })()}
                 </svg>
 
                 {/* Two Root / Breakdown Cards */}
@@ -7028,39 +7809,42 @@ export function KatexStage({
                         )}
                       </svg>
 
-                      {/* 4 Factor Tiles */}
+                      {/* 4 Factor Tiles with Staggered 3D Flip */}
                       {[
                         { val: qc.topLeft, left: 82, top: 54, border: palette.ink, p: step1P },
                         { val: qc.bottomLeft, left: 82, top: 186, border: palette.ink, p: step1P },
                         { val: qc.topRight, left: 562, top: 54, border: palette.accent, p: step1P },
                         { val: qc.bottomRight, left: 562, top: 186, border: palette.secondaryAccent, p: step1P },
-                      ].map((tile, tIdx) => (
-                        <div
-                          key={tIdx}
-                          style={{
-                            position: "absolute",
-                            left: `${tile.left}px`,
-                            top: `${tile.top}px`,
-                            width: "184px",
-                            height: "92px",
-                            borderRadius: "20px",
-                            backgroundColor: palette.bgSecondary,
-                            border: `3px solid ${tile.border}`,
-                            opacity: tile.p,
-                            transform: `scale(${0.86 + 0.14 * tile.p})`,
-                          }}
-                          className="flex items-center justify-center px-3"
-                        >
-                          <KatexMath
-                            expr={tile.val}
-                            notationMode={notationMode}
-                            accentColor={palette.accent}
-                            fontSizePx={42}
-                            maxWidthPx={156}
-                            color={palette.ink}
-                          />
-                        </div>
-                      ))}
+                      ].map((tile, tIdx) => {
+                        const tileFlip = computeCardFlip3D(progress, 0.12 + tIdx * 0.06, 0.22);
+                        return (
+                          <div
+                            key={tIdx}
+                            style={{
+                              position: "absolute",
+                              left: `${tile.left}px`,
+                              top: `${tile.top}px`,
+                              width: "184px",
+                              height: "92px",
+                              borderRadius: "20px",
+                              backgroundColor: palette.bgSecondary,
+                              border: `3px solid ${tile.border}`,
+                              opacity: tile.p,
+                              transform: `perspective(700px) scaleX(${tileFlip.scaleX}) skewY(${tileFlip.skewYDeg}deg) scale(${0.86 + 0.14 * tile.p})`,
+                            }}
+                            className="flex items-center justify-center px-3"
+                          >
+                            <KatexMath
+                              expr={tileFlip.showingBack ? tile.val : "?"}
+                              notationMode={notationMode}
+                              accentColor={palette.accent}
+                              fontSizePx={42}
+                              maxWidthPx={156}
+                              color={tileFlip.showingBack ? palette.ink : palette.muted}
+                            />
+                          </div>
+                        );
+                      })}
 
                       {/* Middle Term Check Pill */}
                       {qc.middleCheck && (
@@ -7183,6 +7967,126 @@ export function KatexStage({
           })()}
         </div>
         </div>
+
+        {/* Transition Effects: Iris Wipe Ring, Whip Pan Speed Streaks & Match-Cut Carry Bridge */}
+        {transFx.irisRingAlpha > 0.02 && transFx.irisRadiusPct !== null && (
+          <svg
+            width={spec.width}
+            height={spec.height}
+            viewBox={`0 0 ${spec.width} ${spec.height}`}
+            style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 28 }}
+          >
+            <circle
+              cx={spec.width * 0.5}
+              cy={spec.height * 0.48}
+              r={Math.max(12, (transFx.irisRadiusPct / 100) * Math.hypot(spec.width * 0.5, spec.height * 0.52))}
+              fill="none"
+              stroke={palette.accent}
+              strokeWidth={10}
+              opacity={transFx.irisRingAlpha}
+            />
+          </svg>
+        )}
+
+        {transFx.whipStreakAlpha > 0.02 && (
+          <svg
+            width={spec.width}
+            height={spec.height}
+            viewBox={`0 0 ${spec.width} ${spec.height}`}
+            style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 28 }}
+          >
+            {[0.18, 0.31, 0.46, 0.62, 0.77].map((yFrac, sIdx) => (
+              <line
+                key={sIdx}
+                x1={spec.width * (0.08 + sIdx * 0.06)}
+                y1={spec.height * yFrac}
+                x2={spec.width * (0.76 + (sIdx % 2) * 0.16)}
+                y2={spec.height * yFrac}
+                stroke={sIdx % 2 === 0 ? palette.accent : palette.secondaryAccent}
+                strokeWidth={5 + (sIdx % 3) * 2}
+                strokeLinecap="round"
+                opacity={transFx.whipStreakAlpha * (0.5 + 0.1 * sIdx)}
+              />
+            ))}
+          </svg>
+        )}
+
+        {transFx.matchCutCarryAlpha > 0.02 && prevSlide?.mainExpression && (
+          <div
+            style={{
+              position: "absolute",
+              left: "120px",
+              right: "120px",
+              top: `${spec.height * 0.44 - transFx.matchCutCarryProgress * 54}px`,
+              height: "140px",
+              opacity: transFx.matchCutCarryAlpha,
+              transform: `scale(${1.04 - 0.18 * transFx.matchCutCarryProgress})`,
+              zIndex: 26,
+              pointerEvents: "none",
+            }}
+            className="flex items-center justify-center"
+          >
+            <KatexMath
+              expr={prevSlide.mainExpression}
+              notationMode={notationMode}
+              accentColor={palette.accent}
+              fontSizePx={spec.id === "9:16" ? 76 : 56}
+              maxWidthPx={spec.width - 240}
+              color={palette.accent}
+            />
+          </div>
+        )}
+
+        {/* Impact Reveal Micro-Flash Overlay */}
+        {impactShake.flashAlpha > 0.01 && (
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              backgroundColor: isDarkStage ? "#FFFFFF" : palette.accent,
+              opacity: impactShake.flashAlpha,
+              pointerEvents: "none",
+              zIndex: 27,
+            }}
+          />
+        )}
+
+        {/* Audio-Reactive 16-Bar Studio Equalizer */}
+        {showAudioBars && spectrumBars.length > 0 && (
+          <div
+            dir="ltr"
+            style={{
+              position: "absolute",
+              left: "50%",
+              top: `${spec.id === "9:16" ? 1692 : 988}px`,
+              width: `${spec.id === "9:16" ? 390 : 320}px`,
+              height: `${spec.id === "9:16" ? 54 : 28}px`,
+              transform: "translateX(-50%)",
+              zIndex: 21,
+              pointerEvents: "none",
+            }}
+            className="flex items-center justify-between px-2"
+          >
+            {spectrumBars.map((val, bIdx) => {
+              const maxBarH = spec.id === "9:16" ? 50 : 24;
+              const barH = Math.max(6, Math.round(val * maxBarH));
+              const isMid = bIdx >= 5 && bIdx <= 10;
+              return (
+                <div
+                  key={bIdx}
+                  style={{
+                    width: `${spec.id === "9:16" ? 12 : 9}px`,
+                    height: `${barH}px`,
+                    borderRadius: "9999px",
+                    backgroundColor: isMid ? palette.accent : palette.secondaryAccent,
+                    opacity: 0.45 + 0.55 * val,
+                    boxShadow: val > 0.62 ? `0 0 10px ${isMid ? palette.accent : palette.secondaryAccent}` : undefined,
+                  }}
+                />
+              );
+            })}
+          </div>
+        )}
 
         {/* Floating Callout / Pointer Annotation */}
         {slide.callout?.enabled && (slide.callout.text.trim() || slide.callout.style === "ring") && (() => {
