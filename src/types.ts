@@ -22,6 +22,11 @@ export type SlideLayout =
   | "sequence_pattern"
   | "term_breakdown"
   | "quadratic_cross"
+  | "visual_3d_solid"
+  | "visual_proof"
+  | "stats_chart"
+  | "viral_puzzle"
+  | "pause_challenge"
   | "challenge_outro";
 
 export type SlideTheme = "light" | "dark" | "navy" | "chalkboard" | "paper";
@@ -51,6 +56,7 @@ export type VideoFormatStyle =
   | "visual_proof"
   | "sticks_visual"
   | "challenge"
+  | "quiz_marathon"
   | "deep_mastery";
 
 export type TemplateCategory = "tricks" | "geometry" | "algebra" | "mistakes_compare";
@@ -202,13 +208,26 @@ export interface VideoPlanSlideHint {
 
 export type PlanChatStage = "discussing" | "plan_ready" | "execute_now";
 
+export interface PlanAuditReport {
+  verified: boolean;
+  mathAccuracyOk: boolean;
+  startsFromZeroOk: boolean;
+  hasWorkedExamplesOk: boolean;
+  examplesCount: number;
+  summaryVerdict: string;
+  checks: string[];
+  correctionsMade: string[];
+}
+
 export interface VideoPlanProposal {
   title: string;
   formatStyle: VideoFormatStyle;
   estimatedSlides: number;
   ruleSummary?: string;
+  workedExamples?: string[];
   summary: string;
   slides: VideoPlanSlideHint[];
+  audit?: PlanAuditReport | null;
 }
 
 export interface PlanChatMessage {
@@ -290,6 +309,131 @@ export interface SlideVisualData {
   termBreakdown?: TermBreakdownData;
   quadraticCross?: QuadraticCrossData;
   animatedDiagram?: AnimatedDiagramData;
+  visual3dSolid?: Visual3DSolidData;
+  visualProof?: VisualProofData;
+  statsChart?: StatsChartData;
+  viralPuzzle?: ViralPuzzleData;
+  pauseChallenge?: PauseChallengeData;
+}
+
+export type Visual3DSolidKind =
+  | "cone"
+  | "cylinder"
+  | "sphere"
+  | "cube_prism"
+  | "pyramid"
+  | "vectors_3d";
+
+export interface Visual3DSolidData {
+  solid: Visual3DSolidKind;
+  radius?: number;
+  height?: number;
+  width?: number;
+  showCrossSection?: boolean;
+  showDimensions?: boolean;
+  rotateSpeed?: number;
+  formulaTop?: string;
+  formulaBottom?: string;
+  note?: string;
+}
+
+export type VisualProofMode =
+  | "pythagoras_squares"
+  | "circle_to_rect"
+  | "algebra_square"
+  | "triangle_area";
+
+export interface VisualProofData {
+  mode: VisualProofMode;
+  aVal?: string;
+  bVal?: string;
+  cVal?: string;
+  formulaMain?: string;
+  note?: string;
+}
+
+export type StatsChartMode =
+  | "bar_chart"
+  | "pie_chart"
+  | "probability_tree"
+  | "matrix_ops";
+
+export interface StatsChartItem {
+  label: string;
+  value: number;
+  colorRole?: DiagramColorRole;
+}
+
+export interface StatsChartData {
+  mode: StatsChartMode;
+  items?: StatsChartItem[];
+  showMeanLine?: boolean;
+  treeRootLabel?: string;
+  treeBranches?: {
+    label: string;
+    prob: string;
+    children?: { label: string; prob: string; outcome?: string }[];
+  }[];
+  matrixA?: string[][];
+  matrixOpLabel?: string;
+  matrixResult?: string;
+  note?: string;
+}
+
+export type ViralPuzzleMode = "emoji_algebra" | "pemdas_trap" | "matchstick_riddle";
+
+export interface ViralPuzzleRow {
+  expr: string;
+  result: string;
+  isQuestion?: boolean;
+}
+
+export interface ViralPuzzleData {
+  mode: ViralPuzzleMode;
+  rows?: ViralPuzzleRow[];
+  trapAnswer?: string;
+  correctAnswer: string;
+  debateHint?: string;
+  matchBefore?: string;
+  matchAfter?: string;
+  matchMoveNote?: string;
+}
+
+export interface PauseChallengeData {
+  questionExpr: string;
+  pausePrompt?: string;
+  waitSeconds?: number;
+  revealAnswer: string;
+  revealRule?: string;
+  options?: string[];
+}
+
+export interface FreehandStroke {
+  id: string;
+  color: string;
+  width: number;
+  isLaser?: boolean;
+  points: { xPct: number; yPct: number }[];
+}
+
+export interface PipOverlaySettings {
+  enabled: boolean;
+  mediaDataUrl?: string;
+  mediaType?: "image" | "video";
+  position: "top_left" | "top_right" | "bottom_left" | "bottom_right";
+  sizePct?: number; // 14 to 28
+  shape?: "circle" | "rounded";
+  borderGlow?: boolean;
+}
+
+export interface AbHookVariant {
+  id: string;
+  styleLabel: string;
+  title: string;
+  kicker: string;
+  mainExpression: string;
+  badgeText: string;
+  narration: string;
 }
 
 export type DiagramColorRole = "accent" | "secondary" | "ink" | "muted";
@@ -358,6 +502,16 @@ export interface AnimatedShapeElement {
   loopOscillate?: boolean;
 }
 
+export interface AnimatedParameterSlider {
+  name: string;
+  label?: string;
+  from: number;
+  to: number;
+  unit?: string;
+  startAt?: number;
+  endAt?: number;
+}
+
 export interface AnimatedDiagramData {
   showGrid?: boolean;
   showAxes?: boolean;
@@ -365,6 +519,7 @@ export interface AnimatedDiagramData {
   xMax?: number;
   yMin?: number;
   yMax?: number;
+  parameters?: AnimatedParameterSlider[];
   functions?: AnimatedFunctionCurve[];
   elements?: AnimatedShapeElement[];
 }
@@ -397,28 +552,36 @@ export interface MathSlide {
   narration: string;
   hideCaption?: boolean;
   durationSec: number;
+  voiceOverride?: VoiceName;
+  freehandStrokes?: FreehandStroke[];
   audioBase64?: string;
   audioMimeType?: string;
   audioSource?: "tts" | "custom";
   audioDurationSec?: number;
+  audioEnergyProfile?: number[];
+  audioSpeechRange?: { startFrac: number; endFrac: number };
 }
 
-export type MusicPreset = "lofi" | "upbeat" | "calm" | "tension";
+export type MusicPreset = "lofi" | "upbeat" | "calm" | "tension" | "cinematic" | "quiz_show";
 
 export interface AudioSettings {
   includeTts: boolean;
   sfxEnabled: boolean;
+  sfxVolume?: number; // 0.2 to 1.5
   musicEnabled: boolean;
   musicVolume: number; // 0 to 0.35
   musicDucking?: boolean;
   musicPreset?: MusicPreset;
+  musicStartOffsetSec?: number;
   narrationSpeed?: number; // 0.85 to 1.25
   customMusicBase64?: string;
   customMusicName?: string;
+  voicePolish?: boolean;
+  autoTrimSilence?: boolean;
 }
 
 export type CaptionPosition = "bottom" | "middle" | "top";
-export type CaptionHighlightStyle = "pill" | "text" | "underline" | "glow";
+export type CaptionHighlightStyle = "pill" | "text" | "underline" | "glow" | "tiktok_pop";
 export type SlideHeaderAlign = "right" | "center" | "left";
 
 export type ProgressBarStyle = "continuous" | "segments" | "top_line";
@@ -471,6 +634,16 @@ export interface BrandVisualStyle {
   cameraMotion?: CameraMotionMode;
   audioVisualizer?: boolean;
   patternOpacity?: number; // 0.4 to 1.6 multiplier
+  seamlessLoop?: boolean;
+  semanticColorCoding?: boolean;
+  spotlightActiveStep?: boolean;
+  pipOverlay?: PipOverlaySettings;
+  exportFps?: ExportFps;
+  exportResolution?: ExportResolution;
+  youtubeEndScreen?: boolean;
+  showChapterBumpers?: boolean;
+  showPinnedFormula?: boolean;
+  youtubeGrowth?: YoutubeGrowthPack;
 }
 
 export interface OverlaySettings {
@@ -558,8 +731,10 @@ export interface ChannelBrandKit {
   savedAt: string;
 }
 
-export type VideoAspectRatio = "9:16" | "16:9" | "1:1";
+export type VideoAspectRatio = "9:16" | "16:9" | "1:1" | "4:5";
 export type ExportQuality = "1080p" | "720p";
+export type ExportResolution = "720p" | "1080p" | "1440p" | "4k";
+export type ExportFps = 30 | 60;
 
 export interface QuestionAnalysisSummary {
   coreQuestion: string;
@@ -568,6 +743,14 @@ export interface QuestionAnalysisSummary {
   solvedStepsCheck: string;
   exactFinalAnswer: string;
   strictScopeRule?: string;
+  workedExamples?: string[];
+  verificationBadges?: {
+    mathVerified: boolean;
+    fromZeroVerified: boolean;
+    examplesVerified: boolean;
+  };
+  verificationNotes?: string[];
+  verifiedAt?: string;
 }
 
 export interface MathProject {
@@ -580,6 +763,7 @@ export interface MathProject {
   description: string;
   createdAt: string;
   questionAnalysis?: QuestionAnalysisSummary;
+  abHooks?: AbHookVariant[];
   brand: ChannelBrand;
   slides: MathSlide[];
 }
@@ -662,3 +846,58 @@ export interface QuotaStatusSnapshot {
   }>;
 }
 
+export type ViralIdeaArchetype =
+  | "mix"
+  | "paradox_3b1b"
+  | "viral_debate"
+  | "olympiad_hack"
+  | "storytelling_history"
+  | "real_life_magic"
+  | "exam_killer";
+
+export interface ViralIdeaCard {
+  id: string;
+  archetype: Exclude<ViralIdeaArchetype, "mix">;
+  archetypeLabel: string;
+  title: string;
+  hook3Sec: string;
+  whyViral: string;
+  visualMotionPlan: string;
+  storyBeats: string[];
+  commentBait: string;
+  recommendedFormat: VideoFormatStyle;
+  recommendedDomain: MathDomain;
+  estimatedSlides: number;
+  promptSeed: string;
+}
+
+export interface SavedIdeaItem extends ViralIdeaCard {
+  savedAt: string;
+}
+
+export interface YoutubeThumbnailVariant {
+  id: string;
+  angleLabel: string;
+  videoTitle: string;
+  thumbnailMainText: string;
+  thumbnailSubText: string;
+  badgeText: string;
+  accentHex?: string;
+  ctrReason: string;
+}
+
+export interface YoutubeGrowthPack {
+  generatedAt: string;
+  variants: YoutubeThumbnailVariant[];
+  tags: string[];
+  communityPoll: {
+    question: string;
+    options: string[];
+    explanationNote: string;
+  };
+  englishSegments: {
+    slideIndex: number;
+    text: string;
+  }[];
+  englishDescription?: string;
+}

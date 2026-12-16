@@ -290,6 +290,35 @@ function parseAst(raw: string): AstNode[] {
       }
     }
 
+    // Preserve LaTeX environments (\begin{cases}...\end{cases}, etc.) intact without splitting internal symbols
+    if (raw.startsWith("\\begin{", i)) {
+      const envGrp = readBalanced(raw, i + 6);
+      const envName = envGrp.content.trim();
+      const endTag = `\\end{${envName}}`;
+      const endIdx = envName ? raw.indexOf(endTag, envGrp.end) : -1;
+      if (endIdx !== -1) {
+        const fullEnd = endIdx + endTag.length;
+        nodes.push({ type: "text", value: raw.slice(i, fullEnd) });
+        i = fullEnd;
+        continue;
+      }
+    }
+
+    // Preserve braced text-like commands (\text{...}, \mathrm{...}, etc.) so '/' or '_' inside text stay literal
+    const textCmdMatch = raw
+      .slice(i)
+      .match(/^\\(text|textbf|textit|textrm|mathrm|mathbf|operatorname|mathbb)(?=\s*\{)/);
+    if (textCmdMatch) {
+      let c = i + textCmdMatch[0].length;
+      while (raw[c] === " ") c++;
+      const grp = readBalanced(raw, c);
+      if (grp.end > c) {
+        nodes.push({ type: "text", value: raw.slice(i, grp.end) });
+        i = grp.end;
+        continue;
+      }
+    }
+
     let j = i + 1;
     while (
       j < raw.length &&
@@ -298,7 +327,9 @@ function parseAst(raw: string): AstNode[] {
       raw[j] !== "/" &&
       raw[j] !== "√" &&
       !raw.startsWith("\\frac", j) &&
-      !raw.startsWith("\\sqrt", j)
+      !raw.startsWith("\\sqrt", j) &&
+      !raw.startsWith("\\begin{", j) &&
+      !/^\\(text|textbf|textit|textrm|mathrm|mathbf|operatorname|mathbb)(?=\s*\{)/.test(raw.slice(j))
     ) {
       j++;
     }
@@ -349,8 +380,9 @@ function escapePlainTextChunk(text: string): string {
     .replace(/Σ/g, " \\sum ")
     .replace(/∈/g, " \\in ")
     .replace(/π/g, " \\pi ")
-    .replace(/°/g, "^{\\circ}")
+    .replace(/°|\\degree\b/g, "^{\\circ}")
     .replace(/✓/g, " \\checkmark ")
+    .replace(/…/g, " \\dots ")
     .replace(/(?<!\\)\b(arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|sin|cos|tan|sec|csc|cot|exp|lim)\b/g, "\\$1 ")
     .replace(/(?<!\\)%/g, "\\%")
     .replace(/\|/g, " \\;\\big|\\; ")
@@ -440,6 +472,75 @@ export interface ExprToLatexOptions {
   crossOutPart?: string;
   accentColor?: string;
   crossActive?: boolean;
+  semanticColors?: boolean;
+  isDarkStage?: boolean;
+}
+
+export function getSemanticVariableColor(token: string, isDarkStage = true): string | null {
+  switch (token) {
+    case "x":
+    case "X":
+    case "س":
+      return isDarkStage ? "#38BDF8" : "#0284C7";
+    case "y":
+    case "Y":
+    case "ص":
+      return isDarkStage ? "#34D399" : "#059669";
+    case "z":
+    case "Z":
+    case "ع":
+    case "t":
+      return isDarkStage ? "#A78BFA" : "#7C3AED";
+    case "θ":
+    case "π":
+    case "α":
+    case "β":
+    case "φ":
+    case "\\theta":
+    case "\\pi":
+    case "\\alpha":
+    case "\\beta":
+    case "\\phi":
+      return isDarkStage ? "#FBBF24" : "#D97706";
+    default:
+      return null;
+  }
+}
+
+function applySemanticColorsToLatex(latex: string, isDarkStage: boolean): string {
+  // Shield commands with braced args (\text{...}, \textcolor{...}{...}) and bare \cmds before tinting variables
+  const shielded: string[] = [];
+  const protect = (chunk: string) => {
+    const idx = shielded.length;
+    shielded.push(chunk);
+    return `@@SEM${idx}@@`;
+  };
+
+  let safe = latex.replace(
+    /\\textcolor\{[^}]+\}\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}|\\(?:text|textbf|textit|mathrm|mathbf|operatorname|mathbb|cancel|boxed|underline)\{[^}]*\}/g,
+    (m) => protect(m)
+  );
+
+  // Shield LaTeX commands we shouldn't break, EXCEPT semantic greek commands (\theta, \pi, \alpha, \beta, \phi)
+  safe = safe.replace(/\\(?:begin|end)\{[^}]+\}|\\[a-zA-Z]+/g, (cmd) => {
+    const col = getSemanticVariableColor(cmd, isDarkStage);
+    if (col) {
+      return protect(`\\textcolor{${col}}{${cmd}}`);
+    }
+    return protect(cmd);
+  });
+
+  // Color standalone Latin math variables (x, y, z, t) and standalone Arabic variables (س, ص, ع)
+  safe = safe.replace(
+    /(?<![A-Za-z@\\])([xyzXYZt])(?![A-Za-z0-9@])|(?<![\u0600-\u06FF])([سصع])(?![\u0600-\u06FF])/g,
+    (match, latinCh, arCh) => {
+      const ch = latinCh || arCh || match;
+      const col = getSemanticVariableColor(ch, isDarkStage);
+      return col ? `\\textcolor{${col}}{${ch}}` : match;
+    }
+  );
+
+  return safe.replace(/@@SEM(\d+)@@/g, (_, idxStr) => shielded[Number(idxStr)] || "");
 }
 
 export function isPureArabicText(raw: string): boolean {
@@ -473,10 +574,10 @@ export function shouldRenderUnifiedMath(raw: string): boolean {
 
   // Explicit LaTeX commands or calculus arrows should always stay inside unified LaTeX/Canvas math parser
   if (
-    /\\(?:frac|sqrt|lim|to|rightarrow|leftarrow|Rightarrow|infty|Delta|int|sum|prod|sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp|text|textbf|mathbf|operatorname|mathbb|cancel|boxed|underline|overline|vec|hat|cdot|times|div|dots|cdots|ldots|vdots|ddots|theta|alpha|beta|gamma|pi|approx|neq|le|ge|pm|mp|left|right|in|notin|cup|cap|subset|subseteq|emptyset|angle|triangle|perp|parallel|cong|sim|forall|exists|therefore|because)\b/.test(
+    /\\(?:frac|sqrt|lim|to|rightarrow|leftarrow|Rightarrow|leftrightarrow|Leftrightarrow|implies|iff|infty|Delta|int|sum|prod|sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp|text|textbf|mathbf|operatorname|mathbb|cancel|boxed|underline|overline|vec|hat|cdot|times|div|dots|cdots|ldots|vdots|ddots|theta|alpha|beta|gamma|sigma|mu|lambda|phi|omega|Omega|pi|approx|equiv|propto|neq|le|ge|pm|mp|left|right|in|notin|cup|cap|subset|subseteq|emptyset|angle|triangle|perp|parallel|cong|sim|forall|exists|therefore|because|lfloor|rfloor|lceil|rceil)\b/.test(
       trimmed
     ) ||
-    /(?:->|[∞∫Σ…])/.test(trimmed)
+    /(?:->|[∞∫Σ…⋯])/.test(trimmed)
   ) {
     return true;
   }
@@ -591,6 +692,10 @@ export function exprToLatex(rawExpr: string, opts: ExprToLatexOptions = {}): str
         latex = replaceSafeSubstring(latex, accentLatex, (s) => `\\textcolor{${accentColor}}{${s}}`);
       }
     }
+  }
+
+  if (opts.semanticColors) {
+    latex = applySemanticColorsToLatex(latex, opts.isDarkStage !== false);
   }
 
   return latex;

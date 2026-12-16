@@ -74,7 +74,7 @@
         },
         "aspectRatio": {
           "type": "string",
-          "enum": ["9:16", "16:9", "1:1"],
+          "enum": ["9:16", "16:9", "1:1", "4:5"],
           "maxLength": 10
         },
         "exportQuality": {

@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Crosshair,
   Download,
   FileText,
   Pause,
@@ -12,11 +13,16 @@ import {
   Shield,
   Shuffle,
   SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Undo2,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import { ASPECT_RATIO_OPTIONS, getAspectRatioSpec, resolveAspectRatio } from "../engine/aspectRatio";
 import { scheduleBackgroundMusic, scheduleSlideSfx } from "../engine/audioEngine";
+import { connectVoicePolishChain } from "../engine/audioPolish";
+import { renderYoutubeEndScreenFrame } from "../engine/canvasRenderer";
 import { computeNarrationCueState } from "../engine/narrationCue";
 import {
   clampNarrationSpeed,
@@ -86,6 +92,7 @@ interface StagePreviewProps {
   seekSignal?: PreviewSeekSignal | null;
   onDragLogo?: (customX: number, customY: number) => void;
   onUpdateBrand?: (patch: Partial<ChannelBrand>) => void;
+  onUpdateSlide?: (idx: number, patch: Partial<MathSlide>) => void;
 }
 
 function formatTimeSec(sec: number): string {
@@ -120,6 +127,7 @@ export function StagePreview({
   seekSignal,
   onDragLogo,
   onUpdateBrand,
+  onUpdateSlide,
 }: StagePreviewProps) {
   const activeRatio = resolveAspectRatio(aspectRatio);
   const ratioSpec = getAspectRatioSpec(activeRatio);
@@ -139,6 +147,10 @@ export function StagePreview({
   const [audioAmplitude, setAudioAmplitude] = useState(0);
   const [showMergeOptions, setShowMergeOptions] = useState(false);
   const [showSafeZones, setShowSafeZones] = useState(false);
+  const [showEndScreenPreview, setShowEndScreenPreview] = useState(false);
+  const endScreenCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [penMode, setPenMode] = useState<"off" | "pen" | "laser">("off");
+  const [penColor, setPenColor] = useState<string>("#DC2626");
   const localTimeRef = useRef(0);
 
   const audioSettings = brand.audioSettings || {
@@ -244,7 +256,9 @@ export function StagePreview({
           src.buffer = buf;
           src.loop = true;
           src.connect(musicGain);
-          src.start(ctx.currentTime + 0.02);
+          const offsetSec =
+            buf.duration > 0.25 ? Math.max(0, (audioSettings.musicStartOffsetSec || 0) % buf.duration) : 0;
+          src.start(ctx.currentTime + 0.02, offsetSec);
           stopBgMusicRef.current = () => {
             try {
               src.stop();
@@ -293,6 +307,7 @@ export function StagePreview({
     audioSettings.musicEnabled,
     audioSettings.musicVolume,
     audioSettings.musicPreset,
+    audioSettings.musicStartOffsetSec,
     audioSettings.customMusicBase64,
     totalDuration,
   ]);
@@ -355,7 +370,7 @@ export function StagePreview({
             const srcNode = ctx.createMediaElementSource(audio);
             const analyser = ctx.createAnalyser();
             analyser.fftSize = 256;
-            srcNode.connect(analyser);
+            connectVoicePolishChain(ctx, srcNode, analyser, audioSettings.voicePolish !== false);
             analyser.connect(ctx.destination);
             analyserRef.current = analyser;
             analyserDataRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
@@ -383,7 +398,8 @@ export function StagePreview({
             ctx.currentTime + 0.02,
             slideDuration,
             activeSlideIndex === 0,
-            localTimeRef.current
+            localTimeRef.current,
+            audioSettings.sfxVolume ?? 1.0
           );
         }
       }
@@ -397,6 +413,7 @@ export function StagePreview({
     isMuted,
     audioSettings.includeTts,
     audioSettings.sfxEnabled,
+    audioSettings.sfxVolume,
     narrationSpeed,
     slideDuration,
   ]);
@@ -509,7 +526,11 @@ export function StagePreview({
         currentSlide.narration,
         previewProgress,
         timeToRender,
-        getSpeechWindowRatio(currentSlide, audioSettings)
+        getSpeechWindowRatio(currentSlide, audioSettings),
+        {
+          audioEnergyProfile: currentSlide.audioEnergyProfile,
+          audioSpeechRange: currentSlide.audioSpeechRange,
+        }
       )
     : null;
   const studioPulse = isPlaying
@@ -517,6 +538,38 @@ export function StagePreview({
     : previewCueState?.activeCue
       ? previewCueState.activeCue.strength * 0.55
       : 0;
+
+  // Render live 16:9 YouTube End Screen preview canvas when toggled
+  useEffect(() => {
+    if (!showEndScreenPreview || activeRatio !== "16:9") return;
+    const canvas = endScreenCanvasRef.current;
+    if (!canvas) return;
+    let raf = 0;
+    let img: HTMLImageElement | null = null;
+    if (brand.avatarDataUrl) {
+      img = new Image();
+      img.src = brand.avatarDataUrl;
+    }
+    const startT = performance.now();
+    const draw = (now: number) => {
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const el = ((now - startT) / 1000) % 5.5;
+        renderYoutubeEndScreenFrame(
+          ctx,
+          slides[slides.length - 1],
+          brand,
+          el,
+          5.5,
+          img && img.complete ? img : null,
+          "16:9"
+        );
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [showEndScreenPreview, activeRatio, brand, slides]);
 
   const handleStep = (nextIdx: number) => {
     stopAudio();
@@ -571,7 +624,9 @@ export function StagePreview({
       ? "w-[148px] aspect-video"
       : activeRatio === "1:1"
         ? "w-[118px] aspect-square"
-        : "w-[104px] aspect-[9/16]";
+        : activeRatio === "4:5"
+          ? "w-[108px] aspect-[4/5]"
+          : "w-[104px] aspect-[9/16]";
 
   const fullFrameClass =
     activeRatio === "16:9"
@@ -582,7 +637,11 @@ export function StagePreview({
         ? showMergePanel
           ? "w-full max-w-[400px] aspect-square"
           : "w-full max-w-[480px] aspect-square"
-        : "w-full max-w-[320px] aspect-[9/16]";
+        : activeRatio === "4:5"
+          ? showMergePanel
+            ? "w-full max-w-[350px] aspect-[4/5]"
+            : "w-full max-w-[400px] aspect-[4/5]"
+          : "w-full max-w-[320px] aspect-[9/16]";
 
   if (compact) {
     return (
@@ -824,11 +883,113 @@ export function StagePreview({
             slideElapsedSec={timeToRender}
             globalElapsedSec={(slideStartOffsets[activeSlideIndex] || 0) + timeToRender}
             audioAmplitude={isPlaying ? audioAmplitude : 0}
-            onDragLogo={onDragLogo}
+            onDragLogo={penMode === "off" ? onDragLogo : undefined}
+            drawMode={
+              onUpdateSlide && penMode !== "off"
+                ? {
+                    enabled: true,
+                    color: penColor,
+                    isLaser: penMode === "laser",
+                    width: penMode === "laser" ? 10 : 6,
+                  }
+                : undefined
+            }
+            onAddFreehandStroke={
+              onUpdateSlide
+                ? (stroke) =>
+                    onUpdateSlide(activeSlideIndex, {
+                      freehandStrokes: [...(currentSlide.freehandStrokes || []), stroke],
+                    })
+                : undefined
+            }
+          />
+        )}
+        {showEndScreenPreview && activeRatio === "16:9" && (
+          <canvas
+            ref={endScreenCanvasRef}
+            width={1920}
+            height={1080}
+            className="absolute inset-0 w-full h-full object-cover z-30"
           />
         )}
         {showSafeZones && <SafeZoneOverlay aspectRatio={activeRatio} />}
       </div>
+
+      {/* Interactive Pen & Laser Pointer Toolbar over Stage */}
+      {onUpdateSlide && currentSlide && (
+        <div
+          dir="rtl"
+          className="w-full max-w-[360px] flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]"
+        >
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPenMode((m) => (m === "pen" ? "off" : "pen"))}
+              className={`min-h-[32px] px-2.5 rounded-lg border font-bold flex items-center gap-1 transition-colors whitespace-nowrap ${
+                penMode === "pen"
+                  ? "bg-[#DC2626] border-[#DC2626] text-white"
+                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>قلم حر</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPenMode((m) => (m === "laser" ? "off" : "laser"))}
+              className={`min-h-[32px] px-2.5 rounded-lg border font-bold flex items-center gap-1 transition-colors whitespace-nowrap ${
+                penMode === "laser"
+                  ? "bg-amber-500 border-amber-500 text-white"
+                  : "bg-white border-slate-200 text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              <Crosshair className="w-3 h-3" />
+              <span>مؤشر ليزر</span>
+            </button>
+          </div>
+          <div className="flex items-center gap-1">
+            {["#DC2626", "#F59E0B", "#38BDF8", "#10B981", "#FFFFFF"].map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={`لون القلم ${c}`}
+                onClick={() => {
+                  setPenColor(c);
+                  if (penMode === "off") setPenMode("pen");
+                }}
+                style={{ backgroundColor: c }}
+                className={`w-4 h-4 rounded-full border transition-transform ${
+                  penColor === c ? "scale-125 ring-2 ring-slate-900 border-white" : "border-slate-300"
+                }`}
+              />
+            ))}
+            {(currentSlide.freehandStrokes?.length || 0) > 0 && (
+              <>
+                <button
+                  type="button"
+                  title="تراجع عن آخر خط"
+                  onClick={() =>
+                    onUpdateSlide(activeSlideIndex, {
+                      freehandStrokes: (currentSlide.freehandStrokes || []).slice(0, -1),
+                    })
+                  }
+                  className="min-h-[28px] px-1.5 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                >
+                  <Undo2 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title="مسح كل الرسومات"
+                  onClick={() => onUpdateSlide(activeSlideIndex, { freehandStrokes: [] })}
+                  className="min-h-[28px] px-1.5 rounded border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Live Studio Voice-Motion Sync Pulse Strip */}
       <div
@@ -1184,6 +1345,82 @@ export function StagePreview({
                   />
                   <span>شريط التقدم</span>
                 </label>
+                <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
+                  <input
+                    type="checkbox"
+                    checked={audioSettings.voicePolish !== false}
+                    onChange={(e) => onUpdateAudioSettings({ voicePolish: e.target.checked })}
+                    className="accent-[#0F172A] w-4 h-4"
+                  />
+                  <span>تنقية الصوت الاحترافية (EQ)</span>
+                </label>
+                {onUpdateBrand && (
+                  <>
+                    <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
+                      <input
+                        type="checkbox"
+                        checked={brand.visualStyle?.showChapterBumpers !== false}
+                        onChange={(e) =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...brand.visualStyle,
+                              showChapterBumpers: e.target.checked,
+                            },
+                          })
+                        }
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span>فواصل الفصول</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer min-h-[40px] sm:min-h-[32px]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(brand.visualStyle?.showPinnedFormula)}
+                        onChange={(e) =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...brand.visualStyle,
+                              showPinnedFormula: e.target.checked,
+                            },
+                          })
+                        }
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span>تثبيت القاعدة المرجعية</span>
+                    </label>
+                  </>
+                )}
+                {activeRatio === "16:9" && onUpdateBrand && (
+                  <div className="col-span-2 flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                    <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
+                      <input
+                        type="checkbox"
+                        checked={brand.visualStyle?.youtubeEndScreen !== false}
+                        onChange={(e) =>
+                          onUpdateBrand({
+                            visualStyle: {
+                              ...brand.visualStyle,
+                              youtubeEndScreen: e.target.checked,
+                            },
+                          })
+                        }
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span>إضافة شاشة نهاية يوتيوب (5.5 ث)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowEndScreenPreview((v) => !v)}
+                      className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                        showEndScreenPreview
+                          ? "bg-[#DC2626] text-white border-[#DC2626]"
+                          : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {showEndScreenPreview ? "إغلاق المعاينة" : "معاينة النهاية"}
+                    </button>
+                  </div>
+                )}
                 {overlaySettings.showProgressBar && (
                   <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
                     <span className="font-semibold text-slate-600">شكل شريط التقدم:</span>

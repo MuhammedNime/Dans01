@@ -22,7 +22,18 @@ import {
 } from "./verticalArithmeticTimeline.ts";
 import { getMathDomainSpec, resolveMathDomain } from "./mathDomains.ts";
 import type { VisualDirectionHint } from "./visualDirector.ts";
-import type { AnimatedDiagramData, MathDomain } from "../types.ts";
+import type {
+  AnimatedDiagramData,
+  MathDomain,
+  MathSlide,
+  PlanAuditReport,
+  VideoFormatStyle,
+  VideoPlanProposal,
+  ViralIdeaArchetype,
+  ViralIdeaCard,
+  YoutubeGrowthPack,
+  YoutubeThumbnailVariant,
+} from "../types.ts";
 
 export const ALLOWED_VOICES = new Set(["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]);
 
@@ -40,7 +51,7 @@ const ALLOWED_VD_PATTERNS = new Set([
 const ALLOWED_VD_FONTS = new Set(["cairo", "tajawal", "almarai", "changa", "readex", "amiri"]);
 const ALLOWED_VD_CARDS = new Set(["rounded", "sharp_editorial", "paper_stack", "neon_glow", "glass"]);
 const ALLOWED_VD_TRANSITIONS = new Set(["none", "fade", "slide_up", "slide_right", "zoom", "flip_pop"]);
-const ALLOWED_VD_CAPTIONS = new Set(["pill", "text", "underline", "glow"]);
+const ALLOWED_VD_CAPTIONS = new Set(["pill", "text", "underline", "glow", "tiktok_pop"]);
 const ALLOWED_VD_PROGRESS = new Set(["continuous", "segments", "top_line"]);
 
 export function normalizeVisualDirection(raw: unknown): VisualDirectionHint | undefined {
@@ -94,9 +105,14 @@ export const ALLOWED_LAYOUTS = new Set([
   "sequence_pattern",
   "term_breakdown",
   "quadratic_cross",
+  "visual_3d_solid",
+  "visual_proof",
+  "stats_chart",
+  "viral_puzzle",
+  "pause_challenge",
 ]);
 
-export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات خارق الذكاء تصمم فيديوهات تعليمية احترافية (9:16 و 16:9 و 1:1) بأعلى دقة رياضية وبصرية.
+export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات خارق الذكاء تصمم فيديوهات تعليمية احترافية (9:16 و 4:5 و 16:9 و 1:1) بأعلى دقة رياضية وبصرية.
 يجب أن تتكيّف بنيتك وتخطيطاتك بدقة مع «سؤال المستخدم الحقيقي» و«أسلوب الفيديو المطلوب» ولا تخرج عن السؤال قيد أنملة!
 
 ⛔ بروتوكول التأسيس الرياضي والدراسة المسبقة (إلزامي قبل كتابة أي شريحة):
@@ -148,6 +164,11 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - "find_mistake": 3 خطوات في steps + mistakeLineIndex (0-2) + correctionText.
    - "split_compare": traditionalLabel, traditionalLines (2-3 أسطر), shortcutLabel, shortcutLine.
    - "challenge_outro": تحدٍ تطبيقي مباشر مرتبط بنفس مهارة السؤال مع عداد 3-2-1 (والإجابة المختصرة في visualData.challengeAnswer).
+   - "visual_3d_solid": مجسمات ثلاثية الأبعاد دوّارة (cone | cylinder | sphere | cube_prism | pyramid | vectors_3d) مع الحجوم والمساحات والمقطع العرضي في visualData.visual3dSolid.
+   - "visual_proof": برهان بصري متحرك بدون كلام (pythagoras_squares | circle_to_rect | algebra_square | triangle_area) في visualData.visualProof.
+   - "stats_chart": رسوم بيانية وإحصاء وشجرة احتمالات ومصفوفات (bar_chart | pie_chart | probability_tree | matrix_ops) في visualData.statsChart.
+   - "viral_puzzle": ألغاز السوشيال ميديا المثيرة للنقاش (emoji_algebra | pemdas_trap | matchstick_riddle) مع الفخ الشائع trapAnswer والحل الصحيح correctAnswer في visualData.viralPuzzle.
+   - "pause_challenge": شريحة تجميد تفاعلية «⏸️ أوقف الفيديو الآن واحسبها!» مع عداد ومقترح قاعدة الحل في visualData.pauseChallenge.
    - تغطي جميع فروع الرياضيات بدقة: الحساب الذهني، الجبر والمعادلات والمتراجحات والأنظمة والمصفوفات، التفاضل والتكامل والنهايات، الهندسة والزوايا والمثلثات، الاحتمالات والمجموعات، والمتتاليات.
    - إذا طُلب وضع التنويع الذكي (smart_unique) اقترح في حقل visualDirection إخراجاً بصرياً فريداً ومبتكراً يميّز هذا الفيديو عن غيره (الألوان، الخلفية، الخط العربي، إطار البطاقات، الانتقال، التمييز، وشريط التقدم).
 6. لا تضع داخل visualData إلا الحقول الخاصة بتخطيط الشريحة المختار فقط.
@@ -189,7 +210,7 @@ export const slideItemSchema = {
     layout: {
       type: "STRING",
       description:
-        "One of: hero_hook, live_solve, long_division, vertical_arithmetic, sticks_math, geometry_angles, venn_sets, sequence_pattern, term_breakdown, quadratic_cross, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
+        "One of: hero_hook, live_solve, long_division, vertical_arithmetic, sticks_math, geometry_angles, venn_sets, sequence_pattern, term_breakdown, quadratic_cross, visual_3d_solid, visual_proof, stats_chart, viral_puzzle, pause_challenge, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
     },
     theme: {
       type: "STRING",
@@ -486,7 +507,7 @@ export const slideItemSchema = {
         animatedDiagram: {
           type: "OBJECT",
           description:
-            "Required when layout is animated_diagram: dynamic 2D coordinate board with animated math curves and moving/rotating geometric elements.",
+            "Required when layout is animated_diagram: dynamic 2D coordinate board with animated math curves, live parameter sliders, and moving geometric elements.",
           properties: {
             showGrid: { type: "BOOLEAN" },
             showAxes: { type: "BOOLEAN" },
@@ -494,12 +515,27 @@ export const slideItemSchema = {
             xMax: { type: "NUMBER" },
             yMin: { type: "NUMBER" },
             yMax: { type: "NUMBER" },
+            parameters: {
+              type: "ARRAY",
+              description: "Optional animated parameters a, b, c, k, h varying between from and to",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  name: { type: "STRING" },
+                  label: { type: "STRING" },
+                  from: { type: "NUMBER" },
+                  to: { type: "NUMBER" },
+                  unit: { type: "STRING" },
+                },
+                required: ["name", "from", "to"],
+              },
+            },
             functions: {
               type: "ARRAY",
               items: {
                 type: "OBJECT",
                 properties: {
-                  expr: { type: "STRING", description: "Math expression in x, e.g. x^2, 0.5*x+1, sin(x)" },
+                  expr: { type: "STRING", description: "Math expression in x, e.g. x^2, a*x^2, sin(k*x)" },
                   label: { type: "STRING" },
                   color: { type: "STRING", description: "One of: accent, secondary, ink, muted" },
                   drawStart: { type: "NUMBER" },
@@ -580,6 +616,120 @@ export const slideItemSchema = {
             },
           },
         },
+        visual3dSolid: {
+          type: "OBJECT",
+          description: "Required when layout is visual_3d_solid",
+          properties: {
+            solid: { type: "STRING", description: "One of: cone, cylinder, sphere, cube_prism, pyramid, vectors_3d" },
+            radius: { type: "NUMBER" },
+            height: { type: "NUMBER" },
+            width: { type: "NUMBER" },
+            showCrossSection: { type: "BOOLEAN" },
+            showDimensions: { type: "BOOLEAN" },
+            formulaTop: { type: "STRING" },
+            formulaBottom: { type: "STRING" },
+            note: { type: "STRING" },
+          },
+          required: ["solid"],
+        },
+        visualProof: {
+          type: "OBJECT",
+          description: "Required when layout is visual_proof",
+          properties: {
+            mode: { type: "STRING", description: "One of: pythagoras_squares, circle_to_rect, algebra_square, triangle_area" },
+            aVal: { type: "STRING" },
+            bVal: { type: "STRING" },
+            cVal: { type: "STRING" },
+            formulaMain: { type: "STRING" },
+            note: { type: "STRING" },
+          },
+          required: ["mode"],
+        },
+        statsChart: {
+          type: "OBJECT",
+          description: "Required when layout is stats_chart",
+          properties: {
+            mode: { type: "STRING", description: "One of: bar_chart, pie_chart, probability_tree, matrix_ops" },
+            showMeanLine: { type: "BOOLEAN" },
+            items: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  label: { type: "STRING" },
+                  value: { type: "NUMBER" },
+                },
+                required: ["label", "value"],
+              },
+            },
+            treeRootLabel: { type: "STRING" },
+            treeBranches: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  label: { type: "STRING" },
+                  prob: { type: "STRING" },
+                  children: {
+                    type: "ARRAY",
+                    items: {
+                      type: "OBJECT",
+                      properties: {
+                        label: { type: "STRING" },
+                        prob: { type: "STRING" },
+                        outcome: { type: "STRING" },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            matrixA: { type: "ARRAY", items: { type: "ARRAY", items: { type: "STRING" } } },
+            matrixOpLabel: { type: "STRING" },
+            matrixResult: { type: "STRING" },
+            note: { type: "STRING" },
+          },
+          required: ["mode"],
+        },
+        viralPuzzle: {
+          type: "OBJECT",
+          description: "Required when layout is viral_puzzle",
+          properties: {
+            mode: { type: "STRING", description: "One of: emoji_algebra, pemdas_trap, matchstick_riddle" },
+            rows: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  expr: { type: "STRING" },
+                  result: { type: "STRING" },
+                  isQuestion: { type: "BOOLEAN" },
+                },
+                required: ["expr", "result"],
+              },
+            },
+            trapAnswer: { type: "STRING" },
+            correctAnswer: { type: "STRING" },
+            debateHint: { type: "STRING" },
+            matchBefore: { type: "STRING" },
+            matchAfter: { type: "STRING" },
+            matchMoveNote: { type: "STRING" },
+          },
+          required: ["mode", "correctAnswer"],
+        },
+        pauseChallenge: {
+          type: "OBJECT",
+          description: "Required when layout is pause_challenge",
+          properties: {
+            questionExpr: { type: "STRING" },
+            pausePrompt: { type: "STRING" },
+            waitSeconds: { type: "NUMBER" },
+            revealAnswer: { type: "STRING" },
+            revealRule: { type: "STRING" },
+            options: { type: "ARRAY", items: { type: "STRING" } },
+          },
+          required: ["questionExpr", "revealAnswer"],
+        },
       },
     },
   },
@@ -604,6 +754,11 @@ export const lessonResponseSchema = {
         solvedStepsCheck: { type: "STRING", description: "ملخص التحقق الرياضي الكامل من الحل" },
         exactFinalAnswer: { type: "STRING", description: "الناتج النهائي المحقّق 100%" },
         strictScopeRule: { type: "STRING", description: "الأدوات والمواضيع الممنوعة لعدم علاقتها بالسؤال" },
+        workedExamples: {
+          type: "ARRAY",
+          description: "قائمة بالأمثلة التطبيقية المحقّقة رقمياً والمشروحة في الدرس من الصفر إلى الاحتراف",
+          items: { type: "STRING" },
+        },
       },
       required: [
         "coreQuestion",
@@ -649,7 +804,7 @@ export const lessonResponseSchema = {
         },
         captionHighlightStyle: {
           type: "STRING",
-          description: "One of: pill, text, underline, glow",
+          description: "One of: pill, text, underline, glow, tiktok_pop",
         },
       },
     },
@@ -680,7 +835,7 @@ export const lessonArchitectSchema = {
     visualDirection: lessonResponseSchema.properties.visualDirection,
     plannedSlides: {
       type: "ARRAY",
-      description: "المخطط البيداغوجي المتكامل لمشاهد الدرس بالترتيب (من 5 إلى 18 مشهداً حسب شمولية الموضوع)",
+      description: "المخطط البيداغوجي المتكامل لمشاهد الدرس بالترتيب (من 4 إلى 60 مشهداً حسب شمولية الموضوع المطلوب)",
       items: {
         type: "OBJECT",
         properties: {
@@ -689,7 +844,7 @@ export const lessonArchitectSchema = {
           layoutHint: {
             type: "STRING",
             description:
-              "One of: hero_hook, live_solve, equation_morph, animated_diagram, steps_list, step_equation, radial_answer, long_division, vertical_arithmetic, sticks_math, geometry_angles, right_triangle, venn_sets, sequence_pattern, term_breakdown, quadratic_cross, fraction_circle, area_model, number_line, balance_scale, find_mistake, split_compare, challenge_outro",
+              "One of: hero_hook, live_solve, equation_morph, animated_diagram, steps_list, step_equation, radial_answer, long_division, vertical_arithmetic, sticks_math, geometry_angles, right_triangle, venn_sets, sequence_pattern, term_breakdown, quadratic_cross, visual_3d_solid, visual_proof, stats_chart, viral_puzzle, pause_challenge, fraction_circle, area_model, number_line, balance_scale, find_mistake, split_compare, challenge_outro",
           },
           mathTarget: {
             type: "STRING",
@@ -1373,6 +1528,21 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
       layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
       cleanVisual = undefined;
     } else {
+      const rawParams = Array.isArray(rawDiag.parameters)
+        ? rawDiag.parameters
+            .filter(
+              (p): p is Record<string, unknown> =>
+                Boolean(p && typeof p === "object" && String((p as Record<string, unknown>).name || "").trim())
+            )
+            .slice(0, 4)
+            .map((p) => ({
+              name: String(p.name || "a").trim().slice(0, 8),
+              ...(typeof p.label === "string" && p.label.trim() ? { label: p.label.trim() } : {}),
+              from: Number.isFinite(Number(p.from)) ? Number(p.from) : -2,
+              to: Number.isFinite(Number(p.to)) ? Number(p.to) : 2,
+              ...(typeof p.unit === "string" && p.unit.trim() ? { unit: p.unit.trim() } : {}),
+            }))
+        : [];
       const calibratedDiag = calibrateAnimatedDiagramBounds({
         showGrid: rawDiag.showGrid !== false,
         showAxes: rawDiag.showAxes !== false,
@@ -1380,6 +1550,7 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         xMax,
         yMin,
         yMax,
+        ...(rawParams.length > 0 ? { parameters: rawParams } : {}),
         functions: rawFns.slice(0, 4) as unknown as AnimatedDiagramData["functions"],
         elements: rawEls.slice(0, 10) as unknown as AnimatedDiagramData["elements"],
       });
@@ -1549,6 +1720,136 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         },
       };
     }
+  } else if (layout === "visual_3d_solid") {
+    const raw3d =
+      rawVisual.visual3dSolid && typeof rawVisual.visual3dSolid === "object"
+        ? (rawVisual.visual3dSolid as Record<string, unknown>)
+        : {};
+    const solidRaw = String(raw3d.solid || "cone");
+    const solid = ["cone", "cylinder", "sphere", "cube_prism", "pyramid", "vectors_3d"].includes(solidRaw)
+      ? solidRaw
+      : "cone";
+    cleanVisual = {
+      visual3dSolid: {
+        solid,
+        radius: clampNumber(raw3d.radius, 1, 20, 3),
+        height: clampNumber(raw3d.height, 1, 20, 6),
+        width: clampNumber(raw3d.width, 1, 20, 4),
+        showCrossSection: raw3d.showCrossSection !== false,
+        showDimensions: raw3d.showDimensions !== false,
+        rotateSpeed: clampNumber(raw3d.rotateSpeed, 0.2, 2.5, 1),
+        formulaTop: String(raw3d.formulaTop || mainExpr || "").trim(),
+        formulaBottom: String(raw3d.formulaBottom || secExpr || "").trim(),
+        note: String(raw3d.note || s.badgeText || "").trim(),
+      },
+    };
+  } else if (layout === "visual_proof") {
+    const rawVp =
+      rawVisual.visualProof && typeof rawVisual.visualProof === "object"
+        ? (rawVisual.visualProof as Record<string, unknown>)
+        : {};
+    const modeRaw = String(rawVp.mode || "pythagoras_squares");
+    const mode = ["pythagoras_squares", "circle_to_rect", "algebra_square", "triangle_area"].includes(modeRaw)
+      ? modeRaw
+      : "pythagoras_squares";
+    cleanVisual = {
+      visualProof: {
+        mode,
+        aVal: String(rawVp.aVal || "a").trim(),
+        bVal: String(rawVp.bVal || "b").trim(),
+        cVal: String(rawVp.cVal || "c").trim(),
+        formulaMain: String(rawVp.formulaMain || mainExpr || "").trim(),
+        note: String(rawVp.note || secExpr || s.badgeText || "").trim(),
+      },
+    };
+  } else if (layout === "stats_chart") {
+    const rawSc =
+      rawVisual.statsChart && typeof rawVisual.statsChart === "object"
+        ? (rawVisual.statsChart as Record<string, unknown>)
+        : {};
+    const modeRaw = String(rawSc.mode || "bar_chart");
+    const mode = ["bar_chart", "pie_chart", "probability_tree", "matrix_ops"].includes(modeRaw)
+      ? modeRaw
+      : "bar_chart";
+    const items = Array.isArray(rawSc.items)
+      ? rawSc.items
+          .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === "object"))
+          .slice(0, 6)
+          .map((it) => ({
+            label: String(it.label || "").trim() || "بند",
+            value: Number.isFinite(Number(it.value)) ? Number(it.value) : 10,
+          }))
+      : undefined;
+    const treeBranches = Array.isArray(rawSc.treeBranches) ? rawSc.treeBranches.slice(0, 3) : undefined;
+    const matrixA = Array.isArray(rawSc.matrixA) ? rawSc.matrixA.slice(0, 3) : undefined;
+    cleanVisual = {
+      statsChart: {
+        mode,
+        ...(items && items.length > 0 ? { items } : {}),
+        ...(rawSc.showMeanLine !== undefined ? { showMeanLine: Boolean(rawSc.showMeanLine) } : {}),
+        ...(typeof rawSc.treeRootLabel === "string" && rawSc.treeRootLabel.trim()
+          ? { treeRootLabel: rawSc.treeRootLabel.trim() }
+          : {}),
+        ...(treeBranches && treeBranches.length > 0 ? { treeBranches } : {}),
+        ...(matrixA && matrixA.length > 0 ? { matrixA } : {}),
+        ...(typeof rawSc.matrixOpLabel === "string" && rawSc.matrixOpLabel.trim()
+          ? { matrixOpLabel: rawSc.matrixOpLabel.trim() }
+          : {}),
+        ...(typeof rawSc.matrixResult === "string" && rawSc.matrixResult.trim()
+          ? { matrixResult: rawSc.matrixResult.trim() }
+          : {}),
+        note: String(rawSc.note || secExpr || "").trim(),
+      },
+    };
+  } else if (layout === "viral_puzzle") {
+    const rawVz =
+      rawVisual.viralPuzzle && typeof rawVisual.viralPuzzle === "object"
+        ? (rawVisual.viralPuzzle as Record<string, unknown>)
+        : {};
+    const modeRaw = String(rawVz.mode || "emoji_algebra");
+    const mode = ["emoji_algebra", "pemdas_trap", "matchstick_riddle"].includes(modeRaw)
+      ? modeRaw
+      : "emoji_algebra";
+    const rows = Array.isArray(rawVz.rows)
+      ? rawVz.rows
+          .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+          .slice(0, 5)
+          .map((r) => ({
+            expr: String(r.expr || "").trim(),
+            result: String(r.result || "?").trim(),
+            ...(r.isQuestion ? { isQuestion: true } : {}),
+          }))
+      : undefined;
+    cleanVisual = {
+      viralPuzzle: {
+        mode,
+        ...(rows && rows.length > 0 ? { rows } : {}),
+        trapAnswer: String(rawVz.trapAnswer || "").trim(),
+        correctAnswer: String(rawVz.correctAnswer || secExpr || "?").trim(),
+        debateHint: String(rawVz.debateHint || s.badgeText || "").trim(),
+        matchBefore: String(rawVz.matchBefore || "").trim(),
+        matchAfter: String(rawVz.matchAfter || "").trim(),
+        matchMoveNote: String(rawVz.matchMoveNote || "").trim(),
+      },
+    };
+  } else if (layout === "pause_challenge") {
+    const rawPc =
+      rawVisual.pauseChallenge && typeof rawVisual.pauseChallenge === "object"
+        ? (rawVisual.pauseChallenge as Record<string, unknown>)
+        : {};
+    const options = Array.isArray(rawPc.options)
+      ? rawPc.options.map((o) => String(o || "").trim()).filter(Boolean).slice(0, 4)
+      : undefined;
+    cleanVisual = {
+      pauseChallenge: {
+        questionExpr: String(rawPc.questionExpr || mainExpr || s.title || "").trim(),
+        pausePrompt: String(rawPc.pausePrompt || "⏸️ أوقف الفيديو الآن واحسبها في عقلك!").trim(),
+        waitSeconds: clampNumber(rawPc.waitSeconds, 2, 10, 4),
+        revealAnswer: String(rawPc.revealAnswer || rawVisual.challengeAnswer || secExpr || "").trim(),
+        revealRule: String(rawPc.revealRule || s.badgeText || "").trim(),
+        ...(options && options.length > 0 ? { options } : {}),
+      },
+    };
   }
 
   const rawTone = String(rawVisual.cardTone || "");
@@ -1580,13 +1881,21 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
                 ? Math.min(16, Math.max(baseDur, 2.4 + normalizedSteps.length * 1.45))
                 : layout === "sequence_pattern"
                   ? Math.max(baseDur, Math.min(12, 3.2 + seqCount * 0.85))
-                  : layout === "geometry_angles" || layout === "venn_sets" || layout === "term_breakdown" || layout === "quadratic_cross"
-                    ? Math.max(baseDur, 5.6)
-                    : layout === "animated_diagram"
-                      ? Math.max(baseDur, 5.4)
-                      : layout === "challenge_outro" && cleanVisual?.challengeAnswer
-                        ? Math.max(baseDur, 5.2)
-                        : baseDur;
+                  : layout === "geometry_angles" ||
+                      layout === "venn_sets" ||
+                      layout === "term_breakdown" ||
+                      layout === "quadratic_cross" ||
+                      layout === "visual_3d_solid" ||
+                      layout === "visual_proof" ||
+                      layout === "stats_chart"
+                    ? Math.max(baseDur, 5.8)
+                    : layout === "pause_challenge" || layout === "viral_puzzle"
+                      ? Math.max(baseDur, 6.2)
+                      : layout === "animated_diagram"
+                        ? Math.max(baseDur, 5.4)
+                        : layout === "challenge_outro" && cleanVisual?.challengeAnswer
+                          ? Math.max(baseDur, 5.2)
+                          : baseDur;
 
   return {
     id: existingId || `slide-${Date.now()}-${idx}`,
@@ -1832,6 +2141,7 @@ export function buildLessonPrompt(params: {
   accuracyMode?: string;
   approvedPlan?: string;
   mathDomain?: MathDomain | string;
+  startFromZero?: boolean;
 }): string {
   const {
     topic,
@@ -1847,6 +2157,7 @@ export function buildLessonPrompt(params: {
     accuracyMode = "standard",
     approvedPlan = "",
     mathDomain = "auto",
+    startFromZero = true,
   } = params;
 
   const themeGuidance =
@@ -1910,7 +2221,13 @@ export function buildLessonPrompt(params: {
 - "hero_hook" (spotlight_question)، ثم تلميح ذكي للقاعدة الحاكمة (كي لا يضيع المشاهد)، ثم جولات تحدي متدرجة باستخدام "challenge_outro" (مع challengeAnswer) أو "equation_morph" مع stepQuizMode: true، وكشف واضح للحل مع التعليل!`,
 
     deep_mastery: `🔴 الهيكلة الإلزامية — [شرح عميق متدرّج من الصفر للاحتراف (deep_mastery)]:
-- تسلسل تعليمي متكامل لا يفترض أي معرفة سابقة: (1) مدخل "hero_hook"، (2) **شريحة إلزامية لشرح القاعدة الأساسية ومعنى الرموز والشروط الحرجة من الصفر** ("steps_list" أو "step_equation")، (3) توضيح بصري/هندسي، (4) مثال أول محلول تفصيلياً بتخطيط "live_solve" أو "equation_morph" بدون قفز، (5) مثال ثانٍ بحالة خاصة (مثل الضرب بسالب في المتراجحة!)، (6) تحدٍ تطبيقي ختامي.`,
+- تسلسل تعليمي متكامل لا يفترض أي معرفة سابقة: (1) مدخل "hero_hook"، (2) **شريحة إلزامية لشرح القاعدة الأساسية ومعنى الرموز والشروط الحرجة من الصفر** ("steps_list" أو "step_equation")، (3) توضيح بصري/هندسي ("visual_proof" أو "visual_3d_solid" أو "animated_diagram")، (4) مثال أول محلول تفصيلياً بتخطيط "live_solve" أو "equation_morph" بدون قفز، (5) مثال ثانٍ بحالة خاصة، (6) تحدٍ تطبيقي ختامي.`,
+
+    quiz_marathon: `🔴 الهيكلة الإلزامية — [ماراثون ألغاز ومسابقات تفاعلية (quiz_marathon)]:
+- صمّم الدرس كسلسلة تحديات ومسابقات سريعة ومتصاعدة الصعوبة (من 5 إلى 12 شريحة):
+  * شريحة 1 "hero_hook" ترحّب بالمتسابقين وتعرض القاعدة السريعة في سطر واحد.
+  * ثم تتعاقب الجولات المتنوعة بين: "pause_challenge" («⏸️ أوقف الفيديو الآن واحسبها!» مع عداد 4 ثوانٍ و revealAnswer و revealRule و 3-4 خيارات) و "viral_puzzle" (ألغاز الفواكه أو فخ ترتيب العمليات PEMDAS أو أعواد الثقاب).
+  * اختم بـ "challenge_outro" بسؤال البطولة الذهبي لتحديد الفائزين في التعليقات!`,
   };
 
   const gradeGuidanceMap: Record<string, string> = {
@@ -1929,9 +2246,11 @@ export function buildLessonPrompt(params: {
   const aspectGuidance =
     aspectRatio === "16:9"
       ? "صيغة الفيديو: عرضي أفقي (16:9) مناسب ليوتيوب والشاشات الواسعة."
-      : aspectRatio === "1:1"
-        ? "صيغة الفيديو: مربع (1:1) مناسب لمنشورات وإنستغرام."
-        : "صيغة الفيديو: عمودي (9:16) مناسب ليوتيوب شورتس وتيك توك.";
+      : aspectRatio === "4:5"
+        ? "صيغة الفيديو: رأسي عريض (4:5 — 1080×1350) مثالي لفيسبوك وإنستغرام Feed."
+        : aspectRatio === "1:1"
+          ? "صيغة الفيديو: مربع (1:1) مناسب لمنشورات وإنستغرام."
+          : "صيغة الفيديو: عمودي (9:16) مناسب ليوتيوب شورتس وتيك توك.";
 
   const slideCountInstruction = isAutoSlideCount
     ? `أنشئ سيناريو درس رياضيات متكامل حول الموضوع التالي دون التقيّد بعدد ثابت من المشاهد — اختر العدد المثالي من المشاهد لإنهاء الفكرة بإتقان حسب أسلوب الفيديو المطلوب:`
@@ -2051,10 +2370,18 @@ export function buildLessonPrompt(params: {
     ? `\n📋 الخطة المعتمدة المتفق عليها مع المستخدم (التزم بها بدقة مشهداً بمشهد):\n${approvedPlan.trim()}\n`
     : "";
 
-  return `🧠 خطوة الدراسة الإلزامية قبل كتابة أي شريحة:
+  const startFromZeroDirective = startFromZero
+    ? `2. 🎓 وضع البدء من الصفر مع أمثلة تطبيقية محققة (إلزامي 100%):
+   - لا تفترض أي معرفة مسبقة لدى المشاهد إطلاقاً!
+   - الشريحة #2 (و#3 إن لزم) بعد hero_hook إلزامية للتأسيس: تشرح (أ) الحدس والمعنى الحقيقي للفكرة بلغة يومية، (ب) معنى كل رمز ومصطلح في المعادلة، (ج) القاعدة الذهبية والشرط الحرج متى تُطبّق ولماذا (مثل متى تنقلب الإشارة أو متى يُمنع الصفر بالمقام) قبل حل أي أرقام!
+   - بعدها قدّم **أمثلة تطبيقية متدرّجة ومحلولة بالكامل** في شرائح متتابعة (مثال 1 سهل يثبّت القاعدة، ومثال 2 متوسط أو يكشف فخاً/إشارة سالبة — أو تفصيل المسألة الأصلية ثم مثال تعزيزي مماثل) مع كتابة كل خطوة انتقالية بدون أي قفز حسابي.
+   - سجّل الأمثلة المحلولة ونواتجها المتحققة داخل questionAnalysis.workedExamples.`
+    : `2. 🎓 قاعدة الوضوح والأمثلة: مهّد للفكرة الأساسية ومعنى الرموز بإيجاز قبل تطبيق الأرقام، وقدّم أمثلة محلولة بوضوح بدون قفز أي خطوة مهمة، وسجّلها في questionAnalysis.workedExamples.`;
+
+  return `🧠 خطوة الدراسة والتدقيق الإلزامية قبل كتابة أي شريحة:
 1. اقرأ المسألة أو الصورة التالية بتأنٍ: حدّد في questionAnalysis.foundationalRule ما هي القاعدة الأساسية ومعنى الرموز والشروط الحرجة التي يحتاج المبتدئ لفهمها أولاً، ثم حُلّ المسألة بالكامل في solvedStepsCheck وتحقّق 100% من كل إشارة وخطوة ومن exactFinalAnswer.
-2. 🎓 قاعدة الشرح التأسيسي (إلزامي 100%): لا تفترض أبداً أن المشاهد يعرف القاعدة مسبقاً! خصّص مشهداً تأسيسياً واضحاً في البداية (عادة الشريحة #2 بعد hero_hook) يشرح القاعدة الأساسية ومعنى الرموز بلغة بسيطة قبل تطبيق أي مثال أو أرقام.
-3. قفّل نطاق الشرائح على السؤال نفسه فقط — يُمنع إضافة أي درس جانبي غير مرتبط. تأكد أن كل تخطيط بصري يحتوي بيانات حقيقية مطابقة للسؤال داخل visualData، وأن التعليق الصوتي (narration) يطابق الأرقام والإشارات الموجودة على الشاشة 100% بدون أي أخطاء.
+${startFromZeroDirective}
+3. قفّل نطاق الشرائح على السؤال نفسه فقط في فيديو واحد متكامل ومترابط — يُمنع إضافة أي درس جانبي غير مرتبط أو فتح تفرعات غير مطلوبة. تأكد أن كل تخطيط بصري يحتوي بيانات حقيقية مطابقة للسؤال داخل visualData، وأن التعليق الصوتي (narration) يطابق الأرقام والإشارات الموجودة على الشاشة 100% بدون أي أخطاء.
 4. لكل خطوة في liveSolveSteps أو morphStages أو steps املأ spokenCue بجملة صوتية عربية مختصرة تشرح سبب الخطوة وتُطابق ما ينطقه المعلم لتتزامن الكتابة والحركة مع الصوت.
 ${resolvedDomain !== "auto" ? `5. القسم المختار من المستخدم: [${domainSpec.label}] — التزم بتخطيطاته المسموحة (${domainSpec.preferredLayouts.join("، ")}) وتجنّب التخطيطات الممنوعة (${domainSpec.forbiddenLayouts.join("، ")}).\n` : ""}
 ${slideCountInstruction}
@@ -2085,6 +2412,7 @@ export function buildLessonArchitectPrompt(params: {
   accuracyMode?: string;
   approvedPlan?: string;
   mathDomain?: MathDomain | string;
+  startFromZero?: boolean;
 }): string {
   const {
     topic,
@@ -2098,18 +2426,28 @@ export function buildLessonArchitectPrompt(params: {
     gradeLevel = "general",
     approvedPlan = "",
     mathDomain = "auto",
+    startFromZero = true,
   } = params;
   const resolvedDomain = resolveMathDomain(mathDomain);
   const domainSpec = getMathDomainSpec(resolvedDomain);
+  const clampedCount = Math.max(3, Math.min(60, slideCount));
   const targetCount = isAutoSlideCount
-    ? "بين 7 و 15 مشهداً (بحسب ثراء الموضوع بحيث يغطي التأسيس وشرح القاعدة وكل جزء مطلوب بعمق بدون حشو)"
-    : `${Math.max(3, Math.min(20, slideCount))} مشاهد بالضبط`;
+    ? startFromZero
+      ? "بين 7 و 18 مشهداً (بحسب ثراء الموضوع بحيث يبدأ من الصفر ويغطي التأسيس ومعنى الرموز والأمثلة بعمق دون حشو)"
+      : "بين 6 و 16 مشهداً (بحسب ثراء الموضوع بحيث يغطي التأسيس وشرح القاعدة وكل جزء مطلوب بعمق بدون حشو)"
+    : `${clampedCount} مشاهد بالضبط`;
 
-  return `🎯 المرحلة 1 من الإنتاج: [مهندس المنهج والسيناريو الرياضي]
+  const foundationalStageNote = startFromZero
+    ? `- 🎓 وضع البدء من الصفر مع أمثلة تطبيقية (إلزامي):
+      * المشهد #2 (و#3 إن اتسع المفهوم) مخصّص إلزامياً للتأسيس من الصفر: شرح الحدس العام ومعنى كل رمز والقاعدة الذهبية والشروط الحرجة قبل حل أي أرقام!
+      * بعدها خطّط لأمثلة تطبيقية متدرّجة ومحلولة بالكامل (مثال #1 سهل ومباشر، ثم مثال #2 أعمق أو يختبر حالة خاصة/إشارة سالبة) مع كتابة القيم الدقيقة ونتائجها المحقّقة في mathTarget و workedExamples، دون قفز أي خطوة.`
+    : `- 🎓 في المشاهد الأولى (عادة المشهد #2 بعد hero_hook): مشهد مخصّص لشرح القاعدة الأساسية ومعنى الرموز والشروط الحاسمة قبل البدء بحل أمثلة تطبيقية متدرّجة ومحقّقة النتائج.`;
+
+  return `🎯 المرحلة 1 من الإنتاج: [مهندس المنهج والسيناريو الرياضي — فيديو واحد احترافي متكامل]
 قبل إنتاج الشرائح التفصيلية، ضع الخطة الرياضية والبصرية الكاملة للدرس بدقة هندسية:
-1. حدّد في questionAnalysis.foundationalRule القاعدة الأساسية ومعنى الرموز التي يجب شرحها للمبتدئ أولاً، وحُلّ المطلوب بدقة في solvedStepsCheck وتحقّق 100% من صحة كل إشارة وجواب نهائي.
+1. حدّد في questionAnalysis.foundationalRule القاعدة الأساسية ومعنى الرموز التي يجب شرحها للمبتدئ أولاً، واحسب الأمثلة التطبيقية المتدرّجة وتحقّق 100% من كل إشارة وجواب في solvedStepsCheck و workedExamples و exactFinalAnswer.
 2. قسّم الدرس إلى ${targetCount} في plannedSlides بحيث يكون لكل مشهد هدف بصري ومنطقي واضح:
-   - 🎓 إجباري في المشاهد الأولى (عادة المشهد #2 بعد hero_hook): مشهد مخصّص لشرح القاعدة الأساسية ومعنى الرموز والشروط الحاسمة للمبتدئ من الصفر (مثل قاعدة قلب إشارة المتراجحة عند القسمة على سالب، أو معنى الجذر/المشتقة/العملية) قبل البدء بحل الأرقام!
+   ${foundationalStageNote}
    - لا تضع 3 مشاهد متتالية من نفس التخطيط step_equation أبداً.
    - استعمل أدوات الشرح التفاعلية المتخصصة كلما ناسب الموضوع:
      (animated_diagram للمنحنيات والمماسات والتكامل، live_solve للاشتقاق والبرهان والخطوات، steps_list لشرح القاعدة التأسيسية وجداول القوانين حتى 6 بنود، equation_morph لانتقال الحدود، quadratic_cross، term_breakdown، long_division، vertical_arithmetic، sticks_math، geometry_angles، right_triangle، venn_sets، sequence_pattern، fraction_circle، area_model، number_line لتمثيل حل المتراجحات والفترات).
@@ -2133,6 +2471,7 @@ export function buildBatchSlidesPrompt(params: {
   gradeLevel?: string;
   accuracyMode?: string;
   mathDomain?: MathDomain | string;
+  startFromZero?: boolean;
 }): string {
   const {
     topic,
@@ -2147,6 +2486,7 @@ export function buildBatchSlidesPrompt(params: {
     gradeLevel = "general",
     accuracyMode = "standard",
     mathDomain = "auto",
+    startFromZero = true,
   } = params;
 
   const targetSlice = plannedSlides.slice(batchStartIndex, batchEndIndex + 1);
@@ -2167,7 +2507,7 @@ ${JSON.stringify(targetSlice)}
 
 قواعد صارمة لهذه الدفعة:
 1. التزم بأرقام ومعادلات questionAnalysis وبالترتيب الدقيق للمشاهد المطلوبة (${targetSlice.map((p) => `#${p.index + 1}`).join("، ")}).
-2. لا تفترض معرفة المشاهد المسبقة: إذا كان أحد المشاهد لشرح القاعدة الأساسية فاشرحها بوضوح تام، وفي مشاهد الحل اشرح *سبب* كل خطوة في propertyLabel و narration.
+2. ${startFromZero ? "وضع البدء من الصفر مفعّل: لا تفترض أي معرفة مسبقة عند المشاهد! في شرائح التأسيس اشرح معنى كل رمز والقاعدة والحدس من الجذر، وفي شرائح الحل التزم بذكر *سبب* كل خطوة دون قفز أي مرحلة وسيطة." : "لا تفترض معرفة المشاهد المسبقة: اشرح القاعدة الأساسية بوضوح وفي مشاهد الحل اذكر *سبب* كل خطوة في propertyLabel و narration."}
 3. عبّئ visualData بالكامل بما يتناسب مع layout كل شريحة (مثلاً liveSolveQuestion + liveSolveSteps للحل المباشر، animatedDiagram للمنحنيات والمماس مع xMin/xMax/yMin/yMax مناسبة، numberLine لتمثيل حل المتراجحة، steps في steps_list، إلخ).
 4. أضف حقل spokenCue لكل خطوة داخل liveSolveSteps و morphStages و steps لتزامن الكتابة والحركة مع الصوت.
 5. حقل narration بالعربية المنطوقة السلسة فقط بدون علامات $ أو أوامر لاتكس بشرطة مائلة (مثل \\frac أو \\lim)، وبنبرة أستاذ حيوية (${formatStyle}، المرحلة: ${gradeLevel}، المقاس: ${aspectRatio}، وضع التباين: ${styleMode}). تأكد 100% أن النتيجة والإشارات المنطوقة تطابق المعادلة الظاهرة على الشاشة.
@@ -2227,9 +2567,17 @@ export function buildImproveSlidePrompt(
                   ? 'حوّل هذه الشريحة إلى تخطيط "term_breakdown" (تفكيك الحدود والفرق بين مربعين): عبّئ visualData.termBreakdown بـ { leftTerm, operator, rightTerm, leftRootLabel, rightRootLabel, leftSubNote, rightSubNote, factoredExpr, finalValue, mnemonicNote } لنفس عبارة الشريحة مع تعليق صوتي واضح.'
                   : mode === "quadratic_cross"
                     ? 'حوّل هذه الشريحة إلى تخطيط "quadratic_cross" (تحليل العبارة التربيعية بالمقص أو الطريقة الذكية علّق·اضرب·حلّل·اقسم): عبّئ visualData.quadraticCross بـ { mode, expression, topLeft, bottomLeft, topRight, bottomRight, middleCheck, factoredExpr, mnemonicSteps } مع تعليق صوتي يشرح خطوات التحليل.'
-                    : mode === "simplify"
-                      ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الحفاظ على نفس مسألة وأرقام الدرس تماماً، وتوضيح السبب في التعليق الصوتي."
-                      : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ التام على المعادلات وأرقام المسألة.";
+                    : mode === "visual_3d_solid"
+                      ? 'حوّل هذه الشريحة إلى تخطيط "visual_3d_solid" (مجسم ثلاثي الأبعاد دوّار): عبّئ visualData.visual3dSolid بـ { solid, radius, height, width, showCrossSection, showDimensions, formulaTop, formulaBottom, note } مع تعليق صوتي واضح.'
+                      : mode === "visual_proof"
+                        ? 'حوّل هذه الشريحة إلى تخطيط "visual_proof" (إثبات هندسي وبصري بدون كلام): عبّئ visualData.visualProof بـ { mode, aVal, bVal, cVal, formulaMain, note } مع تعليق صوتي سلس.'
+                        : mode === "stats_chart"
+                          ? 'حوّل هذه الشريحة إلى تخطيط "stats_chart" (رسم إحصائي/شجرة احتمالات/مصفوفة): عبّئ visualData.statsChart بما يناسب المسألة.'
+                          : mode === "pause_challenge"
+                            ? 'حوّل هذه الشريحة إلى تخطيط "pause_challenge" («⏸️ أوقف الفيديو الآن واحسبها!»): عبّئ visualData.pauseChallenge بـ { questionExpr, pausePrompt, waitSeconds, revealAnswer, revealRule, options }.'
+                            : mode === "simplify"
+                              ? "بسّط هذه الشريحة لتكون أسهل فهماً للمبتدئ مع الحفاظ على نفس مسألة وأرقام الدرس تماماً، وتوضيح السبب في التعليق الصوتي."
+                              : "حسّن صياغة التعليق الصوتي (narration) والعنوان ليكونا أكثر جاذبية ووضوحاً وسلاسة عند النطق بالعربية الفصحى، مع الحفاظ التام على المعادلات وأرقام المسألة.";
 
   const improvementDomain = resolveMathDomain(lessonContext?.mathDomain);
   const improvementDomainSpec = getMathDomainSpec(improvementDomain);
@@ -2289,10 +2637,11 @@ export const PLAN_CHAT_SYSTEM_INSTRUCTION = `أنت شريك إبداعي وصد
    - عندها فقط ادرس المسألة بدقة في "questionStudy"، وعبّئ "proposedPlan" تتضمن:
      - title: عنوان جذاب يعكس ما اتفقتما عليه
      - formatStyle: أحد (live_solve, qa_quiz, true_false, sticks_visual, trick, find_mistake, compare, visual_proof, challenge, deep_mastery)
-     - estimatedSlides: بين 4 و 15
-     - ruleSummary: نص القاعدة التأسيسية ومعنى الرموز التي سنبدأ بشرحها للمشاهدين قبل الأمثلة
+     - estimatedSlides: بين 5 و 16
+     - ruleSummary: نص القاعدة التأسيسية ومعنى الرموز والشرط الحرج التي سنبدأ بشرحها من الصفر للمشاهدين قبل الأمثلة
+     - workedExamples: مصفوفة فيها مثالان تطبيقيان على الأقل محلولان بدقة تامة (مثلاً: مثال 1 سهل ومباشر مع الناتج النهائي المحقّق، ومثال 2 متوسط أو يكشف فخاً/إشارة سالبة مع ناتجه المحقّق)
      - summary: ملخص الخطة المتفق عليها
-     - slides: المشاهد المقترحة [{ index, title, layoutHint, mathExample, goal }] — على أن يسبق مشهد التطبيق مشهد واضح لشرح القاعدة الأساسية من الصفر!
+     - slides: المشاهد المقترحة [{ index, title, layoutHint, mathExample, goal }] — على أن يسبق مشهد التطبيق مشهد واضح لشرح القاعدة الأساسية والرموز من الصفر، ثم مشاهد الأمثلة المتدرجة!
    - في "reply": اعرض الخطة ببساطة واسأله إن كان يريد تعديل شيء أو يأمرك بالتنفيذ («قل لي نفّذ أو اضغط زر الاعتماد وسأنفّذ فوراً»).
 
 3. **"execute_now" (حصراً عندما توجد خطة متفق عليها ويكتب المستخدم صراحةً أمراً بالتنفيذ مثل «نفّذ»، «يلا نفذ»، «اعتمد واصنع الفيديو»)**:
@@ -2335,6 +2684,11 @@ export const planChatResponseSchema = {
         },
         estimatedSlides: { type: "INTEGER" },
         ruleSummary: { type: "STRING" },
+        workedExamples: {
+          type: "ARRAY",
+          description: "مثالان تطبيقيان على الأقل محلولان بأرقام محقّقة (سهل ثم أعمق/حالة خاصة)",
+          items: { type: "STRING" },
+        },
         summary: { type: "STRING" },
         slides: {
           type: "ARRAY",
@@ -2351,7 +2705,7 @@ export const planChatResponseSchema = {
           },
         },
       },
-      required: ["title", "formatStyle", "estimatedSlides", "summary", "slides"],
+      required: ["title", "formatStyle", "estimatedSlides", "ruleSummary", "workedExamples", "summary", "slides"],
     },
   },
   required: ["chatStage", "reply"],
@@ -2387,6 +2741,7 @@ export function buildPlanChatPrompt(params: {
   hasActivePlan?: boolean;
   activePlanTitle?: string;
   forceBuildPlan?: boolean;
+  startFromZero?: boolean;
 }): string {
   const historyLines = params.messages
     .slice(-14)
@@ -2407,7 +2762,7 @@ export function buildPlanChatPrompt(params: {
 
   return `💬 توجيه المحادثة الحالية:
 ${stateLine}
-- تذكير مهم: عند التطرق لأي موضوع رياضي، تحقّق من صحة كل قاعدة وإشارة، واشرح القاعدة الأساسية من الصفر في حوارك قبل القفز للأمثلة.
+- تذكير مهم: هذا النقاش لإنتاج **فيديو واحد متكامل وشافٍ** (تجنّب تقسيمه لفيديوهات متعددة إلا إذا طلب المستخدم ذلك صراحةً). تحقّق من صحة كل قاعدة وإشارة، ${params.startFromZero !== false ? "وابدأ الشرح والتخطيط من الصفر تماماً (الحدس ومعنى الرموز والقاعدة الأساسية أولاً قبل الأمثلة)" : "واشرح القاعدة الأساسية بوضوح قبل الأمثلة"}.
 
 إعدادات المستخدم الحالية:
 - الأسلوب المختار حالياً في القائمة: ${params.selectedFormatStyle}
@@ -2462,3 +2817,1039 @@ export function parseApiKeyList(...sources: (string | undefined)[]): string[] {
   }
   return result;
 }
+
+export const abHooksResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    hooks: {
+      type: "ARRAY",
+      description: "3 competing attention-grabbing opening variants for Slide 1",
+      items: {
+        type: "OBJECT",
+        properties: {
+          id: { type: "STRING" },
+          styleLabel: { type: "STRING" },
+          title: { type: "STRING" },
+          kicker: { type: "STRING" },
+          mainExpression: { type: "STRING" },
+          badgeText: { type: "STRING" },
+          narration: { type: "STRING" },
+        },
+        required: ["id", "styleLabel", "title", "kicker", "mainExpression", "badgeText", "narration"],
+      },
+    },
+  },
+  required: ["hooks"],
+};
+
+export function buildAbHooksPrompt(params: {
+  title: string;
+  topic?: string;
+  mainExpression: string;
+  narration?: string;
+}): string {
+  return `اقترح 3 خطافات افتتاحية (A/B/C Hooks) متنافسة وقوية لأول 3 ثوانٍ في فيديو رياضيات بعنوان "${params.title}"${params.topic ? ` حول "${params.topic}"` : ""} والمعادلة الأساسية "${params.mainExpression}".
+الخطاف 1 (paradox): فضول/مفارقة مفاجئة («هل تصدق أن...؟» أو «الطريقة التي يخفيها الكتاب!»).
+الخطاف 2 (trap_99): تحدي فخ شائع («99% يخطئون في هذه الخطوة!»).
+الخطاف 3 (speed_challenge): تحدٍ زمني مباشر («هل تحلّها خلال 3 ثوانٍ بدون آلة؟»).
+أعد JSON يحتوي مصفوفة hooks بالضبط بـ 3 عناصر، بالعربية السلسة وبدون رموز لاتكس بشرطة مائلة داخل narration.`;
+}
+
+export function buildFallbackAbHooks(params: {
+  title: string;
+  mainExpression: string;
+}): {
+  id: string;
+  styleLabel: string;
+  title: string;
+  kicker: string;
+  mainExpression: string;
+  badgeText: string;
+  narration: string;
+}[] {
+  const expr = (params.mainExpression || params.title || "x^2 = 9").trim();
+  const shortTitle = (params.title || "هذه المسألة").slice(0, 48);
+  return [
+    {
+      id: "hook-paradox",
+      styleLabel: "أسلوب المفارقة والفضول",
+      title: `السر الذي يجعل «${shortTitle}» تحل في 3 ثوانٍ!`,
+      kicker: "توقف لا تضرب!",
+      mainExpression: expr,
+      badgeText: "سر احترافي",
+      narration: "معظم الطلاب يضيعون وقتاً طويلاً هنا، لكن هناك حركة بصرية واحدة تحلها فوراً!",
+    },
+    {
+      id: "hook-trap99",
+      styleLabel: "أسلوب فخ الـ 99%",
+      title: "99% يقعون في هذا الفخ بالذات!",
+      kicker: "احذر الخطأ الشائع",
+      mainExpression: expr,
+      badgeText: "هل تكتشف الفخ؟",
+      narration: "انتبه جيداً قبل الإجابة! تسعة وتسعون بالمئة يخطئون في الخطوة الأولى من هذه المسألة.",
+    },
+    {
+      id: "hook-speed",
+      styleLabel: "أسلوب تحدي الـ 3 ثوانٍ",
+      title: "هل تستطيع حلّها قبل انتهاء العداد؟",
+      kicker: "تحدي السرعة ⏱️",
+      mainExpression: expr,
+      badgeText: "3 ثوانٍ فقط!",
+      narration: "اختبر نفسك الآن في ثلاث ثوانٍ فقط: ما الجواب الصحيح لهذه المسألة بدون آلة حاسبة؟",
+    },
+  ];
+}
+
+const ARCHETYPE_LABEL_MAP: Record<Exclude<ViralIdeaArchetype, "mix">, string> = {
+  paradox_3b1b: "مفارقة بصرية (أسلوب 3Blue1Brown)",
+  viral_debate: "فخ الـ 99% وجدل السوشيال",
+  olympiad_hack: "حيلة أولمبياد واختصار عبقري",
+  storytelling_history: "قصة عالم أو لغز تاريخي (Veritasium)",
+  real_life_magic: "سر مخفي في الحياة اليومية",
+  exam_killer: "قاتل أسئلة الامتحان في ثوانٍ",
+};
+
+const ALLOWED_VIRAL_ARCHETYPES = new Set<Exclude<ViralIdeaArchetype, "mix">>([
+  "paradox_3b1b",
+  "viral_debate",
+  "olympiad_hack",
+  "storytelling_history",
+  "real_life_magic",
+  "exam_killer",
+]);
+
+const ALLOWED_RECOMMENDED_FORMATS = new Set<VideoFormatStyle>([
+  "live_solve",
+  "qa_quiz",
+  "true_false",
+  "trick",
+  "find_mistake",
+  "compare",
+  "visual_proof",
+  "sticks_visual",
+  "challenge",
+  "deep_mastery",
+]);
+
+export const VIRAL_IDEAS_SYSTEM_INSTRUCTION = `أنت مخرج ومنتج محتوى رياضي عالمي ومستشار نمو قنوات يوتيوب وشورتس بملايين المشاهدات (تمزج عبقرية الحدس البصري في 3Blue1Brown، وسرد القصص المشوق في Veritasium/Numberphile، وتحديات MindYourDecisions وBlackpenredpen).
+مهمتك: توليد أفكار فيديوهات رياضيات **خرافية وغير تقليدية إطلاقاً** قابلة للانتشار الفوري (Viral) ومصممة خصيصاً لإبهار المشاهد العربي.
+
+⛔ قواعد الرفض القاطع (تجنبها تماماً):
+- ممنوع تماماً اقتراح عناوين مدرسية مملة مثل: «شرح نظرية فيثاغورس»، «حل معادلة من الدرجة الثانية»، «أساسيات الكسور».
+- استبدلها بعناوين "فجوة الفضول" (Curiosity Gap) والمفارقات الصادمة: «لماذا بيتزا مقاس 18 بوصة أكبر من اثنتين مقاس 12؟»، «الخطأ العبقري الذي يجعل 1 = 2 أين يختبئ؟»، «كيف حسب أرخميدس مساحة الدائرة بشرائح لا نهائية؟».
+
+✅ معايير كل فكرة خرافية تُنتجها:
+1. **hook3Sec**: جملة + معادلة أو صدمة بصرية تُقال وتُعرض في أول 2.5 ثانية لكسر التمرير فوراً.
+2. **whyViral**: لماذا يتوقف الناس لمشاهدة هذا الفيديو؟ (تناقض حدسي، خدعة ذهنية، مقارنة صادمة، فخ يتجادل عليه المعلقون).
+3. **visualMotionPlan**: توجيه دقيق للمخرج يصف الرسوم والحركة على الشاشة (مثل: تحويل هندسي animated_proof، ميزان كفتين، سباق منحنيين على المحاور، عد تنازلي مع كشف فوري، إلخ) مع الاستفادة من تلوين المتغيرات.
+4. **storyBeats**: 4 محطات سردية مترابطة بالترتيب: (1) الصدمة/اللغز -> (2) لماذا يخطئ الحدس أو الطريق الطويل -> (3) اللحظة الذهبية/الحل البصري المدهش -> (4) تحدي نهاية يشعل التعليقات.
+5. **commentBait**: سؤال ذكي وغير مبتذل يدفع المشاهد للتعليق والجدال العلمي الصحي.
+6. **promptSeed**: توجيه جاهز ومفصل يُمرَّر مباشرة لمولد الفيديو لصناعة السيناريو والمشاهد بدقة متناهية.
+
+أعد دائماً JSON صالحاً بالضبط يحتوي مصفوفة ideas من 4 أفكار متميزة ومختلفة في الزوايا والأساليب.`;
+
+export const viralIdeasResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    ideas: {
+      type: "ARRAY",
+      description: "4 extraordinary, high-retention viral math video concepts",
+      items: {
+        type: "OBJECT",
+        properties: {
+          id: { type: "STRING" },
+          archetype: {
+            type: "STRING",
+            description:
+              "One of: paradox_3b1b, viral_debate, olympiad_hack, storytelling_history, real_life_magic, exam_killer",
+          },
+          archetypeLabel: { type: "STRING" },
+          title: { type: "STRING" },
+          hook3Sec: { type: "STRING" },
+          whyViral: { type: "STRING" },
+          visualMotionPlan: { type: "STRING" },
+          storyBeats: {
+            type: "ARRAY",
+            items: { type: "STRING" },
+          },
+          commentBait: { type: "STRING" },
+          recommendedFormat: {
+            type: "STRING",
+            description:
+              "One of: live_solve, qa_quiz, true_false, trick, find_mistake, compare, visual_proof, sticks_visual, challenge, deep_mastery",
+          },
+          recommendedDomain: {
+            type: "STRING",
+            description:
+              "One of: auto, arithmetic_vertical, division_long, sticks_mental, algebra_equations, fractions_ratios, geometry_trig, functions_calculus, sets_sequences",
+          },
+          estimatedSlides: { type: "NUMBER" },
+          promptSeed: { type: "STRING" },
+        },
+        required: [
+          "id",
+          "archetype",
+          "archetypeLabel",
+          "title",
+          "hook3Sec",
+          "whyViral",
+          "visualMotionPlan",
+          "storyBeats",
+          "commentBait",
+          "recommendedFormat",
+          "recommendedDomain",
+          "estimatedSlides",
+          "promptSeed",
+        ],
+      },
+    },
+  },
+  required: ["ideas"],
+};
+
+export function buildViralIdeasPrompt(params: {
+  archetype?: ViralIdeaArchetype;
+  mathDomain?: MathDomain | string;
+  gradeLevel?: string;
+  aspectRatio?: string;
+  seedTopic?: string;
+  avoidTitles?: string[];
+  startFromZero?: boolean;
+}): string {
+  const resolvedDomain = resolveMathDomain(params.mathDomain);
+  const domainSpec = getMathDomainSpec(resolvedDomain);
+  const archetype = params.archetype || "mix";
+  const fromZeroMode = Boolean(params.startFromZero);
+  const archetypeHint =
+    archetype === "mix"
+      ? "نوّع بين الأنماط الأربعة الأنجح على يوتيوب (مفارقة بصرية 3B1B + فخ/جدل الـ 99% + حيلة أولمبياد + لغز من الحياة الواقعية/التاريخ)."
+      : `ركّز بقوة على نمط: ${ARCHETYPE_LABEL_MAP[archetype]} مع تنويع زوايا الطرح في الأفكار الأربع.`;
+
+  const ratioHint =
+    params.aspectRatio === "16:9"
+      ? "فيديو واحد عرضي غني بالتفاصيل والعمق السردي (8-12 مشهداً)"
+      : "فيديو واحد عمودي Shorts/Reels/TikTok فائق الإيقاع (5-9 مشاهد سريعة)";
+
+  const seedLine = params.seedTopic?.trim()
+    ? `- 💡 محور أو بذرة المستخدم: "${params.seedTopic.trim()}" — حوّل هذا الموضوع إلى 4 زوايا إبداعية خارقة ومختلفة عن الشرح المدرسي المعتاد!`
+    : `- 🎲 وضع الإلهام المفتوح (فاجئني): اختر ألمع 4 أفكار رياضية مدهشة تضمن أعلى تفاعل ومشاهدات!`;
+
+  const fromZeroLine = fromZeroMode
+    ? `- 🎓 توجيه التأسيس من الصفر (مهم جداً): صمّم كل فكرة كفيديو واحد متكامل يبدأ من الصفر للمبتدئ (يفسر القاعدة ومعنى الرموز بحدس بصري عبقري في المحطة 2 قبل التطبيق والمفاجأة)، وضمن ذلك في recommendedFormat و storyBeats و promptSeed!`
+    : `- 🎬 ركّز على أن تكون كل فكرة مكتفية ذاتياً في فيديو واحد مستقل (بدون تجزئة لسلاسل طويلة).`;
+
+  const avoidLine =
+    params.avoidTitles && params.avoidTitles.length > 0
+      ? `- ⚠️ تجنّب تكرار هذه العناوين التي وُلّدت سابقاً: ${params.avoidTitles.slice(-8).join(" | ")}`
+      : "";
+
+  return `🎯 المطلوب: توليد 4 أفكار فيديوهات رياضيات خرافية جاهزة للإنتاج الفوري (كل فكرة لفيديو واحد مستقل ومكتمل).
+- القالب المستهدف: ${ratioHint}
+- قسم الرياضيات: ${resolvedDomain === "auto" ? "شامل ومتنوع (اختر القسم الأنسب لكل فكرة بدقة)" : domainSpec.label}
+${resolvedDomain !== "auto" ? `${domainSpec.promptDirective}\n` : ""}- الجمهور المستهدف: ${params.gradeLevel || "عام ومتنوع"}
+- التوجه الإبداعي: ${archetypeHint}
+${seedLine}
+${fromZeroLine}
+${avoidLine}
+
+تذكير حاسم: اكتب لغة عربية جذابة وسلسة وخالية من الحشو، وضع داخل promptSeed كل تفاصيل التأسيس والبداية من الصفر والمعادلات الدقيقة والشروط البصرية لكي ينتج مولد الفيديو درساً مبهراً بضغطة زر.`;
+}
+
+export function normalizeViralIdeaCards(
+  rawList: unknown,
+  fallbackDomain: MathDomain = "auto"
+): ViralIdeaCard[] {
+  if (!Array.isArray(rawList)) return [];
+  const resolvedFallbackDomain = resolveMathDomain(fallbackDomain);
+  return rawList
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .slice(0, 6)
+    .map((item, idx) => {
+      const rawArch = String(item.archetype || "").trim() as Exclude<ViralIdeaArchetype, "mix">;
+      const archetype: Exclude<ViralIdeaArchetype, "mix"> = ALLOWED_VIRAL_ARCHETYPES.has(rawArch)
+        ? rawArch
+        : (["paradox_3b1b", "viral_debate", "olympiad_hack", "real_life_magic"] as const)[idx % 4];
+      const rawFmt = String(item.recommendedFormat || "").trim() as VideoFormatStyle;
+      const recommendedFormat: VideoFormatStyle = ALLOWED_RECOMMENDED_FORMATS.has(rawFmt)
+        ? rawFmt
+        : "visual_proof";
+      const recDomainRaw = resolveMathDomain(String(item.recommendedDomain || resolvedFallbackDomain));
+      const recommendedDomain = recDomainRaw === "auto" ? resolvedFallbackDomain : recDomainRaw;
+      const beatsRaw = Array.isArray(item.storyBeats)
+        ? item.storyBeats.map((b) => String(b || "").trim()).filter(Boolean)
+        : [];
+      const storyBeats =
+        beatsRaw.length >= 2
+          ? beatsRaw.slice(0, 5)
+          : [
+              "الخطاف البصري المفاجئ في أول 3 ثوانٍ",
+              "كشف سبب وقوع الأغلبية في الخطأ الحدسي",
+              "اللحظة الذهبية والبرهان البصري الحاسم",
+              "تحدٍّ سريع للتعليقات في الختام",
+            ];
+      const est = Number(item.estimatedSlides);
+      const estimatedSlides = Number.isFinite(est) ? Math.max(4, Math.min(16, Math.round(est))) : 7;
+      const title = String(item.title || `فكرة رياضية مدهشة ${idx + 1}`).trim();
+      const hook3Sec = String(item.hook3Sec || "توقف! هل تعلم لماذا تفشل الآلة الحاسبة أحياناً هنا؟").trim();
+      const promptSeed =
+        String(item.promptSeed || "").trim() ||
+        `${title}. افتتح بالخطاف: "${hook3Sec}". اشرح الحدس البصري خطوة بخطوة واختم بتحدٍّ للمشاهدين.`;
+
+      return {
+        id: String(item.id || `idea-${Date.now()}-${idx}`),
+        archetype,
+        archetypeLabel: String(item.archetypeLabel || ARCHETYPE_LABEL_MAP[archetype]).trim(),
+        title,
+        hook3Sec,
+        whyViral: String(item.whyViral || "يكسر التوقعات البديهية ويصنع لحظة دهشة بصرية سريعة.").trim(),
+        visualMotionPlan: String(
+          item.visualMotionPlan || "خطاف بصري سريع متبوعاً بتلوين دلالي للمتغيرات وبرهان هندسي أو خطوات حية."
+        ).trim(),
+        storyBeats,
+        commentBait: String(item.commentBait || "اكتب إجابتك في التعليقات قبل الثواني الثلاث الأخيرة!").trim(),
+        recommendedFormat,
+        recommendedDomain,
+        estimatedSlides,
+        promptSeed,
+      };
+    });
+}
+
+export function buildFallbackViralIdeas(params: {
+  archetype?: ViralIdeaArchetype;
+  mathDomain?: MathDomain | string;
+  seedTopic?: string;
+}): ViralIdeaCard[] {
+  const domain = resolveMathDomain(params.mathDomain);
+  const seed = (params.seedTopic || "").trim();
+
+  const pool: ViralIdeaCard[] = [
+    {
+      id: `curated-pizza-${Date.now()}`,
+      archetype: "real_life_magic",
+      archetypeLabel: ARCHETYPE_LABEL_MAP.real_life_magic,
+      title: seed ? `السر الخفي في ${seed} الذي لم يخبرك به أحد!` : "لماذا بيتزا مقاس 18 إنش أكبر من اثنتين مقاس 12؟",
+      hook3Sec: "لو اشتريت بيتزا واحدة كبيرة أم اثنتين متوسطتين؟ 90% يخسرون نصف الأكل بسبب خطأ في التربيع!",
+      whyViral: "مقارنة مالية وحياتية صادمة تكشف أن المساحة تنمو بتربيع نصف القطر (πr²) وليس خطياً.",
+      visualMotionPlan: "مقارنة دوائر ومناطق ملونة معادلة π×9² = 81π مقابل 2×π×6² = 72π مع رسم بياني تصاعدي.",
+      storyBeats: [
+        "السؤال الصادم: 1 بيتزا 18 إنش أم 2 بيتزا 12 إنش؟",
+        "فخ الدماغ الخطي (12 + 12 = 24 > 18)",
+        "تفجير المفاجأة بالرسم: 81π تتفوق على 72π!",
+        "تحدي سريع: ماذا عن بيتزا 16 إنش مقابل 8 إنش؟",
+      ],
+      commentBait: "كم بيتزا صغيرة (8 إنش) تعادل بيتزا واحدة 16 إنش؟ (المفاجأة ليست 2!)",
+      recommendedFormat: "visual_proof",
+      recommendedDomain: domain === "auto" ? "geometry_trig" : domain,
+      estimatedSlides: 7,
+      promptSeed: seed
+        ? `حوّل موضوع (${seed}) إلى مقارنة واقعية صادمة تكشف خدعة الحدس الرياضي خطوة بخطوة مع رسوم بصرية وتحدٍّ في النهاية.`
+        : "لماذا بيتزا مقاس 18 بوصة (نصف قطر 9) مساحتها 81π أكبر من بيتزتين مقاس 12 بوصة (نصف قطر 6، مجموع مساحتهما 72π)؟ قارن بصرياً وأبرز دور التربيع r².",
+    },
+    {
+      id: `curated-fallacy-${Date.now()}`,
+      archetype: "viral_debate",
+      archetypeLabel: ARCHETYPE_LABEL_MAP.viral_debate,
+      title: "البرهان المزيف: كيف أقنعك أن 2 = 1؟ (اكتشف الجريمة الرياضية!)",
+      hook3Sec: "إذا كان a = b فبـ 4 خطوات جبرية سأثبت لك أن 2 = 1... أين خدعتك؟",
+      whyViral: "يخلق لغز تحقق بوليسي؛ المشاهد يعيد الفيديو ليكتشف القسمة الخفية على صفر (a - b = 0).",
+      visualMotionPlan: "عرض خطوات جبرية متتالية مع شطب متحرك (a-b) باللون الأحمر وكشف الجريمة في الخطوة 3.",
+      storyBeats: [
+        "بداية طبيعية بريئة: لنفرض a = b",
+        "خطوات صحيحة تخدع العين: الضرب في a ثم طرح b² ثم التحليل",
+        "شطب العامل المشترك (a-b) والوصول إلى 2 = 1!",
+        "إيقاف الشاشة وكشف الخطيئة الكبرى: القسمة على صفر",
+      ],
+      commentBait: "في أي خطوة بالضبط حدث الغش الرياضي؟ اكتب رقم الخطوة في التعليقات!",
+      recommendedFormat: "find_mistake",
+      recommendedDomain: domain === "auto" ? "algebra_equations" : domain,
+      estimatedSlides: 7,
+      promptSeed:
+        "برهان جبري شهير يثبت ظاهرياً أن 2=1 انطلاقاً من a=b، ثم شطب (a-b) من الطرفين. اشرحه بصرياً مع إظهار أن a-b=0 وبالتالي الشطب قسمة مستحيلة على صفر.",
+    },
+    {
+      id: `curated-gauss-${Date.now()}`,
+      archetype: "storytelling_history",
+      archetypeLabel: ARCHETYPE_LABEL_MAP.storytelling_history,
+      title: "الطفل الذي قهر أستاذه: جمع 1 إلى 100 في 10 ثوانٍ بذكاء بصري!",
+      hook3Sec: "عاقب المعلّم تلاميذه بجمع الأعداد من 1 إلى 100... فحلّها طفل في 9 سنوات بثوانٍ!",
+      whyViral: "قصة إنسانية حقيقية (كارل غاوس) + تحويل بصري يظهر طيّ خط الأعداد ليصبح كل زوج = 101.",
+      visualMotionPlan: "إسقاط الأرقام كأعمدة متصاعدة ثم قلب النسخة فوقها لتكوين مستطيل 100 × 101 وتقسيمه على 2.",
+      storyBeats: [
+        "عقاب الفصل وقصة الطفل غاوس",
+        "مشكلة الجمع البطيء: 1+2+3+...+100",
+        "الفكرة البصرية الخارقة: طيّ السلسلة وجمع الأطراف = 101",
+        "الاستنتاج القانوني العام وتحدي الجمع إلى 200",
+      ],
+      commentBait: "باستخدام خدعة غاوس نفسها: ما مجموع الأعداد من 1 إلى 50 ذهنياً؟",
+      recommendedFormat: "visual_proof",
+      recommendedDomain: domain === "auto" ? "sets_sequences" : domain,
+      estimatedSlides: 8,
+      promptSeed:
+        "قصة كارل فريدريش غاوس وجمع الأعداد من 1 إلى 100 بصرياً عبر عكس الترتيب (1+100 = 101 مكررة 50 مرة = 5050)، ثم استنتاج الصيغة n(n+1)/2 مع تحدي ختامي.",
+    },
+    {
+      id: `curated-hack-${Date.now()}`,
+      archetype: "olympiad_hack",
+      archetypeLabel: ARCHETYPE_LABEL_MAP.olympiad_hack,
+      title: "حيلة الأولمبياد: كيف تحل 999² - 998² في ثانية واحدة بدون قلم؟",
+      hook3Sec: "إذا حاولت ضرب 999 في نفسها خسرت 30 ثانية... إليك الخدعة التي تحلها بـ 3 ثوانٍ!",
+      whyViral: "مكافأة فورية عالية (Instant Dopamine): المشاهد يشعر بالذكاء فور تعلم فرق المربعين ذهنياً.",
+      visualMotionPlan: "نموذج هندسي لفرق مربعين a² - b² = (a-b)(a+b) ينزلق ليتحول إلى مستطيل أبيض من 1 × 1997.",
+      storyBeats: [
+        "تحدي الساعة: احسب 999² - 998² الآن!",
+        "الفخ الحسابي والضرب الطويل",
+        "المفتاح السحري: للفرق 1 النتيجة هي مجموع العددين فقط!",
+        "اختبار تطبيقي سريع على 2026² - 2025²",
+      ],
+      commentBait: "بأسرع من الآلة الحاسبة: ما ناتج 500² - 499² في التعليقات؟",
+      recommendedFormat: "trick",
+      recommendedDomain: domain === "auto" ? "sticks_mental" : domain,
+      estimatedSlides: 6,
+      promptSeed:
+        "حل معضلة الأولمبياد 999² - 998² في ثانيتين عبر متطابقة فرق المربعين a² - b² = (a-b)(a+b) مع برهان هندسي سريع وتطبيق على 2026² - 2025².",
+    },
+  ];
+
+  if (params.archetype && params.archetype !== "mix") {
+    const first = pool.find((p) => p.archetype === params.archetype);
+    if (first) {
+      return [first, ...pool.filter((p) => p.id !== first.id)];
+    }
+  }
+  return pool;
+}
+
+// ---------------------------------------------------------------------------
+// 1) Independent AI Plan Critic / Auditor (audits proposed plans from Plan Chat)
+// ---------------------------------------------------------------------------
+
+export const PLAN_AUDITOR_SYSTEM_INSTRUCTION = `أنت مدقّق علمي وتربوي صارم (Math Fact-Checker & Curriculum Critic) وظيفتك مراجعة الخطط التي يقترحها الذكاء الاصطناعي لإنتاج فيديوهات رياضيات احترافية.
+لا تجامل الخطة الأصلية أبداً! افحص كل تفصيل وأصلح أي خطأ أو تقصير تلقائياً في النسخة المصححة (improvedPlan):
+
+معايير التدقيق الأربعة الإلزامية:
+1. تدقيق صحة المعلومات والرياضيات 100% (mathAccuracyOk):
+   - راجع كل قاعدة وكل شرط (مثل قلب إشارة المتراجحة عند الضرب أو القسمة على سالب، اشتراط المقام ≠ 0، قاعدة السلسلة، جدول الإشارات، كل حساب رقمي وكل نتيجة في ruleSummary و workedExamples و slides[].mathExample).
+   - إذا وجدت خطأ رياضياً أو تعبيراً غير دقيق أو نتيجة خاطئة، صحّحه فوراً واذكر التصحيح بوضوح في correctionsMade.
+2. التحقق من البدء من الصفر (startsFromZeroOk):
+   - إذا كان وضع البدء من الصفر مفعّلاً: يجب أن يتبع مشهد المدخل (hero_hook) مشهدٌ صريح للتأسيس من الصفر (المشهد #2 و#3 عند اللزوم) يشرح: معنى المفهوم بالحدس، معنى الرموز، والقاعدة الأساسية مع الشرط الحرج — قبل حل أي أمثلة رقمية!
+   - إذا قفزت الخطة للأرقام فوراً، أدرج مشهد التأسيس وصحّح ruleSummary وأصلح ترقيم المشاهد في improvedPlan.
+3. التحقق من وجود أمثلة تطبيقية متدرّجة ومحقّقة (hasWorkedExamplesOk):
+   - يجب أن تتضمن الخطة **مثالين تطبيقيين حقيقيين على الأقل** بأرقام واضحة ومحلولين بالكامل في workedExamples وداخل مشاهد الحل (مثال 1 سهل ومباشر يرسّخ القاعدة + مثال 2 متوسط أو يكشف فخاً/حالة خاصة مثل إشارة سالبة أو كسر) مع التأكد 100% من صحة ناتج كل مثال.
+   - إن كانت الخطة نظرية فقط أو تفتقد مثالاً متدرجاً، أضف الأمثلة المحقّقة ومشاهدها في improvedPlan.
+4. احترافية الإخراج وتنوّع التخطيطات:
+   - تأكد أن layoutHint لكل مشهد يطابق المسموح (${Array.from(ALLOWED_LAYOUTS).join(", ")}) دون تكرار 3 مشاهد step_equation متتالية.
+
+أعد كائن JSON مطابقاً للمخطط فقط.`;
+
+export const planAuditResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    verified: { type: "BOOLEAN" },
+    mathAccuracyOk: { type: "BOOLEAN" },
+    startsFromZeroOk: { type: "BOOLEAN" },
+    hasWorkedExamplesOk: { type: "BOOLEAN" },
+    examplesCount: { type: "INTEGER" },
+    summaryVerdict: { type: "STRING" },
+    checks: { type: "ARRAY", items: { type: "STRING" } },
+    correctionsMade: { type: "ARRAY", items: { type: "STRING" } },
+    improvedPlan: planChatResponseSchema.properties.proposedPlan,
+  },
+  required: [
+    "verified",
+    "mathAccuracyOk",
+    "startsFromZeroOk",
+    "hasWorkedExamplesOk",
+    "examplesCount",
+    "summaryVerdict",
+    "checks",
+    "correctionsMade",
+    "improvedPlan",
+  ],
+};
+
+export function buildPlanAuditPrompt(params: {
+  plan: VideoPlanProposal;
+  conversationSummary?: string;
+  gradeLevel?: string;
+  mathDomain?: MathDomain | string;
+  startFromZero?: boolean;
+}): string {
+  const resolvedDomain = resolveMathDomain(params.mathDomain);
+  const domainSpec = getMathDomainSpec(resolvedDomain);
+  return `🔍 مهمة تدقيق خطة فيديو رياضيات قبل الاعتماد والتنفيذ:
+- وضع البدء من الصفر المطلوب: ${params.startFromZero !== false ? "مفعّل (إلزامي 100% شرح المفهوم والرموز والقاعدة قبل أي أرقام)" : "مختصر (قاعدة مركّزة + أمثلة)"}
+- المرحلة الدراسية: ${params.gradeLevel || "general"}
+${resolvedDomain !== "auto" ? `- القسم الرياضي المقفل: ${domainSpec.label} (التزم بتخطيطاته: ${domainSpec.preferredLayouts.join("، ")})\n` : ""}${params.conversationSummary ? `- سياق آخر الحوار مع المستخدم:\n${params.conversationSummary.slice(0, 1200)}\n` : ""}
+الخطة المقترحة المطلوب تدقيقها وإصلاح أي نقص فيها:
+${JSON.stringify({
+  title: params.plan.title,
+  formatStyle: params.plan.formatStyle,
+  estimatedSlides: params.plan.estimatedSlides,
+  ruleSummary: params.plan.ruleSummary || "",
+  workedExamples: params.plan.workedExamples || [],
+  summary: params.plan.summary,
+  slides: params.plan.slides || [],
+})}
+
+المطلوب بدقة:
+1. دقّق صحة كل معلومة رياضية وقانون وإشارة وناتج في ruleSummary و workedExamples و slides[].mathExample، وصحّح أي خطأ مهما كان صغيراً في improvedPlan.
+2. تحقّق من بدء الخطة من الصفر (إذا كان مفعّلاً) ومن وجود مثالين تطبيقيين على الأقل بأرقام واضحة وحل صحيح ومحقّق بالكامل في improvedPlan.workedExamples ومشاهد الخطة.
+3. أعد التقرير النهائي والنسخة المدققة والمصلّحة في improvedPlan.`;
+}
+
+export function normalizePlanAuditPayload(
+  rawAudit: Record<string, unknown>,
+  fallbackPlan: VideoPlanProposal
+): VideoPlanProposal {
+  const rawImproved =
+    rawAudit.improvedPlan && typeof rawAudit.improvedPlan === "object"
+      ? (rawAudit.improvedPlan as Record<string, unknown>)
+      : null;
+
+  const baseSlides = Array.isArray(rawImproved?.slides) && rawImproved.slides.length >= 3
+    ? rawImproved.slides.map((s: unknown, idx: number) => {
+        const item = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
+        const rawLayout = String(item.layoutHint || "live_solve").trim();
+        return {
+          index: Number(item.index) || idx + 1,
+          title: String(item.title || `مشهد ${idx + 1}`).trim(),
+          layoutHint: ALLOWED_LAYOUTS.has(rawLayout) ? rawLayout : "live_solve",
+          ...(typeof item.mathExample === "string" && item.mathExample.trim()
+            ? { mathExample: item.mathExample.trim() }
+            : {}),
+          goal: String(item.goal || "").trim(),
+        };
+      })
+    : fallbackPlan.slides;
+
+  const workedExamples = Array.isArray(rawImproved?.workedExamples)
+    ? rawImproved.workedExamples.map((x) => String(x || "").trim()).filter(Boolean)
+    : Array.isArray(fallbackPlan.workedExamples)
+      ? fallbackPlan.workedExamples.map((x) => String(x || "").trim()).filter(Boolean)
+      : [];
+
+  const correctionsMade = Array.isArray(rawAudit.correctionsMade)
+    ? rawAudit.correctionsMade.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 8)
+    : [];
+
+  const checks = Array.isArray(rawAudit.checks)
+    ? rawAudit.checks.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 8)
+    : [];
+
+  const audit: PlanAuditReport = {
+    verified: rawAudit.verified !== false,
+    mathAccuracyOk: rawAudit.mathAccuracyOk !== false,
+    startsFromZeroOk: rawAudit.startsFromZeroOk !== false,
+    hasWorkedExamplesOk:
+      rawAudit.hasWorkedExamplesOk !== false || workedExamples.length >= 1,
+    examplesCount: Math.max(
+      workedExamples.length,
+      Number(rawAudit.examplesCount) || 0
+    ),
+    summaryVerdict: String(
+      rawAudit.summaryVerdict ||
+        "تم تدقيق الخطة رياضياً والتأكد من البدء من الصفر والأمثلة المحلولة."
+    ).trim(),
+    checks,
+    correctionsMade,
+  };
+
+  const allowedFormats = new Set<VideoFormatStyle>([
+    "live_solve",
+    "qa_quiz",
+    "true_false",
+    "trick",
+    "find_mistake",
+    "compare",
+    "visual_proof",
+    "sticks_visual",
+    "challenge",
+    "quiz_marathon",
+    "deep_mastery",
+  ]);
+  const rawFormat = String(rawImproved?.formatStyle || fallbackPlan.formatStyle) as VideoFormatStyle;
+
+  return {
+    title: String(rawImproved?.title || fallbackPlan.title).trim(),
+    formatStyle: allowedFormats.has(rawFormat) ? rawFormat : fallbackPlan.formatStyle,
+    estimatedSlides: Math.max(
+      baseSlides.length,
+      Math.min(30, Number(rawImproved?.estimatedSlides) || fallbackPlan.estimatedSlides || baseSlides.length)
+    ),
+    ruleSummary: String(rawImproved?.ruleSummary || fallbackPlan.ruleSummary || "").trim() || undefined,
+    workedExamples,
+    summary: String(rawImproved?.summary || fallbackPlan.summary).trim(),
+    slides: baseSlides,
+    audit,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2) Stage 1.5 Architect Outline Auditor (audits plannedSlides before batching)
+// ---------------------------------------------------------------------------
+
+export const ARCHITECT_AUDIT_SYSTEM_INSTRUCTION = `أنت مدقّق رياضي ومخرج تعليمي يفحص خطة المشاهد الأولية (plannedSlides + questionAnalysis) قبل بدء إنتاج الشرائح التفصيلية.
+مهمتك:
+1. التحقق 100% من صحة questionAnalysis (foundationalRule + solvedStepsCheck + exactFinalAnswer + workedExamples) واكتشاف أي خطأ في الإشارات أو الجبر أو القسمة أو الاشتقاق أو قلب إشارة المتراجحة وتصحيحه فوراً.
+2. إذا كان startFromZero مفعّلاً: التأكد أن المشهد #2 (و#3 إن لزم) يشرح المفهوم والرموز والقاعدة الأساسية من الصفر قبل الأمثلة؛ وإن كان غائباً فأضفه أو عدّل الخطة.
+3. التأكد من وجود أمثلة تطبيقية متدرّجة ومحقّقة (مثال سهل يثبّت القاعدة + مثال تطبيقي/حالة خاصة) ببيانات دقيقة في plannedSlides و questionAnalysis.workedExamples.
+أعد JSON مطابقاً للمخطط فقط.`;
+
+export const architectAuditResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    questionAnalysis: lessonResponseSchema.properties.questionAnalysis,
+    plannedSlides: lessonArchitectSchema.properties.plannedSlides,
+    auditNotes: { type: "ARRAY", items: { type: "STRING" } },
+  },
+  required: ["questionAnalysis", "plannedSlides", "auditNotes"],
+};
+
+export function runDeterministicOutlineChecks(
+  plannedSlides: PlannedSlideOutline[],
+  startFromZero: boolean
+): string[] {
+  const issues: string[] = [];
+  if (startFromZero && plannedSlides.length >= 3) {
+    const earlySlice = plannedSlides.slice(1, 3);
+    const hasFoundation = earlySlice.some((s) =>
+      /قاعد|أساس|تأسيس|معن[ىي]|رمز|رموز|مفهوم|تعريف|شرط|متى|صفر|حدس/i.test(
+        `${s.title} ${s.narrationGoal} ${s.visualGoal}`
+      )
+    );
+    if (!hasFoundation) {
+      issues.push("المشاهد الأولى بعد المدخل لا تُظهر شرح القاعدة الأساسية ومعنى الرموز من الصفر قبل الحل.");
+    }
+  }
+  const exampleSlides = plannedSlides.filter((s) =>
+    /مثال|تطبيق|حالة|حل|تمرين|\d+\s*[+\-−×÷=<>≤≥]/.test(
+      `${s.title} ${s.mathTarget} ${s.narrationGoal}`
+    )
+  );
+  if (exampleSlides.length < 2 && plannedSlides.length >= 5) {
+    issues.push("الخطة تحتوي أقل من مثالين تطبيقيين واضحين لترسيخ القاعدة من الصفر.");
+  }
+  for (let i = 2; i < plannedSlides.length; i++) {
+    if (
+      plannedSlides[i].layoutHint === "step_equation" &&
+      plannedSlides[i - 1].layoutHint === "step_equation" &&
+      plannedSlides[i - 2].layoutHint === "step_equation"
+    ) {
+      issues.push("تكرار 3 مشاهد متتالية بتخطيط step_equation يقلّل من الاحترافية البصرية.");
+      break;
+    }
+  }
+  return issues;
+}
+
+export function buildArchitectAuditPrompt(params: {
+  topic: string;
+  questionAnalysis: Record<string, unknown>;
+  plannedSlides: PlannedSlideOutline[];
+  deterministicFlags: string[];
+  startFromZero: boolean;
+  mathDomain: MathDomain | string;
+}): string {
+  const resolvedDomain = resolveMathDomain(params.mathDomain);
+  const domainSpec = getMathDomainSpec(resolvedDomain);
+  return `🔎 تدقيق خطة المهندس المعماري قبل توليد المشاهد:
+- الموضوع: "${params.topic}"
+- وضع البدء من الصفر: ${params.startFromZero ? "مفعّل (إلزامي)" : "قياسي"}
+${resolvedDomain !== "auto" ? `- القسم الرياضي المقفل: ${domainSpec.label} (المفضل: ${domainSpec.preferredLayouts.join("، ")} | الممنوع: ${domainSpec.forbiddenLayouts.join("، ")})\n` : ""}${params.deterministicFlags.length > 0 ? `- ملاحظات الفحص الأولي:\n${params.deterministicFlags.map((f, i) => `  ${i + 1}. ${f}`).join("\n")}\n` : ""}
+التحليل الحالي (questionAnalysis):
+${JSON.stringify(params.questionAnalysis)}
+
+خطة المشاهد الحالية (plannedSlides):
+${JSON.stringify(params.plannedSlides)}
+
+المطلوب:
+1. دقّق صحة الحل و exactFinalAnswer و workedExamples في questionAnalysis، وصحّح أي خطأ رياضي فوراً.
+2. عالج أي نقص في البدء من الصفر أو نقص الأمثلة المتدرجة أو تكرار التخطيطات داخل plannedSlides وأعد الخطة المصحّحة مع الحفاظ على الترابط وعدم الحشو.`;
+}
+
+// ---------------------------------------------------------------------------
+// 3) Cross-Slide AI Fact-Checker & Verifier (audits finished slides)
+// ---------------------------------------------------------------------------
+
+export const CROSS_SLIDE_FACT_CHECK_SYSTEM_INSTRUCTION = `أنت مدقّق رياضي ومراجع جودة صارم لمحتوى فيديوهات الرياضيات الاحترافية.
+تفحص كل شريحة في الدرس النهائي وتتحقق من 6 أمور بدقة:
+1. صحة كل عملية حسابية وجبرية وإشارة (+ / − / < / > / ≤ / ≥) ومشتقة وتكامل وقسمة وناتج نهائي في المعادلات.
+2. تطابق التعليق الصوتي (narration) مع المعادلة الظاهرة على الشاشة في نفس الشريحة 100% (لا ينطق رقماً أو إشارة غير الموجودة على الشاشة).
+3. اتساق النتائج عبر جميع الشرائح مع exactFinalAnswer وصحة إجابة شريحة التحدي (challengeAnswer) 100%.
+4. إذا كان وضع البدء من الصفر مفعّلاً: هل شرح الفيديو فعلاً المفهوم والرموز والقاعدة الأساسية قبل حل الأمثلة أم قفز مباشرة؟
+5. وضوح الأمثلة المحلولة وتدرّجها (لا خطوات مقفوزة ولا أرقام خاطئة).
+6. أبلغ عن أي شريحة فيها خطأ رياضي أو تناقض صوتي/بصري أو قفز تأسيسي في مصفوفة findings مع fixInstruction دقيقة لتصحيحها فوراً.
+
+كن دقيقاً وموضوعياً: لا تخترع أخطاء إن كانت الشريحة صحيحة 100%، ولا تتساهل مع أي خطأ حسابي أو إشارة!
+أعد JSON مطابقاً للمخطط فقط.`;
+
+export const crossSlideFactCheckResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    mathVerified: { type: "BOOLEAN" },
+    fromZeroVerified: { type: "BOOLEAN" },
+    examplesVerified: { type: "BOOLEAN" },
+    verifiedSummary: { type: "STRING" },
+    workedExamples: { type: "ARRAY", items: { type: "STRING" } },
+    verificationNotes: { type: "ARRAY", items: { type: "STRING" } },
+    findings: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          slideIndex: { type: "INTEGER" },
+          severity: { type: "STRING", description: "One of: error, warn" },
+          issue: { type: "STRING" },
+          fixInstruction: { type: "STRING" },
+        },
+        required: ["slideIndex", "severity", "issue", "fixInstruction"],
+      },
+    },
+  },
+  required: [
+    "mathVerified",
+    "fromZeroVerified",
+    "examplesVerified",
+    "verifiedSummary",
+    "workedExamples",
+    "verificationNotes",
+    "findings",
+  ],
+};
+
+export interface CrossSlideFactCheckFinding {
+  slideIndex: number;
+  severity: "error" | "warn";
+  issue: string;
+  fixInstruction: string;
+}
+
+export interface CrossSlideFactCheckResult {
+  mathVerified: boolean;
+  fromZeroVerified: boolean;
+  examplesVerified: boolean;
+  verifiedSummary: string;
+  workedExamples: string[];
+  verificationNotes: string[];
+  findings: CrossSlideFactCheckFinding[];
+}
+
+export function buildCrossSlideFactCheckPrompt(params: {
+  topic: string;
+  questionAnalysis?: Record<string, unknown>;
+  slides: MathSlide[];
+  startFromZero?: boolean;
+}): string {
+  const slideDigests = params.slides.map((s, idx) => ({
+    index: idx,
+    layout: s.layout,
+    title: s.title,
+    kicker: s.kicker,
+    mainExpression: s.mainExpression,
+    secondaryExpression: s.secondaryExpression || "",
+    badgeText: s.badgeText || "",
+    steps: (s.steps || []).map((st) => `${st.expr}${st.note ? ` (${st.note})` : ""}`),
+    liveSolveQuestion: s.visualData?.liveSolveQuestion || "",
+    liveSolveSteps: (s.visualData?.liveSolveSteps || []).map(
+      (st) => `${st.expr}${st.propertyLabel ? ` [${st.propertyLabel}]` : ""}`
+    ),
+    morphStages: (s.visualData?.morphStages || []).map(
+      (st) => `${st.expr}${st.note ? ` [${st.note}]` : ""}`
+    ),
+    challengeAnswer: s.visualData?.challengeAnswer || s.visualData?.pauseChallenge?.revealAnswer || "",
+    narration: s.narration,
+  }));
+
+  return `🔬 مهمة التحقق الشامل من المعلومات والرياضيات لجميع مشاهد الفيديو (${params.slides.length} شرائح):
+- الموضوع: "${params.topic}"
+- وضع البدء من الصفر: ${params.startFromZero !== false ? "مفعّل (يجب وجود تأسيس وشرح قاعدة ورموز قبل الحل)" : "قياسي"}
+${params.questionAnalysis ? `- المرجع الرياضي الأولي:\n${JSON.stringify(params.questionAnalysis)}\n` : ""}
+ملخص الشرائح للتحقق الكامل:
+${JSON.stringify(slideDigests)}
+
+تحقّق الآن حسابياً ومنطقياً ولفظياً من كل شريحة:
+- هل كل مساواة ومتراجحة وحساب وإشارة وحل نهائي و challengeAnswer صحيح 100%؟
+- هل التعليق الصوتي (narration) يطابق المعادلة الظاهرة على الشاشة؟
+- هل بدأ الفيديو من الصفر وشرح القاعدة والرموز مع أمثلة تطبيقية متدرجة واضحة؟
+أعد النتيجة وذكر أي شريحة تحتاج تصحيحاً في findings بدقة (slideIndex يبدأ من 0).`;
+}
+
+export function normalizeCrossSlideFactCheck(
+  raw: Record<string, unknown>,
+  slideCount: number
+): CrossSlideFactCheckResult {
+  const rawFindings = Array.isArray(raw.findings) ? raw.findings : [];
+  const findings: CrossSlideFactCheckFinding[] = rawFindings
+    .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === "object"))
+    .map((f) => ({
+      slideIndex: Math.max(0, Math.min(Math.max(0, slideCount - 1), Number(f.slideIndex) || 0)),
+      severity: (String(f.severity || "warn") === "error" ? "error" : "warn") as "error" | "warn",
+      issue: String(f.issue || "").trim(),
+      fixInstruction: String(f.fixInstruction || "").trim(),
+    }))
+    .filter((f) => f.issue.length > 0);
+
+  return {
+    mathVerified: raw.mathVerified !== false,
+    fromZeroVerified: raw.fromZeroVerified !== false,
+    examplesVerified: raw.examplesVerified !== false,
+    verifiedSummary: String(raw.verifiedSummary || "تم فحص صحة المعلومات والأمثلة عبر الشرائح.").trim(),
+    workedExamples: Array.isArray(raw.workedExamples)
+      ? raw.workedExamples.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 8)
+      : [],
+    verificationNotes: Array.isArray(raw.verificationNotes)
+      ? raw.verificationNotes.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 8)
+      : [],
+    findings,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 4) AI YouTube Growth Pack (3 A/B Thumbnails + Titles, SEO Tags, Poll, EN Subtitles)
+// ---------------------------------------------------------------------------
+
+export const YOUTUBE_GROWTH_SYSTEM_INSTRUCTION = `أنت خبير نمو قنوات يوتيوب تعليمية للرياضيات (مثل 3Blue1Brown و BlackPenRedPen و MindYourDecisions).
+مهمتك إنتاج باقة نشر متكاملة لرفع نسبة النقر (CTR) والتفاعل والانتشار الدولي:
+1. 3 أفكار A/B مختلفة للغلاف والعنوان (variants):
+   - البديل 1: زاوية الفخ/اللغز الذي يربك 90% من الطلاب.
+   - البديل 2: زاوية الفهم البصري/السر الخفي من الصفر.
+   - البديل 3: زاوية التحدي/المقارنة السريعة في ثوانٍ.
+   لكل بديل اكتب: videoTitle (عنوان يوتيوب احترافي ≤ 70 حرفاً)، thumbnailMainText (نص عريض ضخم للغلاف: 2 إلى 4 كلمات كحد أقصى أو معادلة قصيرة!)، thumbnailSubText (سطر ثانوي ≤ 5 كلمات)، badgeText (شارة زاوية مثل: 90% يخطئون / سر الجبر / تحدي)، ctrReason (سبب علمي لارتفاع النقرات).
+2. tags: مصفوفة من 15 إلى 18 كلمة مفتاحية (Tags) عربية وإنجليزية مرتبطة بموضوع الدرس للبحث في يوتيوب.
+3. communityPoll: استفتاء تفاعلي لقسم المنتدى (YouTube Community) يتضمن سؤالاً رياضياً ذكياً من نفس الدرس مع 3 أو 4 خيارات قصيرة و explanationNote.
+4. englishSegments: ترجمة إنجليزية دقيقة وبسيطة للتعليق الصوتي لكل مشهد (slideIndex يبدأ من 0) لإصدار ملف ترجمة إنجليزي متزامن (English CC / SRT) يجلب مشاهدات عالمية، مع englishDescription قصير.
+أعد JSON مطابقاً للمخطط فقط.`;
+
+export const youtubeGrowthResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    variants: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          id: { type: "STRING" },
+          angleLabel: { type: "STRING" },
+          videoTitle: { type: "STRING" },
+          thumbnailMainText: { type: "STRING" },
+          thumbnailSubText: { type: "STRING" },
+          badgeText: { type: "STRING" },
+          accentHex: { type: "STRING" },
+          ctrReason: { type: "STRING" },
+        },
+        required: [
+          "angleLabel",
+          "videoTitle",
+          "thumbnailMainText",
+          "thumbnailSubText",
+          "badgeText",
+          "ctrReason",
+        ],
+      },
+    },
+    tags: { type: "ARRAY", items: { type: "STRING" } },
+    communityPoll: {
+      type: "OBJECT",
+      properties: {
+        question: { type: "STRING" },
+        options: { type: "ARRAY", items: { type: "STRING" } },
+        explanationNote: { type: "STRING" },
+      },
+      required: ["question", "options", "explanationNote"],
+    },
+    englishSegments: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          slideIndex: { type: "INTEGER" },
+          text: { type: "STRING" },
+        },
+        required: ["slideIndex", "text"],
+      },
+    },
+    englishDescription: { type: "STRING" },
+  },
+  required: ["variants", "tags", "communityPoll", "englishSegments", "englishDescription"],
+};
+
+export function buildYoutubeGrowthPrompt(params: {
+  title: string;
+  description?: string;
+  hashtags?: string;
+  slides: { index: number; title: string; mainExpression: string; narration: string }[];
+}): string {
+  return `📊 بيانات فيديو الرياضيات المطلوب تجهيز باقة نمو يوتيوب له:
+- العنوان الحالي: "${params.title}"
+- الوصف: "${params.description || ""}"
+- الوسوم: "${params.hashtags || ""}"
+- المشاهد (${params.slides.length}):
+${JSON.stringify(params.slides.slice(0, 24))}
+
+أنتج الآن باقة YouTube Growth كاملة تتضمن:
+1) 3 بدائل A/B للعنوان ونص الغلاف (كلمات قصيرة ضخمة تناسب صورة مصغرة واضحة على الجوال).
+2) 15-18 وسم Tags عربية وإنجليزية دقيقة (بإجمالي أقل من 500 حرف).
+3) استفتاء Community Poll تفاعلي يجذب التصويت والتعليقات.
+4) ترجمة إنجليزية طبيعية ومختصرة لملف SRT لكل مشهد من 0 إلى ${Math.max(0, params.slides.length - 1)}.`;
+}
+
+export function buildFallbackYoutubeGrowthPack(params: {
+  title: string;
+  slides: { index: number; title: string; mainExpression: string; narration: string }[];
+}): YoutubeGrowthPack {
+  const cleanTitle = (params.title || "درس رياضيات ممتع").trim();
+  const mainExpr = params.slides.find((s) => s.mainExpression)?.mainExpression || "x^2 = ?";
+  const variants: YoutubeThumbnailVariant[] = [
+    {
+      id: "ab-1",
+      angleLabel: "فخ شائع (CTR عالٍ)",
+      videoTitle: `لماذا يخطئ 90% في ${cleanTitle}؟ (الحل الصحيح بالخطوات)`,
+      thumbnailMainText: mainExpr.slice(0, 22) || cleanTitle.slice(0, 22),
+      thumbnailSubText: "90% يقعون في هذا الفخ!",
+      badgeText: "انتبه للفخ ⚠️",
+      accentHex: "#DC2626",
+      ctrReason: "يستثير الفضول عبر إبراز الخطأ الشائع لدى الطلاب.",
+    },
+    {
+      id: "ab-2",
+      angleLabel: "فهم بصري من الصفر",
+      videoTitle: `افهم ${cleanTitle} من الصفر بصرياً في دقائق!`,
+      thumbnailMainText: "الفهم من الصفر",
+      thumbnailSubText: mainExpr.slice(0, 24) || "شرح بصري خطوة بخطوة",
+      badgeText: "من الصفر ✨",
+      accentHex: "#2563EB",
+      ctrReason: "يجذب المبتدئين الباحثين عن تأسيس واضح بدون حفظ.",
+    },
+    {
+      id: "ab-3",
+      angleLabel: "طريقة عبقريّة سريعة",
+      thumbnailMainText: "الحل في 3 ثوانٍ!",
+      thumbnailSubText: cleanTitle.slice(0, 26),
+      videoTitle: `أسرع طريقة لفهم ${cleanTitle} بدون تعقيد ⚡`,
+      badgeText: "اختصار ذهبي ⚡",
+      accentHex: "#F59E0B",
+      ctrReason: "يركز على السرعة والسهولة قبل الامتحان.",
+    },
+  ];
+
+  const tags = [
+    "رياضيات",
+    "شرح رياضيات",
+    "تأسيس رياضيات",
+    "الرياضيات ببساطة",
+    "تمارين رياضيات",
+    "حيل رياضية",
+    "قدرات",
+    "ثانوية عامة",
+    "math tricks",
+    "math explained",
+    "visual math",
+    "algebra help",
+    "learn math fast",
+    "youtube shorts math",
+    "mathematics",
+  ];
+
+  return {
+    generatedAt: new Date().toISOString(),
+    variants,
+    tags,
+    communityPoll: {
+      question: `🧠 اختبار سريع من درس (${cleanTitle}): ما أكبر تحدٍ واجهته في هذا الموضوع؟`,
+      options: [
+        "فهم القاعدة من الصفر",
+        "إشارات السالب والموجب أثناء الحل",
+        "تطبيق القاعدة في مسائل جديدة",
+        "أتقنتها تماماً وأريد تحدياً أصعب!",
+      ],
+      explanationNote: "شاهد الدقائق الأولى من الفيديو للتأكد من تثبيت القاعدة والأمثلة.",
+    },
+    englishSegments: params.slides.map((s) => ({
+      slideIndex: s.index,
+      text: s.mainExpression
+        ? `${s.title || "Step"}: ${s.mainExpression}`
+        : s.title || `Scene ${s.index + 1}`,
+    })),
+    englishDescription: `${cleanTitle} — Visual step-by-step math lesson with worked examples.`,
+  };
+}
+
+export function normalizeYoutubeGrowthPack(
+  raw: Record<string, unknown>,
+  fallbackInput: {
+    title: string;
+    slides: { index: number; title: string; mainExpression: string; narration: string }[];
+  }
+): YoutubeGrowthPack {
+  const fb = buildFallbackYoutubeGrowthPack(fallbackInput);
+  const rawVars = Array.isArray(raw.variants) ? raw.variants : [];
+  const variants: YoutubeThumbnailVariant[] =
+    rawVars.length > 0
+      ? rawVars.slice(0, 3).map((v, i) => {
+          const item = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+          const fbVar = fb.variants[i] || fb.variants[0];
+          const hex = String(item.accentHex || "").trim();
+          return {
+            id: String(item.id || `ab-${i + 1}`),
+            angleLabel: String(item.angleLabel || fbVar.angleLabel).trim(),
+            videoTitle: String(item.videoTitle || fbVar.videoTitle).trim(),
+            thumbnailMainText: String(item.thumbnailMainText || fbVar.thumbnailMainText).trim(),
+            thumbnailSubText: String(item.thumbnailSubText || fbVar.thumbnailSubText).trim(),
+            badgeText: String(item.badgeText || fbVar.badgeText).trim(),
+            accentHex: /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : fbVar.accentHex,
+            ctrReason: String(item.ctrReason || fbVar.ctrReason).trim(),
+          };
+        })
+      : fb.variants;
+
+  const tagsRaw = Array.isArray(raw.tags)
+    ? raw.tags.map((t) => String(t || "").trim()).filter(Boolean)
+    : [];
+  const tags: string[] = [];
+  let charBudget = 0;
+  for (const tag of tagsRaw.length > 0 ? tagsRaw : fb.tags) {
+    if (!tags.includes(tag) && charBudget + tag.length + 2 <= 480) {
+      tags.push(tag);
+      charBudget += tag.length + 2;
+    }
+  }
+
+  const rawPoll =
+    raw.communityPoll && typeof raw.communityPoll === "object"
+      ? (raw.communityPoll as Record<string, unknown>)
+      : null;
+  const pollOptions = Array.isArray(rawPoll?.options)
+    ? rawPoll!.options.map((o) => String(o || "").trim()).filter(Boolean).slice(0, 4)
+    : fb.communityPoll.options;
+
+  const rawSegs = Array.isArray(raw.englishSegments) ? raw.englishSegments : [];
+  const segMap = new Map<number, string>();
+  for (const seg of rawSegs) {
+    if (seg && typeof seg === "object") {
+      const rec = seg as Record<string, unknown>;
+      const idx = Number(rec.slideIndex);
+      const txt = String(rec.text || "").trim();
+      if (Number.isFinite(idx) && txt) segMap.set(idx, txt);
+    }
+  }
+
+  const englishSegments = fallbackInput.slides.map((s) => ({
+    slideIndex: s.index,
+    text: segMap.get(s.index) || fb.englishSegments[s.index]?.text || s.title || `Scene ${s.index + 1}`,
+  }));
+
+  return {
+    generatedAt: new Date().toISOString(),
+    variants,
+    tags: tags.length > 0 ? tags : fb.tags,
+    communityPoll: {
+      question: String(rawPoll?.question || fb.communityPoll.question).trim(),
+      options: pollOptions.length >= 2 ? pollOptions : fb.communityPoll.options,
+      explanationNote: String(rawPoll?.explanationNote || fb.communityPoll.explanationNote).trim(),
+    },
+    englishSegments,
+    englishDescription: String(raw.englishDescription || fb.englishDescription || "").trim(),
+  };
+}
+

@@ -16,6 +16,13 @@ import {
   buildVerticalArithmeticDataObject,
   extractVerticalOperands,
 } from "./verticalArithmeticTimeline.ts";
+import {
+  resolvePauseChallengeData,
+  resolveStatsChartData,
+  resolveViralPuzzleData,
+  resolveVisual3DSolidData,
+  resolveVisualProofData,
+} from "./visual3dAndProofs.ts";
 import type { MathSlide } from "../types.ts";
 
 export interface SlideValidationIssue {
@@ -669,8 +676,14 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
         1,
         2,
       ];
+      const sampleParams: Record<string, number> = {};
+      for (const p of diag.parameters || []) {
+        if (p?.name) {
+          sampleParams[p.name] = Number.isFinite(p.from) ? Number(p.from) : 1;
+        }
+      }
       for (const fn of diag.functions || []) {
-        const ok = testPts.some((x) => evaluateMathExpr(fn.expr, x) !== null);
+        const ok = testPts.some((x) => evaluateMathExpr(fn.expr, x, sampleParams) !== null);
         if (!ok) {
           issues.push({
             severity: "error",
@@ -678,7 +691,7 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
           });
         }
         if (fn.fillUnderCurve && fn.areaToExpr?.trim()) {
-          const okLow = testPts.some((x) => evaluateMathExpr(fn.areaToExpr!, x) !== null);
+          const okLow = testPts.some((x) => evaluateMathExpr(fn.areaToExpr!, x, sampleParams) !== null);
           if (!okLow) {
             issues.push({
               severity: "error",
@@ -1298,6 +1311,26 @@ export function autoFixSlide(rawSlide: MathSlide): MathSlide {
           ? { mnemonicSteps: ["علّق", "اضرب", "حلّل", "اقسم"] }
           : {}),
     };
+  }
+
+  if (slide.layout === "visual_3d_solid") {
+    vd.visual3dSolid = resolveVisual3DSolidData({ ...slide, visualData: vd });
+  }
+
+  if (slide.layout === "visual_proof") {
+    vd.visualProof = resolveVisualProofData({ ...slide, visualData: vd });
+  }
+
+  if (slide.layout === "stats_chart") {
+    vd.statsChart = resolveStatsChartData({ ...slide, visualData: vd });
+  }
+
+  if (slide.layout === "viral_puzzle") {
+    vd.viralPuzzle = resolveViralPuzzleData({ ...slide, visualData: vd });
+  }
+
+  if (slide.layout === "pause_challenge") {
+    vd.pauseChallenge = resolvePauseChallengeData({ ...slide, visualData: vd });
   }
 
   return { ...slide, visualData: vd };

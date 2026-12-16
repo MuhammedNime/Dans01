@@ -59,6 +59,11 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
       "sequence_pattern",
       "term_breakdown",
       "quadratic_cross",
+      "visual_3d_solid",
+      "visual_proof",
+      "stats_chart",
+      "viral_puzzle",
+      "pause_challenge",
       "animated_diagram",
     ],
     forbiddenLayouts: [],
@@ -86,10 +91,13 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
       "area_model",
       "number_line",
       "number_strip",
+      "visual_proof",
+      "viral_puzzle",
+      "pause_challenge",
     ],
     forbiddenLayouts: ["animated_diagram", "long_division", "vertical_arithmetic", "sticks_math", "geometry_angles", "right_triangle", "venn_sets"],
     promptDirective: `🔒 قسم مقفول: [الجبر والمعادلات والمتباينات]
-- ركّز حصراً على الحل الجبري المتسلسل باستخدام: "live_solve" (كتابة وحل مباشر بالخواص)، "equation_morph" (انتقال الحدود وعكس الإشارة والاختصار)، "term_breakdown" (تحليل الفرق بين مربعين وتفكيك الحدود)، "quadratic_cross" (تحليل العبارة التربيعية بالمقص أو الطريقة الذكية علّق·اضرب·حلّل·اقسم)، "balance_scale" (ميزان المعادلات)، "area_model" (فك الأقواس مثل (x+3)²)، و "number_line" (تمثيل حل المتباينات والفترات).
+- ركّز حصراً على الحل الجبري المتسلسل باستخدام: "live_solve" (كتابة وحل مباشر بالخواص)، "equation_morph" (انتقال الحدود وعكس الإشارة والاختصار)، "term_breakdown" (تحليل الفرق بين مربعين وتفكيك الحدود)، "quadratic_cross" (تحليل العبارة التربيعية بالمقص أو الطريقة الذكية علّق·اضرب·حلّل·اقسم)، "balance_scale" (ميزان المعادلات)، "area_model" (فك الأقواس مثل (x+3)²)، "visual_proof" (لإثبات المتطابقات بصرياً)، "pause_challenge" و "viral_puzzle"، و "number_line" (تمثيل حل المتباينات والفترات).
 - يُمنع منعاً باتاً إدراج تخطيطات الرسم البياني الديكارتي (animated_diagram) أو القسمة الطويلة (long_division) أو العصي (sticks_math) أو الهندسة (geometry_angles / right_triangle) داخل هذا القسم.`,
     starterIdeas: [
       "تحليل العبارة التربيعية 2x² + 7x + 3 بالمقص وبأسهل طريقة ذكية (علّق·اضرب·حلّل·اقسم)",
@@ -104,19 +112,22 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     label: "الهندسة والزوايا وحساب المثلثات",
     badge: "قسم الهندسة والمثلثات",
     shortDesc: "فيثاغورس، زوايا المثلث، التوازي والقاطع، الدائرة، والمثلث القائم.",
-    preferredLayouts: ["geometry_angles", "right_triangle", "animated_diagram", "live_solve"],
+    preferredLayouts: ["geometry_angles", "right_triangle", "visual_3d_solid", "visual_proof", "animated_diagram", "live_solve"],
     allowedLayouts: [
       ...UNIVERSAL_STRUCTURAL_LAYOUTS,
       "geometry_angles",
       "right_triangle",
+      "visual_3d_solid",
+      "visual_proof",
       "animated_diagram",
       "live_solve",
       "equation_morph",
       "area_model",
+      "pause_challenge",
     ],
     forbiddenLayouts: ["long_division", "vertical_arithmetic", "sticks_math", "fraction_circle", "venn_sets", "sequence_pattern"],
     promptDirective: `🔒 قسم مقفول: [الهندسة والزوايا وحساب المثلثات]
-- ركّز حصراً على الرسوم الهندسية الدقيقة والتطبيقية: "geometry_angles" (زوايا المثلث 180°، المستقيمات المتوازية والقاطع، الدائرة)، "right_triangle" (مثلث فيثاغورس القائم بأضلاع حقيقية)، أو "animated_diagram" لعناصر هندسية متحركة/مثلث/دائرة وحدة بدون محاور دالة عشوائية.
+- ركّز حصراً على الرسوم الهندسية الدقيقة والتطبيقية: "geometry_angles" (زوايا المثلث 180°، المستقيمات المتوازية والقاطع، الدائرة)، "right_triangle" (مثلث فيثاغورس القائم بأضلاع حقيقية)، "visual_3d_solid" (المجسمات ثلاثية الأبعاد دوّارة: مخروط، أسطوانة، كرة، مكعب، هرم)، "visual_proof" (إثبات فيثاغورس أو مساحة الدائرة والمثلث)، أو "animated_diagram" لعناصر هندسية متحركة/مثلث/دائرة وحدة بدون محاور دالة عشوائية.
 - يُمنع منعاً باتاً استخدام تخطيطات الحساب العمودي أو القسمة الطويلة أو العصي أو أشكال فن داخل هذا القسم.`,
     starterIdeas: [
       "شرح نظرية فيثاغورس من الصفر بمثلث 3-4-5 ثم إيجاد ضلع مجهول",
@@ -141,7 +152,7 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     ],
     forbiddenLayouts: ["long_division", "vertical_arithmetic", "sticks_math", "fraction_circle", "geometry_angles", "venn_sets"],
     promptDirective: `🔒 قسم مقفول: [الدوال والمنحنيات والتفاضل والتكامل]
-- استخدم "animated_diagram" لرسم المنحنيات البيانية الحقيقية للمسألة مع تفعيل: نقطة متحركة تتبع المنحنى (trackDot)، خط المماس وحساب الميل (tangentDot)، أو تظليل المساحة تحت المنحنى/بين منحنيين (fillUnderCurve + areaToExpr).
+- استخدم "animated_diagram" لرسم المنحنيات البيانية الحقيقية للمسألة مع تفعيل: شريط المتغيرات الحية (parameters: مثل a, k, h لدراسة التحويلات الهندسية للمنحنى)، نقطة متحركة تتبع المنحنى (trackDot)، خط المماس وحساب الميل (tangentDot)، أو تظليل المساحة تحت المنحنى/بين منحنيين (fillUnderCurve + areaToExpr).
 - اتبع الرسم البياني بشرائح اشتقاق أو تكامل واضحة في "live_solve" أو "equation_morph".
 - تأكد من مطابقة معادلة المنحنى في animatedDiagram.functions لنفس معادلة الدرس حرفياً، ويُمنع استخدام الحساب العمودي أو القسمة الطويلة أو العصي.`,
     starterIdeas: [
@@ -211,6 +222,8 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
       "number_strip",
       "number_line",
       "live_solve",
+      "viral_puzzle",
+      "pause_challenge",
     ],
     forbiddenLayouts: ["animated_diagram", "long_division", "geometry_angles", "right_triangle", "venn_sets", "balance_scale"],
     promptDirective: `🔒 قسم مقفول: [العصي اليابانية والحيل الذهنية]
@@ -255,18 +268,21 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     label: "المجموعات والمتتاليات والاحتمالات",
     badge: "قسم المجموعات والمتتاليات",
     shortDesc: "أشكال فن (التقاطع والاتحاد)، المتتاليات والأنماط العددية، وألغاز المنطق.",
-    preferredLayouts: ["venn_sets", "sequence_pattern", "number_strip", "steps_list"],
+    preferredLayouts: ["venn_sets", "stats_chart", "sequence_pattern", "number_strip", "steps_list"],
     allowedLayouts: [
       ...UNIVERSAL_STRUCTURAL_LAYOUTS,
       "venn_sets",
+      "stats_chart",
       "sequence_pattern",
       "number_strip",
       "number_line",
       "live_solve",
+      "pause_challenge",
+      "viral_puzzle",
     ],
     forbiddenLayouts: ["animated_diagram", "long_division", "vertical_arithmetic", "sticks_math", "geometry_angles", "right_triangle", "fraction_circle"],
     promptDirective: `🔒 قسم مقفول: [المجموعات والمتتاليات والاحتمالات]
-- استخدم "venn_sets" لمسائل المجموعات والتقاطع والاتحاد والاحتمالات، و"sequence_pattern" للمتتاليات واكتشاف النمط الحدّي (مع terms و stepRules و revealedLast).
+- استخدم "venn_sets" لمسائل المجموعات والتقاطع والاتحاد، و"stats_chart" لشجرة الاحتمالات والأعمدة والقطاعات الدائرية والمصفوفات، و"sequence_pattern" للمتتاليات واكتشاف النمط الحدّي (مع terms و stepRules و revealedLast).
 - يُمنع منعاً باتاً استخدام "animated_diagram" أو القسمة الطويلة أو الحساب العمودي أو العصي أو الهندسة.`,
     starterIdeas: [
       "مسألة أشكال فن: التقاطع والاتحاد في طلاب الرياضيات والفيزياء",
@@ -321,6 +337,11 @@ export function enforceLessonDomainGuardrails(
     delete vd.sequencePattern;
     delete vd.termBreakdown;
     delete vd.quadraticCross;
+    delete vd.visual3dSolid;
+    delete vd.visualProof;
+    delete vd.statsChart;
+    delete vd.viralPuzzle;
+    delete vd.pauseChallenge;
 
     // 1) Division domain -> try recovering long_division from expressions/narration
     if (domain === "division_long") {

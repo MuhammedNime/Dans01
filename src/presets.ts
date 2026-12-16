@@ -52,6 +52,7 @@ export const FORMAT_STYLE_OPTIONS: { value: VideoFormatStyle; label: string }[] 
   { value: "find_mistake", label: "أين الخطأ؟ (تفاعلي)" },
   { value: "compare", label: "مقارنة: التقليدي vs الذكي" },
   { value: "challenge", label: "ألغاز وتحدي 3 ثوانٍ" },
+  { value: "quiz_marathon", label: "ماراثون ألغاز ومسابقات (Quiz Marathon)" },
   { value: "deep_mastery", label: "شرح عميق متدرّج (من الصفر للاحتراف)" },
 ];
 
@@ -75,6 +76,41 @@ export const PRESET_TOPICS: {
     format: "visual_proof",
     domain: "functions_calculus",
     prompt: "شرح المعنى الهندسي للمشتقة والمماس المتحرك على منحنى y = x² وحساب ميل المماس عند x = 1 و x = 2 بالرسم البياني المتحرك",
+  },
+  {
+    id: "solid-3d-cone-cylinder",
+    label: "المجسمات 3D: حجم المخروط مقابل الأسطوانة",
+    format: "visual_proof",
+    domain: "geometry_trig",
+    prompt: "شرح مجسمات ثلاثية الأبعاد دوّارة: مقارنة حجم المخروط V = 1/3 π r² h بحجم الأسطوانة V = π r² h مع المقطع العرضي والأبعاد",
+  },
+  {
+    id: "proof-circle-pythagoras",
+    label: "إثبات بصري بدون كلام: مساحة الدائرة وفيثاغورس",
+    format: "visual_proof",
+    domain: "geometry_trig",
+    prompt: "إثبات بصري متحرك لمساحة الدائرة بتحويل شرائحها إلى مستطيل πr × r وإثبات فيثاغورس بتدفق المربعات",
+  },
+  {
+    id: "stats-prob-matrix",
+    label: "شجرة الاحتمالات ومحددة المصفوفة 2×2",
+    format: "live_solve",
+    domain: "sets_sequences",
+    prompt: "رسم شجرة الاحتمالات لتجربة متتابعتين مع حساب ناتج المسارات، ثم حساب محددة المصفوفة 2×2 بالضرب التبادلي",
+  },
+  {
+    id: "viral-pemdas-fruit",
+    label: "لغز السوشيال ميديا: 6 ÷ 2(1+2) وألغاز الفواكه",
+    format: "challenge",
+    domain: "sticks_mental",
+    prompt: "تحدي لغز الفواكه الرياضي وفخ ترتيب العمليات الحسابية 6 ÷ 2(1+2) مع كشف الفخ الشائع والحل الصحيح",
+  },
+  {
+    id: "quiz-marathon-10",
+    label: "ماراثون مسابقات: أوقف الفيديو واحسبها في 4 ثوانٍ!",
+    format: "quiz_marathon",
+    domain: "auto",
+    prompt: "ماراثون مسابقات تفاعلي من 8 تحديات حسابية وجبرية متصاعدة مع شرائح أوقف الفيديو الآن وعداد 3-2-1 وكشف القاعدة الذكية",
   },
   {
     id: "calculus-area-between",

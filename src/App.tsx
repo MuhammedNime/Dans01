@@ -15,15 +15,19 @@ import {
   FileText,
   Film,
   ImagePlus,
+  Images,
   Layers,
+  Lightbulb,
   LogIn,
   Menu,
   MessageSquare,
   Music,
   Palette,
   Play,
+  Plus,
   Presentation,
   Send,
+  ShieldCheck,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
@@ -46,24 +50,36 @@ import {
   type StudioPreferencesPayload,
 } from "./engine/cloudSync";
 import { BrandLogoStudio } from "./components/BrandLogoStudio";
+import { IdeaStudioPanel } from "./components/IdeaStudioPanel";
 import { PresentationStyleGallery } from "./components/PresentationStyleGallery";
 import { QuotaCounterModal } from "./components/QuotaCounterModal";
 import { SlideEditor, type SlideImproveMode } from "./components/SlideEditor";
 import { type PreviewSeekSignal, StagePreview } from "./components/StagePreview";
 import { type SidebarSection, StudioSidebar } from "./components/StudioSidebar";
-import { ASPECT_RATIO_OPTIONS, EXPORT_QUALITY_OPTIONS, resolveAspectRatio } from "./engine/aspectRatio";
+import { ThumbnailStudioModal } from "./components/ThumbnailStudioModal";
+import {
+  ASPECT_RATIO_OPTIONS,
+  EXPORT_RESOLUTION_OPTIONS,
+  resolveAspectRatio,
+} from "./engine/aspectRatio";
 import { MUSIC_PRESET_OPTIONS, playSfxDing } from "./engine/audioEngine";
 import { blobToAudioPayload } from "./engine/audioFileUtils";
+import { analyzeAndPolishSlideAudio } from "./engine/audioPolish";
 import { resolveLogoSettings } from "./engine/brandLogoLayout";
 import {
+  auditPlanDirect,
+  generateAbHooksDirect,
   generateLessonDirect,
   generateTtsDirect,
+  generateYoutubeGrowthDirect,
   getClientQuotaSnapshot,
   improveSlideDirect,
   isStandaloneClientAiMode,
   planLessonChatDirect,
   resetClientQuotaCooldowns,
+  verifyLessonDirect,
 } from "./engine/geminiDirect";
+import type { CrossSlideFactCheckResult } from "./engine/lessonSchema";
 import { detectAnimatedDiagramContextMismatch } from "./engine/animatedDiagram";
 import {
   getMathDomainSpec,
@@ -73,6 +89,7 @@ import {
 } from "./engine/mathDomains";
 import { autoFixAllSlides, autoFixSlide } from "./engine/mathValidator";
 import { saveOrDownloadBlob, saveOrDownloadDataUrl } from "./engine/nativeExport";
+import { exportPlayableQuizHtml } from "./engine/playableQuizExporter";
 import {
   deleteProjectFromDb,
   exportProjectAsJson,
@@ -86,8 +103,15 @@ import {
   saveProjectToDb,
   saveStudioPrefsLocal,
 } from "./engine/projectStorage";
+import { repurposeProjectToShorts } from "./engine/repurposeShorts";
 import { balanceLessonPacing, clampNarrationSpeed } from "./engine/slideTiming";
-import { buildPublishingPack, downloadProjectSrt } from "./engine/subtitleExporter";
+import {
+  auditProjectRetention,
+  buildPlatformPublishingPacks,
+  buildPublishingPack,
+  downloadProjectEnglishSrt,
+  downloadProjectSrt,
+} from "./engine/subtitleExporter";
 import { generateSlideThumbnail } from "./engine/thumbnailGenerator";
 import {
   BACKGROUND_PATTERN_OPTIONS,
@@ -104,19 +128,30 @@ import {
   type VisualDirectionHint,
 } from "./engine/visualDirector";
 import {
+  exportProjectCarouselImages,
   exportProjectPdf,
   exportProjectPptx,
   exportProjectWorksheetPdf,
+  type CarouselExportResult,
 } from "./engine/presentationExporter";
-import { decodeWavDuration, exportProjectVideo } from "./engine/videoExporter";
+import {
+  applyImportedSlidesToProject,
+  buildScriptAiApprovedPlan,
+  parseScriptTextToSlides,
+} from "./engine/scriptImporter";
+import { exportProjectVideo } from "./engine/videoExporter";
 import { EXTRA_PRESETS, FORMAT_STYLE_OPTIONS, INITIAL_PROJECT, PRESET_TOPICS } from "./presets";
 import type {
+  AbHookVariant,
   AudioSettings,
+  BrandVisualStyle,
   CameraMotionMode,
   CaptionHighlightStyle,
   CaptionPosition,
   ChannelBrand,
+  ExportFps,
   ExportQuality,
+  ExportResolution,
   GradeLevel,
   MathAccuracyMode,
   MathDomain,
@@ -135,6 +170,8 @@ import type {
   VideoAspectRatio,
   VideoFormatStyle,
   VideoPlanProposal,
+  ViralIdeaCard,
+  YoutubeGrowthPack,
 } from "./types";
 
 type ActiveScreen = "generate" | "editor" | "preview" | "export";
@@ -201,6 +238,9 @@ export default function App() {
       }
       if (typeof localPrefs.includeChallengeOutro === "boolean") {
         setIncludeChallengeOutro(localPrefs.includeChallengeOutro);
+      }
+      if (typeof localPrefs.startFromZero === "boolean") {
+        setStartFromZero(localPrefs.startFromZero);
       }
       if (typeof localPrefs.seriesCount === "number") {
         setSeriesCount(Math.max(2, Math.min(8, localPrefs.seriesCount)));
@@ -340,6 +380,16 @@ export default function App() {
     setProject((prev) => ({ ...prev, brand: { ...prev.brand, ...patch } }));
   };
 
+  const handleUpdateVisualStyle = (patch: Partial<BrandVisualStyle>) => {
+    setProject((prev) => ({
+      ...prev,
+      brand: {
+        ...prev.brand,
+        visualStyle: { ...(prev.brand.visualStyle || {}), ...patch },
+      },
+    }));
+  };
+
   const openVisualLabSidebar = () => {
     setSidebarRequestedSection("brand");
     setSidebarSectionNonce((n) => n + 1);
@@ -348,31 +398,57 @@ export default function App() {
   const [accuracyMode, setAccuracyMode] = useState<MathAccuracyMode>("deep");
   const [includeVisualDiagrams, setIncludeVisualDiagrams] = useState(true);
   const [includeChallengeOutro, setIncludeChallengeOutro] = useState(true);
+  const [startFromZero, setStartFromZero] = useState(true);
   const [autoGenerateTts, setAutoGenerateTts] = useState(false);
   const [isGeneratingLesson, setIsGeneratingLesson] = useState(false);
   const [generationProgress, setGenerationProgress] = useState<{ percent: number; stage: string } | null>(null);
   const lessonAbortRef = useRef<AbortController | null>(null);
+  const [productionMode, setProductionMode] = useState<"single" | "series">("single");
+  const [showPresetTopics, setShowPresetTopics] = useState(false);
   const [seriesCount, setSeriesCount] = useState<number>(3);
   const [seriesProgress, setSeriesProgress] = useState<{ current: number; total: number } | null>(null);
   const inferredTopicDomain =
     mathDomain === "auto" && topicInput.trim() ? inferMathDomainFromTopic(topicInput) : null;
 
-  const [generateTab, setGenerateTab] = useState<"quick" | "discuss">("quick");
+  const [generateTab, setGenerateTab] = useState<"ideas" | "quick" | "discuss">("quick");
   const [planMessages, setPlanMessages] = useState<PlanChatMessage[]>([]);
   const [planInput, setPlanInput] = useState("");
   const [isPlanningChat, setIsPlanningChat] = useState(false);
+  const [isAuditingPlan, setIsAuditingPlan] = useState(false);
+  const [isVerifyingLesson, setIsVerifyingLesson] = useState(false);
+  const [isGeneratingGrowth, setIsGeneratingGrowth] = useState(false);
   const [activeProposedPlan, setActiveProposedPlan] = useState<VideoPlanProposal | null>(null);
 
   const activeAspectRatio = resolveAspectRatio(project.aspectRatio);
   const activeExportQuality: ExportQuality = project.exportQuality === "720p" ? "720p" : "1080p";
+  const activeVisualStyle: BrandVisualStyle = project.brand.visualStyle || {};
+  const activeExportResolution: ExportResolution =
+    activeVisualStyle.exportResolution || activeExportQuality;
+  const activeExportFps: ExportFps = activeVisualStyle.exportFps === 60 ? 60 : 30;
 
   const handleChangeAspectRatio = (nextRatio: VideoAspectRatio) => {
     setProject((prev) => ({ ...prev, aspectRatio: nextRatio }));
     setExportedUrl(null);
   };
 
-  const handleChangeExportQuality = (nextQuality: ExportQuality) => {
-    setProject((prev) => ({ ...prev, exportQuality: nextQuality }));
+  const handleChangeExportResolution = (nextRes: ExportResolution) => {
+    const compatQuality: ExportQuality = nextRes === "720p" ? "720p" : "1080p";
+    setProject((prev) => ({
+      ...prev,
+      exportQuality: compatQuality,
+      brand: {
+        ...prev.brand,
+        visualStyle: {
+          ...(prev.brand.visualStyle || {}),
+          exportResolution: nextRes,
+        },
+      },
+    }));
+    setExportedUrl(null);
+  };
+
+  const handleChangeExportFps = (nextFps: ExportFps) => {
+    handleUpdateVisualStyle({ exportFps: nextFps });
     setExportedUrl(null);
   };
 
@@ -455,6 +531,18 @@ export default function App() {
   const [isGeneratingThumb, setIsGeneratingThumb] = useState(false);
   const [thumbPreviewUrl, setThumbPreviewUrl] = useState<string | null>(null);
   const [thumbFilename, setThumbFilename] = useState("math-thumbnail.png");
+  const [showThumbStudio, setShowThumbStudio] = useState(false);
+  const [showAbHooksModal, setShowAbHooksModal] = useState(false);
+  const [isLoadingAbHooks, setIsLoadingAbHooks] = useState(false);
+  const [showShortsModal, setShowShortsModal] = useState(false);
+  const [repurposedShorts, setRepurposedShorts] = useState<MathProject[]>([]);
+  const [publishPlatformTab, setPublishPlatformTab] = useState<"youtube" | "facebook" | "tiktok">("youtube");
+  const [showCarouselModal, setShowCarouselModal] = useState(false);
+  const [carouselResult, setCarouselResult] = useState<CarouselExportResult | null>(null);
+  const [showScriptImportModal, setShowScriptImportModal] = useState(false);
+  const [scriptImportTitle, setScriptImportTitle] = useState("");
+  const [scriptImportText, setScriptImportText] = useState("");
+  const [isPreparingMissingTtsAndExport, setIsPreparingMissingTtsAndExport] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -533,6 +621,7 @@ export default function App() {
       accuracyMode,
       includeVisualDiagrams,
       includeChallengeOutro,
+      startFromZero,
       seriesCount,
       aspectRatio: activeAspectRatio,
       exportQuality: activeExportQuality,
@@ -565,6 +654,7 @@ export default function App() {
     accuracyMode,
     includeVisualDiagrams,
     includeChallengeOutro,
+    startFromZero,
     seriesCount,
     activeAspectRatio,
     activeExportQuality,
@@ -689,6 +779,9 @@ export default function App() {
           }
           if (typeof cp.includeChallengeOutro === "boolean") {
             setIncludeChallengeOutro(cp.includeChallengeOutro);
+          }
+          if (typeof cp.startFromZero === "boolean") {
+            setStartFromZero(cp.startFromZero);
           }
           if (typeof cp.seriesCount === "number") {
             setSeriesCount(Math.max(2, Math.min(8, cp.seriesCount)));
@@ -941,6 +1034,7 @@ export default function App() {
           accuracyMode,
           includeVisualDiagrams,
           includeChallengeOutro,
+          startFromZero,
           ...(approvedPlanText ? { approvedPlan: approvedPlanText } : {}),
           signal,
           onProgress: (percent, stage) => {
@@ -976,6 +1070,7 @@ export default function App() {
         accuracyMode,
         includeVisualDiagrams,
         includeChallengeOutro,
+        startFromZero,
         streamProgress: true,
         ...(approvedPlanText ? { approvedPlan: approvedPlanText } : {}),
       }),
@@ -1120,7 +1215,11 @@ export default function App() {
           let updated: MathSlide | null = null;
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
-              updated = await generateTtsForSlide(slideIdx, working, voiceName);
+              updated = await generateTtsForSlide(
+                slideIdx,
+                working,
+                working[slideIdx]?.voiceOverride || voiceName
+              );
               break;
             } catch (slideErr) {
               const e = slideErr as Error & { status?: number; retryAfterSec?: number };
@@ -1376,6 +1475,7 @@ export default function App() {
           hasActivePlan: Boolean(activeProposedPlan),
           activePlanTitle: activeProposedPlan?.title,
           forceBuildPlan: Boolean(options?.forceBuildPlan),
+          startFromZero,
           ...(problemImage?.base64
             ? { imageBase64: problemImage.base64, imageMimeType: problemImage.mimeType }
             : {}),
@@ -1389,6 +1489,7 @@ export default function App() {
           hasActivePlan: Boolean(activeProposedPlan),
           activePlanTitle: activeProposedPlan?.title,
           forceBuildPlan: Boolean(options?.forceBuildPlan),
+          startFromZero,
           ...(problemImage?.base64
             ? { imageBase64: problemImage.base64, imageMimeType: problemImage.mimeType }
             : {}),
@@ -1485,6 +1586,69 @@ export default function App() {
     }
   };
 
+  const handleAuditProposedPlan = async () => {
+    if (!activeProposedPlan || isAuditingPlan || isPlanningChat || isGeneratingLesson) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsAuditingPlan(true);
+    try {
+      const conversationSummary = planMessages
+        .slice(-6)
+        .map((m) => `${m.role === "user" ? "المستخدم" : "الذكاء"}: ${m.text}`)
+        .join("\n");
+      let auditedPlan: VideoPlanProposal;
+      if (isStandaloneClientAiMode()) {
+        auditedPlan = await auditPlanDirect({
+          plan: activeProposedPlan,
+          conversationSummary,
+          gradeLevel,
+          mathDomain,
+          startFromZero,
+        });
+      } else {
+        const res = await fetch("/api/audit-plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            plan: activeProposedPlan,
+            conversationSummary,
+            gradeLevel,
+            mathDomain,
+            startFromZero,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!res.ok || !data.plan || typeof data.plan !== "object") {
+          throw new Error(typeof data.error === "string" ? data.error : "تعذّر تدقيق الخطة.");
+        }
+        auditedPlan = data.plan as VideoPlanProposal;
+      }
+
+      setActiveProposedPlan(auditedPlan);
+      const verdict =
+        auditedPlan.audit?.summaryVerdict ||
+        "تم فحص دقة الخطة والتأكد من الشرح من الصفر والأمثلة المحلولة.";
+      const auditReplyMsg: PlanChatMessage = {
+        id: `pm-audit-${Date.now()}`,
+        role: "assistant",
+        text: `تقرير مدقّق الخطة: ${verdict}${
+          auditedPlan.audit?.correctionsMade && auditedPlan.audit.correctionsMade.length > 0
+            ? `\nالتصحيحات التي تم تطبيقها:\n• ${auditedPlan.audit.correctionsMade.join("\n• ")}`
+            : ""
+        }`,
+        stage: "plan_ready",
+        plan: auditedPlan,
+      };
+      setPlanMessages((prev) => [...prev, auditReplyMsg]);
+      setNoticeMsg("تم تدقيق وتعميق الخطة بالذكاء الاصطناعي بنجاح.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر تدقيق الخطة.");
+    } finally {
+      setIsAuditingPlan(false);
+      void refreshQuotaStatus();
+    }
+  };
+
   const handleApproveAndGeneratePlan = async (plan: VideoPlanProposal) => {
     const validFormats = new Set(FORMAT_STYLE_OPTIONS.map((f) => f.value));
     const chosenFormat: VideoFormatStyle = validFormats.has(plan.formatStyle)
@@ -1501,7 +1665,14 @@ export default function App() {
       `العنوان المتفق عليه: ${plan.title}`,
       `أسلوب الفيديو: ${chosenFormat}`,
       ...(plan.ruleSummary
-        ? [`القاعدة التأسيسية الواجب شرحها أولاً للمبتدئين: ${plan.ruleSummary}`]
+        ? [`القاعدة التأسيسية الواجب شرحها أولاً من الصفر: ${plan.ruleSummary}`]
+        : []),
+      ...(Array.isArray(plan.workedExamples) && plan.workedExamples.length > 0
+        ? [
+            `الأمثلة التطبيقية المحقّقة الواجب شرحها بالخطوات:\n${plan.workedExamples
+              .map((ex, i) => `  - مثال ${i + 1}: ${ex}`)
+              .join("\n")}`,
+          ]
         : []),
       `الملخص: ${plan.summary}`,
       ...(Array.isArray(plan.slides)
@@ -1513,11 +1684,106 @@ export default function App() {
     ].join("\n");
 
     const requestedCount =
-      plan.estimatedSlides && plan.estimatedSlides >= 3 && plan.estimatedSlides <= 20
+      plan.estimatedSlides && plan.estimatedSlides >= 3 && plan.estimatedSlides <= 60
         ? plan.estimatedSlides
         : undefined;
 
-    await handleGenerateLesson(effectiveTopic, chosenFormat, planLines, requestedCount);
+    await handleGenerateLesson(effectiveTopic, chosenFormat, planLines, requestedCount, mathDomain);
+  };
+
+  const handleProduceFromViralIdea = async (card: ViralIdeaCard) => {
+    const resolvedCardDomain = resolveMathDomain(card.recommendedDomain);
+    if (resolvedCardDomain !== "auto") {
+      setMathDomain(resolvedCardDomain);
+    }
+    setFormatStyle(card.recommendedFormat);
+    setTopicInput(card.title);
+
+    const ideaBriefPlan = [
+      `العنوان الإبداعي: ${card.title}`,
+      `أسلوب الإخراج: ${card.archetypeLabel} (${card.recommendedFormat})`,
+      `خطاف أول 3 ثوانٍ (يجب أن يفتتح الفيديو بقوة وصدمة بصرية): ${card.hook3Sec}`,
+      `خطة الحركة والبصريات المقترحة: ${card.visualMotionPlan}`,
+      `مسار القصة والتصاعد الدرامي:\n${card.storyBeats.map((b, i) => `${i + 1}. ${b}`).join("\n")}`,
+      `سؤال وتحدي التعليقات في المشهد الختامي: ${card.commentBait}`,
+      `البذرة الرياضية والتنفيذ الدقيق: ${card.promptSeed}`,
+    ].join("\n\n");
+
+    await handleGenerateLesson(
+      card.title,
+      card.recommendedFormat,
+      ideaBriefPlan,
+      card.estimatedSlides,
+      resolvedCardDomain !== "auto" ? resolvedCardDomain : mathDomain
+    );
+  };
+
+  const handleDiscussFromViralIdea = (card: ViralIdeaCard) => {
+    const resolvedCardDomain = resolveMathDomain(card.recommendedDomain);
+    if (resolvedCardDomain !== "auto") {
+      setMathDomain(resolvedCardDomain);
+    }
+    setFormatStyle(card.recommendedFormat);
+    setTopicInput(card.title);
+    setPlanInput(
+      `أعجبتني هذه الفكرة ونريد تطويرها قبل الإنتاج:\n«${card.title}»\nالخطاف: ${card.hook3Sec}\nالمسار: ${card.storyBeats.join(" ← ")}\nكيف نضبط المعادلات والمشاهد البصرية لها من الصفر؟`
+    );
+    setGenerateTab("discuss");
+  };
+
+  const handleStartNewBlankVideo = (targetScreen: ActiveScreen = "generate") => {
+    const nowId = Date.now();
+    const blankProject: MathProject = {
+      id: `proj-${nowId}`,
+      title: "فيديو جديد من الصفر",
+      aspectRatio: activeAspectRatio,
+      exportQuality: activeExportQuality,
+      hashtags: "#رياضيات #تعليم #shorts",
+      description: "",
+      createdAt: new Date().toISOString(),
+      brand: project.brand,
+      slides: [
+        {
+          id: `slide-${nowId}-1`,
+          layout: "hero_hook",
+          theme: "light",
+          kicker: "مقدمة الفيديو",
+          title: "عنوان الفكرة الرئيسية",
+          mainExpression: "",
+          badgeText: "ابدأ من الصفر",
+          narration: "",
+          durationSec: 3.5,
+          visualData: { hookStyle: "framed_card" },
+        },
+        {
+          id: `slide-${nowId}-2`,
+          layout: "live_solve",
+          theme: "dark",
+          kicker: "التأسيس والحل",
+          title: "شرح القاعدة والمثال خطوة بخطوة",
+          mainExpression: "",
+          badgeText: "",
+          narration: "",
+          durationSec: 4.5,
+        },
+      ],
+    };
+    setProject(blankProject);
+    resetHistory();
+    setTopicInput("");
+    setProblemImage(null);
+    setPlanMessages([]);
+    setPlanInput("");
+    setActiveProposedPlan(null);
+    setActiveSlideIndex(0);
+    setThumbSlideIndex(0);
+    setThumbPreviewUrl(null);
+    setExportedUrl(null);
+    setErrorMsg(null);
+    setProductionMode("single");
+    setActiveScreen(targetScreen);
+    setGenerateTab("quick");
+    setNoticeMsg("تم فتح مساحة عمل نظيفة لفيديو واحد جديد من الصفر.");
   };
 
   const handleGenerateSeries = async () => {
@@ -1534,21 +1800,42 @@ export default function App() {
           ? Math.max(4, Math.min(30, Number(customSlideCount) || 10))
           : Math.max(4, Math.min(30, Number(slideCountMode) || 10));
 
+    const abortController = new AbortController();
+    lessonAbortRef.current = abortController;
     setErrorMsg(null);
     setNoticeMsg(null);
     setIsGeneratingLesson(true);
     setSeriesProgress({ current: 1, total: count });
 
     const generatedProjects: MathProject[] = [];
+    const coveredTitles: string[] = [];
     let rollingBrand: ChannelBrand = project.brand;
     try {
       for (let ep = 1; ep <= count; ep++) {
+        if (abortController.signal.aborted) break;
         setSeriesProgress({ current: ep, total: count });
-        const epTopic = `سلسلة تعليمية مترابطة حول (${query}) — هذه الحلقة ${ep} من ${count}. قدّم جزءاً مستقلاً ومترابطاً يمهّد لما بعده (أو يختم السلسلة في الحلقة الأخيرة) مع أمثلة مختلفة عن باقي الحلقات.`;
-        const payload = await requestLessonGeneration(epTopic, formatStyle, perEpisodeSlides, null);
+        setGenerationProgress({
+          percent: Math.round(((ep - 1) / count) * 90 + 6),
+          stage: `توليد الحلقة ${ep} من ${count}...`,
+        });
+        const prevContext =
+          coveredTitles.length > 0
+            ? ` الحلقات السابقة غطّت: (${coveredTitles.join(" | ")}) — ركّز هذه الحلقة على المرحلة التالية فقط دون تكرار.`
+            : " هذه الحلقة الافتتاحية: ابدأ بالتأسيس من الصفر تماماً قبل الأمثلة.";
+        const epTopic = `سلسلة تعليمية مترابطة حول (${query}) — الحلقة ${ep} من ${count}.${prevContext} قدّم جزءاً مستقلاً ومترابطاً بأمثلة جديدة.`;
+        const payload = await requestLessonGeneration(
+          epTopic,
+          formatStyle,
+          perEpisodeSlides,
+          null,
+          undefined,
+          mathDomain,
+          abortController.signal
+        );
         if (payload.slides.length === 0) {
           throw new Error(`تعذّر توليد الحلقة ${ep}.`);
         }
+        coveredTitles.push(payload.title || `الحلقة ${ep}`);
         const epExplicitPack =
           styleMode === "smart_unique" && selectedPackId !== "auto"
             ? buildBrandPatchForPresentationPack(rollingBrand, selectedPackId)
@@ -1587,6 +1874,7 @@ export default function App() {
           exportQuality: activeExportQuality,
           hashtags: payload.hashtags,
           description: payload.description,
+          questionAnalysis: payload.questionAnalysis,
           createdAt: new Date(Date.now() + ep).toISOString(),
           brand: rollingBrand,
           slides: epSlides,
@@ -1614,12 +1902,27 @@ export default function App() {
         setActiveScreen(window.innerWidth < 1024 ? "preview" : "editor");
       }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? `${err.message}${generatedProjects.length > 0 ? ` (تم حفظ ${generatedProjects.length} حلقات)` : ""}`
-          : "تعذّر إكمال توليد السلسلة."
-      );
+      const e = err as { name?: string; message?: string };
+      const isAborted =
+        abortController.signal.aborted ||
+        e?.name === "AbortError" ||
+        (e?.message || "").includes("REQUEST_ABORTED");
+      if (isAborted) {
+        setNoticeMsg(
+          generatedProjects.length > 0
+            ? `تم إلغاء السلسلة مع حفظ ${generatedProjects.length} حلقات مكتملة.`
+            : "تم إلغاء توليد السلسلة."
+        );
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? `${err.message}${generatedProjects.length > 0 ? ` (تم حفظ ${generatedProjects.length} حلقات)` : ""}`
+            : "تعذّر إكمال توليد السلسلة."
+        );
+      }
     } finally {
+      lessonAbortRef.current = null;
+      setGenerationProgress(null);
       setIsGeneratingLesson(false);
       setSeriesProgress(null);
     }
@@ -1650,7 +1953,8 @@ export default function App() {
         formatStyle,
         Math.max(3, Math.min(12, extraCount)),
         null,
-        extendPlan
+        extendPlan,
+        mathDomain
       );
 
       if (payload.slides.length === 0) {
@@ -1671,6 +1975,97 @@ export default function App() {
       setErrorMsg(err instanceof Error ? err.message : "تعذّر تمديد الدرس.");
     } finally {
       setIsExtendingLesson(false);
+    }
+  };
+
+  const handleVerifyCurrentLesson = async () => {
+    if (isVerifyingLesson || isGeneratingLesson || project.slides.length === 0) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsVerifyingLesson(true);
+    try {
+      let result: {
+        slides: MathSlide[];
+        repairedCount: number;
+        factCheck: CrossSlideFactCheckResult;
+      };
+      if (isStandaloneClientAiMode()) {
+        result = await verifyLessonDirect({
+          title: project.title,
+          slides: project.slides,
+          questionAnalysis: project.questionAnalysis as Record<string, unknown> | undefined,
+          mathDomain,
+          startFromZero,
+        });
+      } else {
+        const res = await fetch("/api/verify-lesson", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: project.title,
+            slides: project.slides,
+            questionAnalysis: project.questionAnalysis,
+            mathDomain,
+            startFromZero,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!res.ok || !Array.isArray(data.slides)) {
+          throw new Error(typeof data.error === "string" ? data.error : "تعذّر تدقيق الدرس بالذكاء.");
+        }
+        result = {
+          slides: data.slides as MathSlide[],
+          repairedCount: Number(data.repairedCount || 0),
+          factCheck: data.factCheck as CrossSlideFactCheckResult,
+        };
+      }
+
+      if (result.repairedCount > 0) {
+        applySlidesWithHistory(() => result.slides, false);
+        setExportedUrl(null);
+      }
+
+      const fc = result.factCheck;
+      setProject((prev) => {
+        const prevQa = prev.questionAnalysis;
+        const nextQa: QuestionAnalysisSummary = {
+          coreQuestion: prevQa?.coreQuestion || prev.title,
+          mathDomain: prevQa?.mathDomain || String(mathDomain),
+          ...(prevQa?.foundationalRule ? { foundationalRule: prevQa.foundationalRule } : {}),
+          solvedStepsCheck: prevQa?.solvedStepsCheck || fc.verifiedSummary,
+          exactFinalAnswer: prevQa?.exactFinalAnswer || "",
+          ...(prevQa?.strictScopeRule ? { strictScopeRule: prevQa.strictScopeRule } : {}),
+          workedExamples:
+            fc.workedExamples && fc.workedExamples.length > 0
+              ? fc.workedExamples
+              : prevQa?.workedExamples,
+          verificationBadges: {
+            mathVerified: fc.mathVerified && result.repairedCount >= 0,
+            fromZeroVerified: fc.fromZeroVerified,
+            examplesVerified: fc.examplesVerified,
+          },
+          verificationNotes: [fc.verifiedSummary, ...(fc.verificationNotes || [])]
+            .filter(Boolean)
+            .slice(0, 6),
+          verifiedAt: new Date().toISOString(),
+        };
+        return {
+          ...prev,
+          slides: result.repairedCount > 0 ? result.slides : prev.slides,
+          questionAnalysis: nextQa,
+        };
+      });
+
+      const summaryParts = [
+        fc.verifiedSummary || "اكتمل التدقيق الرياضي الشامل للدرس.",
+        result.repairedCount > 0 ? `تم إصلاح ${result.repairedCount} مشهد تلقائياً.` : "جميع المشاهد سليمة.",
+      ];
+      setNoticeMsg(summaryParts.join(" "));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر تدقيق المعلومات والأمثلة.");
+    } finally {
+      setIsVerifyingLesson(false);
+      void refreshQuotaStatus();
     }
   };
 
@@ -1759,7 +2154,7 @@ export default function App() {
     const targetSlides = slidesSnapshot || project.slides;
     const slide = targetSlides[idx];
     if (!slide || !slide.narration.trim()) return null;
-    const chosenVoiceName = voiceNameOverride || project.brand.voiceName;
+    const chosenVoiceName = voiceNameOverride || slide.voiceOverride || project.brand.voiceName;
 
     let audioBase64 = "";
     if (isStandaloneClientAiMode()) {
@@ -1797,13 +2192,17 @@ export default function App() {
       audioBase64 = String(data.audioBase64 || "");
     }
 
-    const wavDuration = await decodeWavDuration(audioBase64);
+    const analyzed = await analyzeAndPolishSlideAudio(audioBase64, "audio/wav", {
+      trimSilence: project.brand.audioSettings?.autoTrimSilence !== false,
+    });
     return {
       ...slide,
-      audioBase64,
-      audioMimeType: "audio/wav",
+      audioBase64: analyzed.base64,
+      audioMimeType: analyzed.mimeType,
       audioSource: "tts",
-      audioDurationSec: Math.max(2.0, wavDuration + 0.35),
+      audioDurationSec: Math.max(2.0, analyzed.durationSec + 0.35),
+      audioEnergyProfile: analyzed.energyProfile,
+      audioSpeechRange: analyzed.speechRange,
     };
   };
 
@@ -1862,7 +2261,11 @@ export default function App() {
           let updated: MathSlide | null = null;
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
-              updated = await generateTtsForSlide(slideIdx, snapshot);
+              updated = await generateTtsForSlide(
+                slideIdx,
+                snapshot,
+                snapshot[slideIdx]?.voiceOverride || project.brand.voiceName
+              );
               break;
             } catch (slideErr) {
               const e = slideErr as Error & { status?: number; retryAfterSec?: number };
@@ -1966,18 +2369,19 @@ export default function App() {
   };
 
   const handleAddSlide = () => {
+    const nextNum = project.slides.length + 1;
     const newSlide: MathSlide = {
       id: `slide-${Date.now()}`,
       layout: "step_equation",
       theme: project.slides[activeSlideIndex]?.theme === "light" ? "dark" : "light",
-      kicker: `الخطوة ${project.slides.length + 1}`,
-      title: "خطوة جديدة",
-      mainExpression: "x + 2 = 6",
-      secondaryExpression: "x = 4",
-      accentPart: "4",
+      kicker: `المشهد ${nextNum}`,
+      title: `عنوان المشهد ${nextNum}`,
+      mainExpression: "",
+      secondaryExpression: "",
+      accentPart: "",
       badgeText: "",
-      narration: "نطرح اثنين من الطرفين فنحصل على النتيجة.",
-      durationSec: 3.6,
+      narration: "",
+      durationSec: 4,
     };
     const nextLength = project.slides.length + 1;
     applySlidesWithHistory((prevSlides) => [...prevSlides, newSlide], false);
@@ -2015,7 +2419,7 @@ export default function App() {
   };
 
   const handleDeleteSlide = (idx: number) => {
-    if (project.slides.length <= 2) return;
+    if (project.slides.length <= 1) return;
     const remainingCount = project.slides.length - 1;
     applySlidesWithHistory((prevSlides) => prevSlides.filter((_, i) => i !== idx), false);
     setActiveSlideIndex(Math.max(0, Math.min(idx, remainingCount - 1)));
@@ -2127,6 +2531,129 @@ export default function App() {
     } finally {
       setIsExporting(false);
     }
+  };
+
+  const handlePrepareMissingTtsAndExport = async () => {
+    if (isExporting || isPreparingMissingTtsAndExport || ttsLoadingIdx !== null) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsPreparingMissingTtsAndExport(true);
+    if (window.innerWidth < 1024) {
+      setActiveScreen("export");
+    }
+
+    let projectToExport = project;
+    try {
+      const missingCount = project.slides.filter((s) => s.narration.trim() && !s.audioBase64).length;
+      if (missingCount > 0 && project.brand.audioSettings?.includeTts !== false) {
+        const ttsRes = await synthesizeTtsForSlidesBatch(
+          project.slides,
+          project.brand.voiceName,
+          project.brand.audioSettings
+        );
+        if (ttsRes.errorMessage && ttsRes.generatedCount === 0) {
+          throw new Error(ttsRes.errorMessage);
+        }
+        projectToExport = { ...project, slides: ttsRes.slides };
+        setProject(projectToExport);
+        saveProjectToDb(projectToExport).catch(() => {});
+      }
+
+      setIsExporting(true);
+      setExportProgress(0);
+      setExportStatus("تحضير لوحة التصيير...");
+      const result = await exportProjectVideo(projectToExport, (pct, msg) => {
+        setExportProgress(pct);
+        setExportStatus(msg);
+      });
+      if (exportedUrl) URL.revokeObjectURL(exportedUrl);
+      const url = URL.createObjectURL(result.blob);
+      const safeName = (projectToExport.title || "math-short").replace(/[^\w\u0600-\u06FF-]+/g, "_").slice(0, 40);
+      const filename = `${safeName}.${result.extension}`;
+      setExportedUrl(url);
+      setExportedFilename(filename);
+
+      const mode = await saveOrDownloadBlob(
+        result.blob,
+        filename,
+        projectToExport.title || "فيديو رياضيات"
+      );
+      setNoticeMsg(
+        mode === "native"
+          ? "تم توليد الأصوات الناقصة وتجهيز الفيديو — اختر حفظ في الملفات أو المشاركة."
+          : "تم توليد الأصوات الناقصة وتصدير الفيديو بنجاح."
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر توليد الصوت وتصدير الفيديو.");
+    } finally {
+      setIsPreparingMissingTtsAndExport(false);
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportCarousel = async () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsExporting(true);
+    setExportProgress(0);
+    setExportStatus("تصيير صور الشرائح PNG...");
+    try {
+      const res = await exportProjectCarouselImages(project, (pct, msg) => {
+        setExportProgress(pct);
+        setExportStatus(msg);
+      });
+      setCarouselResult(res);
+      setShowCarouselModal(true);
+      setNoticeMsg(`تم تجهيز ${res.images.length} صورة PNG عالية الدقة جاهزة للمنشورات.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "فشل تصدير سلسلة الصور.");
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleImportScriptInstant = () => {
+    const raw = scriptImportText.trim();
+    if (!raw) {
+      setErrorMsg("ألصق نص الشرح أو المسألة أولاً.");
+      return;
+    }
+    const parsed = parseScriptTextToSlides({
+      rawText: raw,
+      titleHint: scriptImportTitle.trim() || undefined,
+      startFromZero,
+      baseTheme: project.slides[0]?.theme || "light",
+    });
+    if (parsed.slides.length === 0) {
+      setErrorMsg("لم يتم العثور على فقرات صالحة لتحويلها إلى مشاهد.");
+      return;
+    }
+    const nextProj = applyImportedSlidesToProject(project, parsed);
+    setProject(nextProj);
+    resetHistory();
+    setActiveSlideIndex(0);
+    setThumbSlideIndex(0);
+    setThumbPreviewUrl(null);
+    setExportedUrl(null);
+    setShowScriptImportModal(false);
+    setActiveScreen("editor");
+    setNoticeMsg(`تم تقسيم النص فوراً إلى ${nextProj.slides.length} مشاهد بدون استهلاك حصة ذكاء.`);
+  };
+
+  const handleImportScriptWithAi = async () => {
+    const raw = scriptImportText.trim();
+    if (!raw) {
+      setErrorMsg("ألصق نص الشرح أو المسألة أولاً.");
+      return;
+    }
+    const { topic, approvedPlan, suggestedSlideCount } = buildScriptAiApprovedPlan({
+      rawText: raw,
+      titleHint: scriptImportTitle.trim() || undefined,
+      startFromZero,
+    });
+    setTopicInput(topic);
+    setShowScriptImportModal(false);
+    await handleGenerateLesson(topic, formatStyle, approvedPlan, suggestedSlideCount, mathDomain);
   };
 
   const handleExportPdf = async () => {
@@ -2447,6 +2974,87 @@ export default function App() {
     }
   };
 
+  const handleExportPlayableQuiz = async () => {
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const { html, filename } = exportPlayableQuizHtml(project);
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      await saveOrDownloadBlob(blob, filename, `${project.title || "اختبار تفاعلي"} HTML5`);
+      setNoticeMsg("تم تصدير الاختبار التفاعلي HTML5 بنجاح (يعمل مباشرة على أي متصفح وهاتف بدون إنترنت).");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر تصدير الاختبار التفاعلي.");
+    }
+  };
+
+  const handleOpenShortsRepurposer = () => {
+    const shorts = repurposeProjectToShorts(project);
+    setRepurposedShorts(shorts);
+    setShowShortsModal(true);
+  };
+
+  const handleGenerateAbHooks = async () => {
+    setErrorMsg(null);
+    setIsLoadingAbHooks(true);
+    setShowAbHooksModal(true);
+    try {
+      const s0 = project.slides[0];
+      const payload = {
+        title: project.title,
+        topic: topicInput.trim() || project.title,
+        mainExpression: s0?.mainExpression || "",
+        narration: s0?.narration || "",
+      };
+      let hooks: AbHookVariant[] = [];
+      if (isStandaloneClientAiMode()) {
+        hooks = await generateAbHooksDirect(payload);
+      } else {
+        const res = await fetch("/api/generate-hooks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json().catch(() => ({}))) as { hooks?: AbHookVariant[]; error?: string };
+        if (!res.ok) throw new Error(data.error || "تعذّر توليد خطافات A/B.");
+        hooks = Array.isArray(data.hooks) ? data.hooks : [];
+      }
+      if (hooks.length > 0) {
+        setProject((prev) => ({ ...prev, abHooks: hooks }));
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر توليد خطافات A/B.");
+    } finally {
+      setIsLoadingAbHooks(false);
+      void refreshQuotaStatus();
+    }
+  };
+
+  const handleApplyAbHook = (hook: AbHookVariant) => {
+    applySlidesWithHistory(
+      (prevSlides) =>
+        prevSlides.map((s, i) =>
+          i === 0
+            ? {
+                ...s,
+                title: hook.title || s.title,
+                kicker: hook.kicker || s.kicker,
+                mainExpression: hook.mainExpression || s.mainExpression,
+                badgeText: hook.badgeText || s.badgeText,
+                narration: hook.narration || s.narration,
+                audioBase64: undefined,
+                audioMimeType: undefined,
+                audioSource: undefined,
+                audioDurationSec: undefined,
+              }
+            : s
+        ),
+      false
+    );
+    setActiveSlideIndex(0);
+    setShowAbHooksModal(false);
+    setNoticeMsg(`تم تطبيق الخطاف «${hook.styleLabel}» على المشهد الافتتاحي.`);
+  };
+
   const handleDownloadSrt = async () => {
     setErrorMsg(null);
     try {
@@ -2458,6 +3066,75 @@ export default function App() {
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "تعذّر حفظ ملف الترجمة.");
+    }
+  };
+
+  const handleGenerateYoutubeGrowth = async () => {
+    if (isGeneratingGrowth) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setIsGeneratingGrowth(true);
+    try {
+      const slideDigest = project.slides.map((s, idx) => ({
+        index: idx,
+        title: s.title,
+        mainExpression: s.mainExpression,
+        narration: s.narration,
+      }));
+      let pack: YoutubeGrowthPack | null = null;
+      if (isStandaloneClientAiMode()) {
+        pack = await generateYoutubeGrowthDirect({
+          title: project.title,
+          description: project.description,
+          hashtags: project.hashtags,
+          slides: slideDigest,
+        });
+      } else {
+        const res = await fetch("/api/youtube-growth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: project.title,
+            description: project.description,
+            hashtags: project.hashtags,
+            slides: slideDigest,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          pack?: YoutubeGrowthPack;
+          error?: string;
+        };
+        if (!res.ok) throw new Error(data.error || "تعذّر توليد باقة نمو يوتيوب.");
+        if (data.pack) pack = data.pack;
+      }
+      if (pack) {
+        handleUpdateVisualStyle({ youtubeGrowth: pack });
+        setNoticeMsg("تم توليد باقة نمو يوتيوب (3 عناوين A/B + وسوم SEO + استفتاء + ترجمة إنجليزية).");
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر توليد باقة نمو يوتيوب.");
+    } finally {
+      setIsGeneratingGrowth(false);
+      void refreshQuotaStatus();
+    }
+  };
+
+  const handleDownloadEnglishSrt = async () => {
+    const segments = project.brand.visualStyle?.youtubeGrowth?.englishSegments;
+    if (!segments || segments.length === 0) {
+      setErrorMsg("اضغط أولاً على «توليد باقة نمو يوتيوب» لتجهيز الترجمة الإنجليزية.");
+      return;
+    }
+    setErrorMsg(null);
+    try {
+      const ok = await downloadProjectEnglishSrt(project, segments);
+      if (ok) {
+        setNoticeMsg("تم تحميل ملف الترجمة الإنجليزية المتزامن (_en.srt).");
+      } else {
+        setErrorMsg("لا توجد نصوص كافية لتصدير الترجمة الإنجليزية.");
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "تعذّر حفظ ملف الترجمة الإنجليزية.");
     }
   };
 
@@ -2686,6 +3363,38 @@ export default function App() {
                     </div>
                   </button>
 
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsExportMenuOpen(false);
+                      void handleExportCarousel();
+                    }}
+                    className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                  >
+                    <Images className="w-4 h-4 text-violet-600 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">سلسلة صور PNG (Carousel)</div>
+                      <div className="text-[11px] text-slate-500 truncate">صور منفصلة لإنستغرام وفيسبوك</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsExportMenuOpen(false);
+                      void handleExportPlayableQuiz();
+                    }}
+                    className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-900 transition-colors text-right"
+                  >
+                    <Sparkles className="w-4 h-4 text-[#0284C7] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">اختبار ويب تفاعلي (HTML5)</div>
+                      <div className="text-[11px] text-slate-500 truncate">صفحة تفاعلية للطلاب للحل والمشاركة</div>
+                    </div>
+                  </button>
+
                   <div className="my-0.5 border-t border-slate-100" />
 
                   <button
@@ -2776,6 +3485,10 @@ export default function App() {
         }}
         onDeleteSaved={handleDeleteSavedProject}
         onSaveCurrent={handleSaveToLibrary}
+        onStartNewBlank={() => {
+          handleStartNewBlankVideo("generate");
+          setIsSidebarOpen(false);
+        }}
         onUpdateBrand={handleUpdateBrand}
         requestedSection={sidebarRequestedSection}
         sectionNonce={sidebarSectionNonce}
@@ -2817,13 +3530,26 @@ export default function App() {
             <span aria-hidden="true">·</span>
             <span className="font-mono-num shrink-0">{project.slides.length} مشاهد</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsSidebarOpen(true)}
-            className="text-xs font-semibold text-[#0284C7] hover:underline whitespace-nowrap shrink-0"
-          >
-            القوالب ({EXTRA_PRESETS.length}) وإعدادات القناة
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                handleStartNewBlankVideo(activeScreen === "editor" ? "editor" : "generate")
+              }
+              disabled={isGeneratingLesson}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50 flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#DC2626]" />
+              <span>فيديو جديد من الصفر</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(true)}
+              className="text-xs font-semibold text-[#0284C7] hover:underline whitespace-nowrap shrink-0"
+            >
+              المكتبة وإعدادات القناة
+            </button>
+          </div>
         </div>
 
         {errorMsg && (
@@ -2873,12 +3599,24 @@ export default function App() {
                   </p>
                 </div>
 
-                {/* Mode Switcher: Quick Generate vs Discuss & Plan */}
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
+                {/* Mode Switcher: Viral Idea Studio vs Quick Generate vs Discuss & Plan */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setGenerateTab("ideas")}
+                    className={`min-h-[42px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                      generateTab === "ideas"
+                        ? "bg-white text-[#0F172A] shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Lightbulb className="w-3.5 h-3.5 text-amber-600" />
+                    <span>مولد الأفكار الخرافية</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setGenerateTab("quick")}
-                    className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    className={`min-h-[42px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                       generateTab === "quick"
                         ? "bg-white text-[#0F172A] shadow-sm"
                         : "text-slate-600 hover:text-slate-900"
@@ -2890,14 +3628,14 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setGenerateTab("discuss")}
-                    className={`min-h-[40px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    className={`min-h-[42px] px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                       generateTab === "discuss"
                         ? "bg-white text-[#0F172A] shadow-sm"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
                     <MessageSquare className="w-3.5 h-3.5 text-[#0284C7]" />
-                    <span>محادثة مفتوحة ونقاش مع الذكاء</span>
+                    <span>محادثة مفتوحة ونقاش</span>
                   </button>
                 </div>
 
@@ -2945,8 +3683,43 @@ export default function App() {
                   </div>
                 </div>
 
+                {generateTab === "ideas" && (
+                  <IdeaStudioPanel
+                    mathDomain={mathDomain}
+                    gradeLevel={gradeLevel}
+                    aspectRatio={activeAspectRatio}
+                    startFromZero={startFromZero}
+                    onChangeStartFromZero={setStartFromZero}
+                    isGeneratingLesson={isGeneratingLesson}
+                    onProduceIdea={(card) => {
+                      void handleProduceFromViralIdea(card);
+                    }}
+                    onDiscussIdea={handleDiscussFromViralIdea}
+                    onQuotaRefresh={() => {
+                      void refreshQuotaStatus();
+                    }}
+                  />
+                )}
+
                 {generateTab === "discuss" && (
                   <div className="flex flex-col gap-3">
+                    <label className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/70 cursor-pointer">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={startFromZero}
+                          onChange={(e) => setStartFromZero(e.target.checked)}
+                          className="accent-emerald-700 w-4 h-4 shrink-0"
+                        />
+                        <span className="text-xs font-bold text-emerald-950">
+                          ابدأ الشرح من الصفر (تأسيس القاعدة والرموز أولاً للمبتدئين)
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-semibold text-emerald-800 shrink-0">
+                        {startFromZero ? "مفعّل" : "مختصر"}
+                      </span>
+                    </label>
+
                     {/* Starter Prompt Ideas */}
                     {planMessages.length === 0 && (
                       <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col gap-2.5">
@@ -3125,27 +3898,108 @@ export default function App() {
                               {activeProposedPlan.title}
                             </h3>
                           </div>
-                          <button
-                            type="button"
-                            disabled={isGeneratingLesson}
-                            onClick={() => handleApproveAndGeneratePlan(activeProposedPlan)}
-                            className="min-h-[44px] sm:min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-bold hover:bg-red-700 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>
-                              {isGeneratingLesson
-                                ? "جارٍ إنتاج الفيديو من الخطة..."
-                                : "نفّذ الخطة واصنع الفيديو الآن"}
-                            </span>
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isAuditingPlan || isPlanningChat || isGeneratingLesson}
+                              onClick={handleAuditProposedPlan}
+                              className="min-h-[44px] sm:min-h-[40px] px-3 rounded-xl border border-emerald-300 bg-white text-emerald-900 text-xs font-bold hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                              <span>{isAuditingPlan ? "جارٍ تدقيق الخطة..." : "تدقيق وتعميق الخطة"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isGeneratingLesson || isAuditingPlan}
+                              onClick={() => handleApproveAndGeneratePlan(activeProposedPlan)}
+                              className="min-h-[44px] sm:min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-bold hover:bg-red-700 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>
+                                {isGeneratingLesson
+                                  ? "جارٍ إنتاج الفيديو من الخطة..."
+                                  : "نفّذ الخطة واصنع الفيديو الآن"}
+                              </span>
+                            </button>
+                          </div>
                         </div>
+
+                        {activeProposedPlan.audit && (
+                          <div className="rounded-xl border border-sky-200 bg-white/95 px-3 py-2.5 flex flex-col gap-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-slate-900 flex items-center gap-1.5">
+                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span>تقرير مدقّق الخطة الذكي</span>
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                                <span
+                                  className={`px-2 py-0.5 rounded-md border ${
+                                    activeProposedPlan.audit.mathAccuracyOk
+                                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                      : "bg-amber-50 border-amber-200 text-amber-800"
+                                  }`}
+                                >
+                                  {activeProposedPlan.audit.mathAccuracyOk ? "✓ دقة الرياضيات" : "! بحاجة لمراجعة"}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md border ${
+                                    activeProposedPlan.audit.startsFromZeroOk
+                                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                      : "bg-amber-50 border-amber-200 text-amber-800"
+                                  }`}
+                                >
+                                  {activeProposedPlan.audit.startsFromZeroOk ? "✓ يبدأ من الصفر" : "! أضف تمهيداً"}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md border ${
+                                    activeProposedPlan.audit.hasWorkedExamplesOk
+                                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                      : "bg-amber-50 border-amber-200 text-amber-800"
+                                  }`}
+                                >
+                                  ✓ أمثلة محلولة ({activeProposedPlan.audit.examplesCount})
+                                </span>
+                              </div>
+                            </div>
+                            <p className="text-[11px] text-slate-700 leading-relaxed">
+                              {activeProposedPlan.audit.summaryVerdict}
+                            </p>
+                            {activeProposedPlan.audit.correctionsMade.length > 0 && (
+                              <div className="text-[11px] text-sky-900 bg-sky-50/80 border border-sky-100 rounded-lg px-2.5 py-1.5 flex flex-col gap-0.5">
+                                <span className="font-bold">تصحيحات نفّذها المدقّق تلقائياً:</span>
+                                {activeProposedPlan.audit.correctionsMade.map((c, cIdx) => (
+                                  <span key={cIdx}>• {c}</span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {activeProposedPlan.ruleSummary && (
                           <div className="rounded-xl bg-white border border-emerald-200 px-3 py-2 text-xs text-slate-800 leading-relaxed">
-                            <span className="font-bold text-emerald-800">القاعدة التي سنشرحها أولاً: </span>
+                            <span className="font-bold text-emerald-800">القاعدة التي سنشرحها أولاً من الصفر: </span>
                             {activeProposedPlan.ruleSummary}
                           </div>
                         )}
+
+                        {Array.isArray(activeProposedPlan.workedExamples) &&
+                          activeProposedPlan.workedExamples.length > 0 && (
+                            <div className="rounded-xl bg-white border border-emerald-200 px-3 py-2 text-xs text-slate-800 flex flex-col gap-1">
+                              <span className="font-bold text-emerald-800">
+                                الأمثلة التطبيقية المحقّقة ({activeProposedPlan.workedExamples.length}):
+                              </span>
+                              <div className="flex flex-col gap-1 text-[11px] text-slate-700">
+                                {activeProposedPlan.workedExamples.map((ex, exIdx) => (
+                                  <div key={exIdx} className="flex items-start gap-1.5">
+                                    <span className="font-mono-num font-bold text-emerald-700">
+                                      {exIdx + 1}.
+                                    </span>
+                                    <span dir="auto">{ex}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
 
                         <p className="text-xs text-slate-700 leading-relaxed">
                           {activeProposedPlan.summary}
@@ -3186,17 +4040,42 @@ export default function App() {
 
                 {generateTab === "quick" && (
                 <div className="flex flex-col gap-3">
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-slate-700">موضوع الدرس أو المسألة</label>
+                  {project.title === "فيديو جديد من الصفر" && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs">
+                      <span className="font-medium text-slate-700">
+                        مساحة مشروع فارغ جاهزة — ولّد بالذكاء أو افتح المحرر للبناء يدوياً
+                      </span>
                       <button
                         type="button"
-                        onClick={() => problemImageInputRef.current?.click()}
-                        className="min-h-[44px] sm:min-h-[34px] flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                        onClick={() => setActiveScreen("editor")}
+                        className="font-bold text-[#0284C7] hover:underline whitespace-nowrap"
                       >
-                        <Camera className="w-3.5 h-3.5 text-[#0284C7]" />
-                        <span>{problemImage ? "تغيير صورة المسألة" : "حل من صورة مسألة"}</span>
+                        افتح المحرّر اليدوي ←
                       </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-slate-700">موضوع الدرس أو المسألة</label>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowScriptImportModal(true)}
+                          className="min-h-[44px] sm:min-h-[34px] flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-violet-600" />
+                          <span>استيراد نص جاهز</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => problemImageInputRef.current?.click()}
+                          className="min-h-[44px] sm:min-h-[34px] flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                        >
+                          <Camera className="w-3.5 h-3.5 text-[#0284C7]" />
+                          <span>{problemImage ? "تغيير صورة المسألة" : "حل من صورة مسألة"}</span>
+                        </button>
+                      </div>
                     </div>
                     <textarea
                       rows={2}
@@ -3257,7 +4136,7 @@ export default function App() {
 
                   <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-semibold text-slate-600">مقاس وأبعاد الفيديو</label>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {ASPECT_RATIO_OPTIONS.map((opt) => {
                         const selected = activeAspectRatio === opt.value;
                         return (
@@ -3490,6 +4369,49 @@ export default function App() {
                     </div>
                   )}
 
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-start sm:items-center gap-2.5 cursor-pointer flex-1 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={startFromZero}
+                        onChange={(e) => setStartFromZero(e.target.checked)}
+                        className="accent-emerald-700 w-4 h-4 mt-0.5 sm:mt-0 shrink-0"
+                      />
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-xs font-bold text-emerald-950">
+                          ابدأ الشرح من الصفر (تأسيس كامل قبل أي مثال)
+                        </span>
+                        <span className="text-[11px] text-emerald-800/90 leading-snug">
+                          يعرّف الرموز والقاعدة الأساسية والحدس أولاً دون افتراض معرفة مسبقة
+                        </span>
+                      </div>
+                    </label>
+                    <div className="flex items-center gap-1 p-1 rounded-lg bg-white border border-emerald-200 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setProductionMode("single")}
+                        className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          productionMode === "single"
+                            ? "bg-[#0F172A] text-white"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        فيديو واحد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProductionMode("series")}
+                        className={`min-h-[32px] px-2.5 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          productionMode === "series"
+                            ? "bg-[#0F172A] text-white"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        سلسلة حلقات
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 pt-1">
                     <label className="flex items-center gap-2 min-h-[36px] cursor-pointer">
                       <input
@@ -3521,23 +4443,52 @@ export default function App() {
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-2 min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => handleGenerateLesson()}
-                      disabled={isGeneratingLesson}
-                      className="flex-1 min-w-0 min-h-[48px] flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#DC2626] text-white text-sm font-bold hover:bg-red-700 disabled:opacity-50 transition-colors whitespace-nowrap"
-                    >
-                      <Sparkles className="w-4 h-4 shrink-0" />
-                      <span className="truncate">
-                        {isGeneratingLesson && !seriesProgress
-                          ? slideCountMode === "auto"
-                            ? "جارٍ شرح المفهوم وبناء كل المشاهد..."
-                            : "جارٍ بناء الدرس..."
-                          : "توليد المشاهد الآن"}
-                      </span>
-                    </button>
+                    {productionMode === "single" ? (
+                      <button
+                        type="button"
+                        onClick={() => handleGenerateLesson()}
+                        disabled={isGeneratingLesson}
+                        className="flex-1 min-w-0 min-h-[48px] flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#DC2626] text-white text-sm font-bold hover:bg-red-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+                      >
+                        <Sparkles className="w-4 h-4 shrink-0" />
+                        <span className="truncate">
+                          {isGeneratingLesson && !seriesProgress
+                            ? slideCountMode === "auto"
+                              ? "جارٍ بناء الفيديو الواحد من الصفر..."
+                              : "جارٍ بناء الفيديو..."
+                            : "توليد فيديو واحد الآن"}
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="flex-1 flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-1.5 min-w-0">
+                        <select
+                          value={seriesCount}
+                          onChange={(e) => setSeriesCount(Number(e.target.value))}
+                          disabled={isGeneratingLesson}
+                          aria-label="عدد حلقات السلسلة"
+                          className="min-h-[44px] px-3 text-xs font-bold rounded-lg bg-white border border-slate-200 font-mono-num min-w-0"
+                        >
+                          <option value={2}>حلقتان (2 فيديوهات)</option>
+                          <option value={3}>3 حلقات</option>
+                          <option value={4}>4 حلقات</option>
+                          <option value={5}>5 حلقات</option>
+                          <option value={6}>6 حلقات</option>
+                          <option value={8}>8 حلقات</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={handleGenerateSeries}
+                          disabled={isGeneratingLesson}
+                          className="flex-1 min-h-[44px] px-4 rounded-lg bg-[#0F172A] text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                        >
+                          {seriesProgress
+                            ? `جارٍ توليد الحلقة ${seriesProgress.current} من ${seriesProgress.total}...`
+                            : `توليد سلسلة من ${seriesCount} حلقات`}
+                        </button>
+                      </div>
+                    )}
 
-                    {isGeneratingLesson && !seriesProgress && (
+                    {isGeneratingLesson && (
                       <button
                         type="button"
                         onClick={handleCancelLessonGeneration}
@@ -3547,33 +4498,6 @@ export default function App() {
                         <span>إلغاء</span>
                       </button>
                     )}
-
-                    <div className="flex items-center justify-between sm:justify-start gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1 shrink-0 max-w-full">
-                      <select
-                        value={seriesCount}
-                        onChange={(e) => setSeriesCount(Number(e.target.value))}
-                        disabled={isGeneratingLesson}
-                        aria-label="عدد حلقات السلسلة"
-                        className="min-h-[44px] sm:min-h-[38px] px-2.5 text-xs font-bold rounded-lg bg-white border border-slate-200 font-mono-num min-w-0"
-                      >
-                        <option value={2}>حلقتان</option>
-                        <option value={3}>3 حلقات</option>
-                        <option value={4}>4 حلقات</option>
-                        <option value={5}>5 حلقات</option>
-                        <option value={6}>6 حلقات</option>
-                        <option value={8}>8 حلقات</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={handleGenerateSeries}
-                        disabled={isGeneratingLesson}
-                        className="min-h-[44px] sm:min-h-[38px] px-3.5 rounded-lg bg-[#0F172A] text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
-                      >
-                        {seriesProgress
-                          ? `حلقة ${seriesProgress.current}/${seriesProgress.total}...`
-                          : "توليد سلسلة"}
-                      </button>
-                    </div>
                   </div>
 
                   {isGeneratingLesson && generationProgress && (
@@ -3596,56 +4520,106 @@ export default function App() {
                 </div>
                 )}
 
-                <div className="border-t border-slate-100 pt-4 flex flex-col gap-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-500">
-                      أفكار جاهزة بضغطة واحدة
-                      {mathDomain !== "auto" ? ` (${getMathDomainSpec(mathDomain).badge})` : ""}:
-                    </span>
-                    {mathDomain !== "auto" && (
+                {generateTab === "quick" && (
+                  <div className="border-t border-slate-100 pt-3 flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => setMathDomain("auto")}
-                        className="text-[11px] font-semibold text-[#0284C7] hover:underline"
+                        onClick={() => setShowPresetTopics((v) => !v)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
                       >
-                        عرض كل الأقسام
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform ${showPresetTopics ? "rotate-180" : ""}`}
+                        />
+                        <span>
+                          أمثلة سريعة للاستلهام (اختياري ·{" "}
+                          {(mathDomain === "auto"
+                            ? PRESET_TOPICS
+                            : PRESET_TOPICS.filter((p) => p.domain === mathDomain || p.domain === "auto")
+                          ).length}
+                          )
+                        </span>
                       </button>
+                      {showPresetTopics && mathDomain !== "auto" && (
+                        <button
+                          type="button"
+                          onClick={() => setMathDomain("auto")}
+                          className="text-[11px] font-semibold text-[#0284C7] hover:underline"
+                        >
+                          عرض كل الأقسام
+                        </button>
+                      )}
+                    </div>
+                    {showPresetTopics && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {(mathDomain === "auto"
+                          ? PRESET_TOPICS
+                          : PRESET_TOPICS.filter((p) => p.domain === mathDomain || p.domain === "auto")
+                        ).map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setTopicInput(preset.prompt);
+                              setFormatStyle(preset.format);
+                              setMathDomain(preset.domain);
+                              setProductionMode("single");
+                              handleGenerateLesson(
+                                preset.prompt,
+                                preset.format,
+                                undefined,
+                                undefined,
+                                preset.domain
+                              );
+                            }}
+                            disabled={isGeneratingLesson}
+                            className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-right text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors truncate"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {(mathDomain === "auto"
-                      ? PRESET_TOPICS
-                      : PRESET_TOPICS.filter((p) => p.domain === mathDomain || p.domain === "auto")
-                    ).map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          setTopicInput(preset.prompt);
-                          setFormatStyle(preset.format);
-                          setMathDomain(preset.domain);
-                          handleGenerateLesson(
-                            preset.prompt,
-                            preset.format,
-                            undefined,
-                            undefined,
-                            preset.domain
-                          );
-                        }}
-                        disabled={isGeneratingLesson}
-                        className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-right text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors truncate"
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                )}
               </section>
             )}
 
             {/* SCREEN 2: SLIDE EDITOR */}
             {activeScreen === "editor" && (
               <div className="flex flex-col gap-3">
+                {/* Compact Multi-Platform Growth Actions Toolbar */}
+                <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">أدوات الانتشار والغلاف:</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowThumbStudio(true)}
+                      className="min-h-[36px] px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5 text-amber-600" />
+                      <span>استوديو الغلاف</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerateAbHooks()}
+                      disabled={isLoadingAbHooks}
+                      className="min-h-[36px] px-3 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-800 flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#DC2626]" />
+                      <span>{isLoadingAbHooks ? "توليد خطافات..." : "3 خطافات A/B"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenShortsRepurposer}
+                      className="min-h-[36px] px-3 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-semibold text-sky-900 flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Film className="w-3.5 h-3.5 text-[#0284C7]" />
+                      <span>تقطيع لـ Shorts (9:16)</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="lg:hidden flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-1.5">
                     <button
@@ -3726,6 +4700,8 @@ export default function App() {
                   onBalancePacing={handleBalancePacing}
                   onExtendLesson={handleExtendLesson}
                   isExtendingLesson={isExtendingLesson}
+                  onVerifyLesson={handleVerifyCurrentLesson}
+                  isVerifyingLesson={isVerifyingLesson}
                   questionAnalysis={project.questionAnalysis}
                 />
               </div>
@@ -3740,7 +4716,9 @@ export default function App() {
                       ? "max-w-[820px]"
                       : activeAspectRatio === "1:1"
                         ? "max-w-[520px]"
-                        : "max-w-[440px]"
+                        : activeAspectRatio === "4:5"
+                          ? "max-w-[460px]"
+                          : "max-w-[440px]"
                   }`}
                 >
                   <StagePreview
@@ -3766,6 +4744,7 @@ export default function App() {
                     seekSignal={seekSignal}
                     onDragLogo={handleDragLogo}
                     onUpdateBrand={handleUpdateBrand}
+                    onUpdateSlide={handleUpdateSlide}
                   />
                 </div>
               </div>
@@ -3777,13 +4756,14 @@ export default function App() {
                 <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-base font-display font-bold text-slate-900">
-                      مقاس وجودة تصدير الفيديو
+                      مقاس ودقة وسلاسة تصدير الفيديو
                     </h2>
                     <span className="text-xs font-mono-num text-slate-500">
-                      {ASPECT_RATIO_OPTIONS.find((o) => o.value === activeAspectRatio)?.desc} · {activeExportQuality}
+                      {ASPECT_RATIO_OPTIONS.find((o) => o.value === activeAspectRatio)?.desc} ·{" "}
+                      {activeExportResolution.toUpperCase()} · {activeExportFps}fps
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {ASPECT_RATIO_OPTIONS.map((opt) => {
                       const selected = activeAspectRatio === opt.value;
                       return (
@@ -3809,14 +4789,14 @@ export default function App() {
                       );
                     })}
                   </div>
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    {EXPORT_QUALITY_OPTIONS.map((q) => {
-                      const selected = activeExportQuality === q.value;
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                    {EXPORT_RESOLUTION_OPTIONS.map((q) => {
+                      const selected = activeExportResolution === q.value;
                       return (
                         <button
                           key={q.value}
                           type="button"
-                          onClick={() => handleChangeExportQuality(q.value)}
+                          onClick={() => handleChangeExportResolution(q.value)}
                           className={`min-h-[46px] px-3 py-2 rounded-xl border text-right transition-colors flex flex-col justify-center gap-0.5 ${
                             selected
                               ? "bg-[#0284C7] text-white border-[#0284C7]"
@@ -3826,6 +4806,33 @@ export default function App() {
                           <span className="text-xs font-bold">{q.label}</span>
                           <span className={`text-[10px] ${selected ? "text-sky-100" : "text-slate-500"}`}>
                             {q.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
+                    {(
+                      [
+                        { fps: 30 as ExportFps, label: "30 إطار/ث (قياسي)", desc: "حجم أصغر وتصدير أسرع" },
+                        { fps: 60 as ExportFps, label: "60 إطار/ث (سلاسة فائقة)", desc: "مثالي لحركة الرسوم والمنحنيات" },
+                      ]
+                    ).map((opt) => {
+                      const selected = activeExportFps === opt.fps;
+                      return (
+                        <button
+                          key={opt.fps}
+                          type="button"
+                          onClick={() => handleChangeExportFps(opt.fps)}
+                          className={`min-h-[44px] px-3 py-2 rounded-xl border text-right transition-colors flex flex-col justify-center gap-0.5 ${
+                            selected
+                              ? "bg-emerald-700 text-white border-emerald-700"
+                              : "bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100"
+                          }`}
+                        >
+                          <span className="text-xs font-bold">{opt.label}</span>
+                          <span className={`text-[10px] ${selected ? "text-emerald-100" : "text-slate-500"}`}>
+                            {opt.desc}
                           </span>
                         </button>
                       );
@@ -3867,6 +4874,26 @@ export default function App() {
                         className="accent-[#0F172A] w-4 h-4"
                       />
                       <span className="font-semibold text-slate-800">دمج المؤثرات الصوتية (SFX)</span>
+                    </label>
+
+                    <label className="min-h-[44px] flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={audioSettings.voicePolish !== false}
+                        onChange={(e) => handleUpdateAudioSettings({ voicePolish: e.target.checked })}
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span className="font-semibold text-slate-800">تنقية الصوت الاحترافية (Voice EQ)</span>
+                    </label>
+
+                    <label className="min-h-[44px] flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={audioSettings.autoTrimSilence !== false}
+                        onChange={(e) => handleUpdateAudioSettings({ autoTrimSilence: e.target.checked })}
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span className="font-semibold text-slate-800">قص الصمت التلقائي ومزامنة الصوت</span>
                     </label>
 
                     <label className="min-h-[44px] flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer">
@@ -3936,6 +4963,25 @@ export default function App() {
                       />
                     </div>
 
+                    {audioSettings.sfxEnabled && (
+                      <div className="sm:col-span-2 flex flex-col gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/50">
+                        <span className="text-[11px] font-semibold text-slate-600 font-mono-num">
+                          مستوى المؤثرات الصوتية (SFX): {Math.round((audioSettings.sfxVolume ?? 1) * 100)}%
+                        </span>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={1.5}
+                          step={0.1}
+                          value={audioSettings.sfxVolume ?? 1}
+                          onChange={(e) =>
+                            handleUpdateAudioSettings({ sfxVolume: Number(e.target.value) })
+                          }
+                          className="w-full accent-[#0F172A]"
+                        />
+                      </div>
+                    )}
+
                     {audioSettings.musicEnabled && !audioSettings.customMusicBase64 && (
                       <div className="sm:col-span-2 flex flex-col gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/50">
                         <label className="text-[11px] font-semibold text-slate-600">
@@ -3954,6 +5000,25 @@ export default function App() {
                             </option>
                           ))}
                         </select>
+                      </div>
+                    )}
+
+                    {audioSettings.customMusicBase64 && (
+                      <div className="sm:col-span-2 flex flex-col gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/50">
+                        <span className="text-[11px] font-semibold text-slate-600 font-mono-num">
+                          نقطة بداية الموسيقى المرفوعة (Trim Offset): {audioSettings.musicStartOffsetSec ?? 0} ث
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={120}
+                          step={1}
+                          value={audioSettings.musicStartOffsetSec ?? 0}
+                          onChange={(e) =>
+                            handleUpdateAudioSettings({ musicStartOffsetSec: Number(e.target.value) })
+                          }
+                          className="w-full accent-[#0F172A]"
+                        />
                       </div>
                     )}
                   </div>
@@ -3994,6 +5059,7 @@ export default function App() {
                             handleUpdateAudioSettings({
                               customMusicBase64: undefined,
                               customMusicName: undefined,
+                              musicStartOffsetSec: 0,
                             })
                           }
                           className="min-h-[36px] flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-red-200 bg-white text-red-600 font-semibold hover:bg-red-50 whitespace-nowrap"
@@ -4073,6 +5139,41 @@ export default function App() {
                       />
                       <span className="font-medium">شريط التقدم</span>
                     </label>
+                    <label className="min-h-[42px] flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={activeVisualStyle.showChapterBumpers !== false}
+                        onChange={(e) =>
+                          handleUpdateVisualStyle({ showChapterBumpers: e.target.checked })
+                        }
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span className="font-medium">فواصل الفصول البصرية</span>
+                    </label>
+                    <label className="min-h-[42px] flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(activeVisualStyle.showPinnedFormula)}
+                        onChange={(e) =>
+                          handleUpdateVisualStyle({ showPinnedFormula: e.target.checked })
+                        }
+                        className="accent-[#0F172A] w-4 h-4"
+                      />
+                      <span className="font-medium">تثبيت القاعدة المرجعية</span>
+                    </label>
+                    {activeAspectRatio === "16:9" && (
+                      <label className="min-h-[42px] flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer col-span-2">
+                        <input
+                          type="checkbox"
+                          checked={activeVisualStyle.youtubeEndScreen !== false}
+                          onChange={(e) =>
+                            handleUpdateVisualStyle({ youtubeEndScreen: e.target.checked })
+                          }
+                          className="accent-[#0F172A] w-4 h-4"
+                        />
+                        <span className="font-medium">إضافة شاشة نهاية يوتيوب (5.5 ث) تلقائياً في 16:9</span>
+                      </label>
+                    )}
                   </div>
 
                   {overlaySettings.showProgressBar && (
@@ -4203,17 +5304,40 @@ export default function App() {
                 </section>
 
                 <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-base font-display font-bold text-slate-900 flex items-center gap-2">
                       <ImagePlus className="w-4 h-4 text-slate-700" />
-                      <span>مولّد الصورة المصغّرة للغلاف (PNG)</span>
+                      <span>أدوات الغلاف والانتشار وتقطيع الريلز</span>
                     </h2>
-                    <span className="text-[11px] text-slate-500">مجاني بدقة كاملة</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowThumbStudio(true)}
+                        className="min-h-[34px] px-3 rounded-lg bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        فتح استوديو الغلاف الاحترافي
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleGenerateAbHooks()}
+                        disabled={isLoadingAbHooks}
+                        className="min-h-[34px] px-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold hover:bg-rose-100 whitespace-nowrap"
+                      >
+                        3 خطافات A/B
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleOpenShortsRepurposer}
+                        className="min-h-[34px] px-3 rounded-lg border border-sky-200 bg-sky-50 text-sky-900 text-xs font-semibold hover:bg-sky-100 whitespace-nowrap"
+                      >
+                        تقطيع لـ Shorts
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                     <div className="flex flex-col gap-1">
-                      <label className="font-semibold text-slate-600">اختر المشهد للغلاف</label>
+                      <label className="font-semibold text-slate-600">اختر المشهد للغلاف السريع</label>
                       <select
                         value={Math.min(thumbSlideIndex, Math.max(0, project.slides.length - 1))}
                         onChange={(e) => setThumbSlideIndex(Number(e.target.value))}
@@ -4246,7 +5370,7 @@ export default function App() {
                       className="min-h-[40px] flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
                     >
                       <ImagePlus className="w-3.5 h-3.5" />
-                      <span>{isGeneratingThumb ? "جارٍ رسم الغلاف..." : "توليد صورة مصغّرة PNG"}</span>
+                      <span>{isGeneratingThumb ? "جارٍ رسم الغلاف..." : "توليد صورة مصغّرة سريعة"}</span>
                     </button>
                     {thumbPreviewUrl && (
                       <button
@@ -4288,21 +5412,96 @@ export default function App() {
                 </section>
 
                 <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
-                  {isExporting ? (
+                  {(() => {
+                    const retentionTips = auditProjectRetention(project);
+                    if (retentionTips.length === 0) return null;
+                    return (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-amber-900">
+                            فحص الاحتفاظ بالمشاهد (إرشادات يوتيوب قبل التصدير)
+                          </span>
+                          <span className="text-[11px] font-medium text-amber-800">
+                            {retentionTips.length} {retentionTips.length === 1 ? "ملاحظة" : "ملاحظات"}
+                          </span>
+                        </div>
+                        <ul className="flex flex-col gap-1.5 text-xs text-amber-950">
+                          {retentionTips.map((tip, idx) => (
+                            <li
+                              key={`${idx}-${tip.slideIndex ?? "all"}`}
+                              className="flex flex-wrap items-center justify-between gap-2 leading-relaxed"
+                            >
+                              <span>• {tip.message}</span>
+                              {typeof tip.slideIndex === "number" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveSlideIndex(tip.slideIndex!);
+                                    setActiveScreen("editor");
+                                  }}
+                                  className="min-h-[36px] px-2.5 py-1 rounded-lg border border-amber-300 bg-white text-[11px] font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+                                >
+                                  انتقل للمشهد {tip.slideIndex + 1}
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })()}
+
+                  {isExporting || isPreparingMissingTtsAndExport ? (
                     <div className="flex flex-col gap-2">
                       <div className="flex items-center justify-between text-xs text-slate-700 font-medium">
-                        <span>{exportStatus}</span>
-                        <span className="font-mono-num">{exportProgress}%</span>
+                        <span>
+                          {isPreparingMissingTtsAndExport && !isExporting && ttsBatchProgress
+                            ? `توليد التعليق الصوتي (${ttsBatchProgress.done}/${ttsBatchProgress.total}) قبل التصدير...`
+                            : exportStatus}
+                        </span>
+                        <span className="font-mono-num">
+                          {isPreparingMissingTtsAndExport && !isExporting && ttsBatchProgress
+                            ? `${Math.round((ttsBatchProgress.done / Math.max(1, ttsBatchProgress.total)) * 100)}%`
+                            : `${exportProgress}%`}
+                        </span>
                       </div>
                       <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
                         <div
                           className="h-full bg-[#DC2626] transition-all duration-150"
-                          style={{ width: `${exportProgress}%` }}
+                          style={{
+                            width: `${
+                              isPreparingMissingTtsAndExport && !isExporting && ttsBatchProgress
+                                ? Math.round((ttsBatchProgress.done / Math.max(1, ttsBatchProgress.total)) * 100)
+                                : exportProgress
+                            }%`,
+                          }}
                         />
                       </div>
                     </div>
                   ) : (
                     <div className="flex flex-col gap-2.5">
+                      {(() => {
+                        const missingTtsCount = project.slides.filter(
+                          (s) => s.narration.trim() && !s.audioBase64
+                        ).length;
+                        if (missingTtsCount === 0 || audioSettings.includeTts === false) return null;
+                        return (
+                          <div className="rounded-xl border border-sky-200 bg-sky-50/75 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-sky-950">
+                              يوجد {missingTtsCount}{" "}
+                              {missingTtsCount === 1 ? "مشهد" : "مشاهد"} بنص مكتوب بدون تعليق صوتي
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handlePrepareMissingTtsAndExport()}
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0284C7] text-white text-xs font-bold hover:bg-sky-700 transition-colors whitespace-nowrap"
+                            >
+                              توليد الأصوات الناقصة + تصدير الفيديو
+                            </button>
+                          </div>
+                        );
+                      })()}
+
                       <button
                         type="button"
                         onClick={handleExportVideo}
@@ -4311,7 +5510,20 @@ export default function App() {
                         <Download className="w-4 h-4" />
                         <span>تصدير الفيديو بالخيارات المختارة</span>
                       </button>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleExportCarousel()}
+                          className="min-h-[52px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-violet-300 bg-violet-50/60 hover:bg-violet-100/70 text-slate-900 transition-colors text-right"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Images className="w-4 h-4 text-violet-700 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">صور منشورات (Carousel PNG)</div>
+                              <div className="text-[11px] text-violet-900/80 truncate">كل الشرائح PNG لإنستغرام وفيسبوك</div>
+                            </div>
+                          </div>
+                        </button>
                         <button
                           type="button"
                           onClick={handleExportPdf}
@@ -4351,6 +5563,19 @@ export default function App() {
                             </div>
                           </div>
                         </button>
+                        <button
+                          type="button"
+                          onClick={handleExportPlayableQuiz}
+                          className="min-h-[52px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-sky-300 bg-sky-50/70 hover:bg-sky-100/80 text-slate-900 transition-colors text-right"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Sparkles className="w-4 h-4 text-[#0284C7] shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">اختبار ويب (HTML5)</div>
+                              <div className="text-[11px] text-sky-800/80 truncate">صفحة تفاعلية قابلة للعب</div>
+                            </div>
+                          </div>
+                        </button>
                       </div>
                     </div>
                   )}
@@ -4366,35 +5591,218 @@ export default function App() {
                     </a>
                   )}
 
-                  <div className="border-t border-slate-100 pt-3 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-slate-500">أدوات النشر والترجمة:</span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleDownloadSrt}
-                        className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-lg bg-slate-100 text-xs font-semibold text-slate-800 hover:bg-slate-200 whitespace-nowrap"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        <span>ترجمة SRT</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={copyYoutubeMeta}
-                        className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-lg bg-slate-100 text-xs font-semibold text-slate-800 hover:bg-slate-200 whitespace-nowrap"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>نسخ العنوان والوسوم</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCopyPublishingPack}
-                        className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-lg bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>وصف كامل بالفصول (YouTube)</span>
-                      </button>
-                    </div>
-                  </div>
+                  {(() => {
+                    const packs = buildPlatformPublishingPacks(project);
+                    return (
+                      <div className="border-t border-slate-100 pt-3 flex flex-col gap-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg text-xs">
+                            {(
+                              [
+                                { id: "youtube", label: "يوتيوب بالفصول" },
+                                { id: "facebook", label: "فيسبوك + التعليق المثبت" },
+                                { id: "tiktok", label: "تيك توك وريلز" },
+                              ] as const
+                            ).map((tab) => (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setPublishPlatformTab(tab.id)}
+                                className={`px-2.5 py-1 rounded-md font-bold transition-colors whitespace-nowrap ${
+                                  publishPlatformTab === tab.id
+                                    ? "bg-white text-slate-900 shadow-xs"
+                                    : "text-slate-600 hover:text-slate-900"
+                                }`}
+                              >
+                                {tab.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={handleDownloadSrt}
+                              className="min-h-[34px] flex items-center gap-1 px-2.5 rounded-lg bg-slate-100 text-xs font-semibold text-slate-800 hover:bg-slate-200 whitespace-nowrap"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>ترجمة SRT</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleGenerateYoutubeGrowth()}
+                              disabled={isGeneratingGrowth}
+                              className="min-h-[34px] flex items-center gap-1 px-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>
+                                {isGeneratingGrowth
+                                  ? "جارٍ توليد باقة يوتيوب..."
+                                  : activeVisualStyle.youtubeGrowth
+                                    ? "تحديث باقة النمو"
+                                    : "باقة نمو يوتيوب (EN + Tags)"}
+                              </span>
+                            </button>
+                            {activeVisualStyle.youtubeGrowth?.englishSegments?.length ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadEnglishSrt()}
+                                className="min-h-[34px] flex items-center gap-1 px-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>ترجمة EN .srt</span>
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const text =
+                                  publishPlatformTab === "youtube"
+                                    ? packs.youtube
+                                    : publishPlatformTab === "facebook"
+                                      ? packs.facebook
+                                      : packs.tiktokReels;
+                                void copyTextToClipboard(text).then((ok) => {
+                                  if (ok) setNoticeMsg("تم نسخ وصف المنصة المختارة مع الهاشتاغات.");
+                                });
+                              }}
+                              className="min-h-[34px] flex items-center gap-1 px-3 rounded-lg bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>نسخ وصف المنصة</span>
+                            </button>
+                            {publishPlatformTab === "youtube" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void copyTextToClipboard(packs.youtubePinnedComment).then((ok) => {
+                                    if (ok) setNoticeMsg("تم نسخ أول تعليق مثبت ليوتيوب.");
+                                  })
+                                }
+                                className="min-h-[34px] flex items-center gap-1 px-2.5 rounded-lg border border-sky-200 bg-sky-50 text-xs font-semibold text-sky-900 hover:bg-sky-100 whitespace-nowrap"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>نسخ أول تعليق ليوتيوب</span>
+                              </button>
+                            )}
+                            {publishPlatformTab === "facebook" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void copyTextToClipboard(packs.facebookPinnedComment).then((ok) => {
+                                    if (ok) setNoticeMsg("تم نسخ أول تعليق مثبت لفيسبوك.");
+                                  })
+                                }
+                                className="min-h-[34px] flex items-center gap-1 px-2.5 rounded-lg border border-sky-200 bg-sky-50 text-xs font-semibold text-sky-900 hover:bg-sky-100 whitespace-nowrap"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>نسخ التعليق المثبت</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <pre className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 max-h-36 overflow-y-auto font-sans">
+                          {publishPlatformTab === "youtube"
+                            ? `${packs.youtube}\n\n--- أول تعليق مثبت مقترح ليوتيوب ---\n${packs.youtubePinnedComment}`
+                            : publishPlatformTab === "facebook"
+                              ? `${packs.facebook}\n\n--- أول تعليق مثبت ---\n${packs.facebookPinnedComment}`
+                              : packs.tiktokReels}
+                        </pre>
+
+                        {activeVisualStyle.youtubeGrowth && (
+                          <div className="rounded-xl border border-amber-200/80 bg-amber-50/45 p-3 flex flex-col gap-2.5 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-slate-900">
+                                حزمة النمو والـ SEO الجاهزة ليوتيوب
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {activeVisualStyle.youtubeGrowth.tags?.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void copyTextToClipboard(
+                                        activeVisualStyle.youtubeGrowth!.tags.join(", ")
+                                      ).then((ok) => {
+                                        if (ok) setNoticeMsg("تم نسخ جميع وسوم يوتيوب (Tags).");
+                                      })
+                                    }
+                                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+                                  >
+                                    نسخ الوسوم ({activeVisualStyle.youtubeGrowth.tags.length})
+                                  </button>
+                                )}
+                                {activeVisualStyle.youtubeGrowth.communityPoll?.question && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const poll = activeVisualStyle.youtubeGrowth!.communityPoll;
+                                      const pollText = `${poll.question}\n${poll.options.map((o, idx) => `${idx + 1}. ${o}`).join("\n")}`;
+                                      void copyTextToClipboard(pollText).then((ok) => {
+                                        if (ok) setNoticeMsg("تم نسخ استفتاء تبويب المنتدى.");
+                                      });
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+                                  >
+                                    نسخ استفتاء المنتدى
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {activeVisualStyle.youtubeGrowth.variants?.length > 0 && (
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                                {activeVisualStyle.youtubeGrowth.variants.map((v) => (
+                                  <button
+                                    key={v.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setProject((prev) => ({ ...prev, title: v.videoTitle }));
+                                      setNoticeMsg("تم تطبيق عنوان يوتيوب المقترح على المشروع.");
+                                    }}
+                                    className="text-right p-2 rounded-lg border border-slate-200 bg-white hover:border-amber-400 transition-colors flex flex-col gap-0.5"
+                                  >
+                                    <span className="text-[10px] font-bold text-amber-700">
+                                      {v.angleLabel} — اضغط للاعتماد
+                                    </span>
+                                    <span className="text-[11px] font-bold text-slate-900 line-clamp-2">
+                                      {v.videoTitle}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {activeVisualStyle.youtubeGrowth.tags?.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {activeVisualStyle.youtubeGrowth.tags.slice(0, 12).map((tag, i) => (
+                                  <span
+                                    key={`${tag}-${i}`}
+                                    className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-medium text-slate-700"
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            {activeVisualStyle.youtubeGrowth.communityPoll?.question && (
+                              <div className="rounded-lg bg-white border border-slate-200 p-2.5 flex flex-col gap-1">
+                                <span className="text-[11px] font-bold text-slate-900">
+                                  استفتاء مقترح: {activeVisualStyle.youtubeGrowth.communityPoll.question}
+                                </span>
+                                <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-600">
+                                  {activeVisualStyle.youtubeGrowth.communityPoll.options.map((opt, idx) => (
+                                    <span key={idx} className="px-2 py-0.5 rounded bg-slate-100">
+                                      {opt}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </section>
               </div>
             )}
@@ -4426,6 +5834,7 @@ export default function App() {
                 seekSignal={seekSignal}
                 onDragLogo={handleDragLogo}
                 onUpdateBrand={handleUpdateBrand}
+                onUpdateSlide={handleUpdateSlide}
               />
             </div>
           )}
@@ -4490,6 +5899,337 @@ export default function App() {
         onRefresh={() => void refreshQuotaStatus()}
         onResetCooldowns={(resetCounts) => void handleResetQuotaCooldowns(resetCounts)}
       />
+
+      {showThumbStudio && (
+        <ThumbnailStudioModal
+          project={project}
+          initialSlideIndex={activeSlideIndex}
+          onApplyVideoTitle={(nextTitle) => {
+            setProject((prev) => ({ ...prev, title: nextTitle }));
+            setNoticeMsg("تم اعتماد عنوان يوتيوب الجديد للمشروع.");
+          }}
+          onSaveYoutubeGrowthPack={(pack) => {
+            handleUpdateVisualStyle({ youtubeGrowth: pack });
+          }}
+          onClose={() => setShowThumbStudio(false)}
+        />
+      )}
+
+      {showAbHooksModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+          dir="rtl"
+        >
+          <div className="w-full max-w-2xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#DC2626]" />
+                <h3 className="text-sm font-display font-bold text-slate-900">
+                  مولّد خطافات البداية (A/B Hook Variants)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAbHooksModal(false)}
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto flex flex-col gap-3">
+              {isLoadingAbHooks && (
+                <div className="p-6 text-center text-xs font-semibold text-slate-600">
+                  جارٍ ابتكار 3 افتتاحيات احترافية لرفع نسبة النقر والمشاهدة...
+                </div>
+              )}
+              {!isLoadingAbHooks && (project.abHooks || []).length === 0 && (
+                <div className="p-4 text-center text-xs text-slate-500">
+                  اضغط إعادة التوليد لابتكار 3 افتتاحيات مختلفة للمشهد الأول.
+                </div>
+              )}
+              {(project.abHooks || []).map((hk) => (
+                <div
+                  key={hk.id}
+                  className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex flex-col gap-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#DC2626]">{hk.styleLabel}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleApplyAbHook(hk)}
+                      className="min-h-[34px] px-3 rounded-lg bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      تطبيق على المشهد الأول
+                    </button>
+                  </div>
+                  <div className="text-sm font-bold text-slate-900">{hk.title}</div>
+                  <div className="text-xs text-slate-600">
+                    <span dir="ltr" className="font-mono-num font-semibold text-slate-800">{hk.mainExpression}</span>
+                    {hk.badgeText ? ` — ${hk.badgeText}` : ""}
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">{hk.narration}</p>
+                </div>
+              ))}
+            </div>
+            <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => void handleGenerateAbHooks()}
+                disabled={isLoadingAbHooks}
+                className="min-h-[36px] px-3.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              >
+                إعادة توليد 3 خطافات
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAbHooksModal(false)}
+                className="min-h-[36px] px-4 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showShortsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+          dir="rtl"
+        >
+          <div className="w-full max-w-2xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <Film className="w-4 h-4 text-[#0284C7]" />
+                <h3 className="text-sm font-display font-bold text-slate-900">
+                  تحويل الدرس الطويل إلى مقاطع Shorts / Reels (9:16)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShortsModal(false)}
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto flex flex-col gap-2.5">
+              {repurposedShorts.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  هذا الدرس قصير بالفعل ولا يحتاج لتقسيم إضافي.
+                </div>
+              ) : (
+                repurposedShorts.map((shortProj) => (
+                  <div
+                    key={shortProj.id}
+                    className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-slate-900 truncate">{shortProj.title}</div>
+                      <div className="text-[11px] text-slate-500 font-mono-num">
+                        {shortProj.slides.length} مشاهد · 9:16 عمودي
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProject(shortProj);
+                        resetHistory();
+                        setActiveSlideIndex(0);
+                        setExportedUrl(null);
+                        setShowShortsModal(false);
+                        setActiveScreen("editor");
+                        setNoticeMsg(`تم فتح المقطع «${shortProj.title}» جاهزاً للتعديل والتصدير.`);
+                      }}
+                      className="min-h-[36px] px-3 rounded-lg bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      فتح في المحرر
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between gap-2">
+              {repurposedShorts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextSaved = [...repurposedShorts, ...savedProjects.filter((p) => !repurposedShorts.some((r) => r.id === p.id))];
+                    setSavedProjects(nextSaved);
+                    repurposedShorts.forEach((sp) => {
+                      void saveProjectToDb(sp);
+                    });
+                    setShowShortsModal(false);
+                    setNoticeMsg(`تم حفظ ${repurposedShorts.length} مقاطع Shorts عمودية في مكتبة المشاريع.`);
+                  }}
+                  className="min-h-[38px] px-4 rounded-xl bg-[#0284C7] text-white text-xs font-bold hover:bg-sky-700 whitespace-nowrap"
+                >
+                  حفظ جميع المقاطع بالمكتبة ({repurposedShorts.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowShortsModal(false)}
+                className="min-h-[38px] px-4 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700 hover:bg-slate-200 mr-auto"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showCarouselModal && carouselResult && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+          dir="rtl"
+        >
+          <div className="w-full max-w-3xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <Images className="w-4 h-4 text-violet-600" />
+                <h3 className="text-sm font-display font-bold text-slate-900">
+                  سلسلة صور المنشورات ({carouselResult.images.length} شرائح PNG)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCarouselModal(false)}
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {carouselResult.images.map((img) => (
+                <div
+                  key={img.filename}
+                  className="rounded-xl border border-slate-200 bg-slate-50 p-2 flex flex-col gap-2"
+                >
+                  <img
+                    src={img.dataUrl}
+                    alt={img.title}
+                    className="w-full aspect-square object-contain rounded-lg bg-slate-900/5 border border-slate-200"
+                  />
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-800 truncate">
+                      {img.index + 1}. {img.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void saveOrDownloadDataUrl(img.dataUrl, img.filename, `شريحة ${img.index + 1}`)
+                      }
+                      className="min-h-[30px] px-2 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-800 hover:bg-slate-100 shrink-0"
+                    >
+                      حفظ PNG
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  void saveOrDownloadBlob(
+                    carouselResult.zipBlob,
+                    carouselResult.zipFilename,
+                    "حزمة صور المنشورات ZIP"
+                  )
+                }
+                className="min-h-[40px] px-4 rounded-xl bg-violet-700 text-white text-xs font-bold hover:bg-violet-800 flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Download className="w-4 h-4" />
+                <span>تحميل جميع الصور دفعة واحدة (.zip)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCarouselModal(false)}
+                className="min-h-[40px] px-4 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showScriptImportModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+          dir="rtl"
+        >
+          <div className="w-full max-w-2xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-violet-600" />
+                <h3 className="text-sm font-display font-bold text-slate-900">
+                  استيراد نص جاهز وتقسيمه إلى مشاهد
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowScriptImportModal(false)}
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-semibold text-slate-700">عنوان الدرس (اختياري)</label>
+                <input
+                  type="text"
+                  value={scriptImportTitle}
+                  onChange={(e) => setScriptImportTitle(e.target.value)}
+                  placeholder="مثلاً: حل المعادلات من الدرجة الأولى خطوة بخطوة"
+                  className="min-h-[40px] px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-semibold text-slate-700">
+                  ألصق النص أو الخطوات (افصل بين كل مشهد بسطر فارغ أو أرقام 1. 2. 3.)
+                </label>
+                <textarea
+                  rows={8}
+                  value={scriptImportText}
+                  onChange={(e) => setScriptImportText(e.target.value)}
+                  placeholder={`مثال:\nالمقدمة: لماذا نستخدم المعادلات؟\n\nالخطوة 1: التخلص من الجمع\nx + 5 = 12\nنطرح 5 من الطرفين\nx = 7`}
+                  className="px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                />
+              </div>
+            </div>
+            <div className="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleImportScriptInstant}
+                  disabled={isGeneratingLesson}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#0F172A] text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  تقسيم فوري إلى المحرر (مجاني)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleImportScriptWithAi()}
+                  disabled={isGeneratingLesson}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-bold hover:bg-red-700 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>تنسيق وتحريك بالذكاء</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowScriptImportModal(false)}
+                className="min-h-[40px] px-4 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

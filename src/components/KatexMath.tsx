@@ -1,7 +1,12 @@
 import katex from "katex";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { exprToLatex, isPureArabicText, splitMixedArabicAndMath } from "../engine/katexLatex";
 import type { NotationMode } from "../types";
+
+export const SemanticMathContext = createContext<{ semanticColors: boolean; isDarkStage: boolean }>({
+  semanticColors: false,
+  isDarkStage: true,
+});
 
 interface KatexMathProps {
   expr: string;
@@ -10,6 +15,8 @@ interface KatexMathProps {
   crossOutPart?: string;
   accentColor?: string;
   crossActive?: boolean;
+  semanticColors?: boolean;
+  isDarkStage?: boolean;
   displayMode?: boolean;
   fontSizePx?: number;
   maxWidthPx?: number;
@@ -26,8 +33,14 @@ function KatexSpan({
   crossOutPart,
   accentColor = "#E63928",
   crossActive = true,
+  semanticColors,
+  isDarkStage,
   displayMode = true,
 }: Omit<KatexMathProps, "fontSizePx" | "maxWidthPx" | "color" | "className">) {
+  const ctxSem = useContext(SemanticMathContext);
+  const useSemantic = semanticColors ?? ctxSem.semanticColors;
+  const darkStage = isDarkStage ?? ctxSem.isDarkStage;
+
   const html = useMemo(() => {
     const latex = exprToLatex(expr, {
       notationMode,
@@ -35,6 +48,8 @@ function KatexSpan({
       crossOutPart,
       accentColor,
       crossActive,
+      semanticColors: useSemantic,
+      isDarkStage: darkStage,
     });
     try {
       return katex.renderToString(latex, {
@@ -46,7 +61,7 @@ function KatexSpan({
     } catch {
       return "";
     }
-  }, [expr, notationMode, accentPart, crossOutPart, accentColor, crossActive, displayMode]);
+  }, [expr, notationMode, accentPart, crossOutPart, accentColor, crossActive, useSemantic, darkStage, displayMode]);
 
   if (!html) {
     return (

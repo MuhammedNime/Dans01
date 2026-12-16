@@ -1,5 +1,5 @@
 import type { NotationMode } from "../types";
-import { isPureArabicText, splitMixedArabicAndMath } from "./katexLatex";
+import { getSemanticVariableColor, isPureArabicText, splitMixedArabicAndMath } from "./katexLatex";
 
 const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
 const VAR_MAP: Record<string, string> = {
@@ -208,6 +208,7 @@ function readSimpleAtomForward(str: string, start: number): { content: string; e
 
 function normalizeLatexForCanvas(expr: string): string {
   return (expr || "")
+    .replace(/\\\\(?=(?:frac|sqrt|cdot|times|div|dots|cdots|ldots|vdots|ddots|pi|theta|alpha|beta|gamma|Delta|infty|approx|neq|ne|le|leq|ge|geq|pm|mp|to|rightarrow|leftarrow|Rightarrow|leftrightarrow|Leftrightarrow|implies|iff|text|textbf|textit|mathrm|mathbf|operatorname|mathbb|boxed|underline|left|right|in|notin|cup|cap|subset|subseteq|emptyset|angle|triangle|perp|parallel|equiv|cong|sim|forall|exists|therefore|because|circ|degree|prime|quad|qquad|cancel)\b)/g, "\\")
     .replace(/\\placeholder(?:\[[^\]]*\])?\{([^}]*)\}/g, (_, inner) => (inner && inner.trim() ? inner : "?"))
     .replace(/\\frac\s*([0-9A-Za-z])\s*([0-9A-Za-z])(?![A-Za-z0-9{])/g, "\\frac{$1}{$2}")
     .replace(/\\(?:left|right|big|Big|bigg|Bigg)(?:l|r)?\./g, "")
@@ -226,9 +227,9 @@ function normalizeLatexForCanvas(expr: string): string {
     .replace(/\\mathbb\{C\}/g, "ℂ")
     .replace(/\\boxed\{([^}]*)\}/g, "[$1]")
     .replace(/\\underline\{([^}]*)\}/g, "$1")
-    .replace(/\\(?:cdots|ldots|dots)\b/g, "...")
-    .replace(/\\vdots\b/g, "⋮")
-    .replace(/\\ddots\b/g, "⋱")
+    .replace(/\\(?:cdots|ldots|dots)(?![A-Za-z])/g, "…")
+    .replace(/\\vdots(?![A-Za-z])/g, "⋮")
+    .replace(/\\ddots(?![A-Za-z])/g, "⋱")
     .replace(/\\qquad/g, "  ")
     .replace(/\\quad/g, " ")
     .replace(/\\[,;:!]/g, " ")
@@ -742,7 +743,8 @@ function drawNodes(
   fontSize: number,
   inkColor: string,
   accentColor: string,
-  crossProgress: number
+  crossProgress: number,
+  semanticCfg?: { enabled: boolean; isDarkStage: boolean }
 ): number {
   let cursorX = startX;
 
@@ -753,15 +755,47 @@ function drawNodes(
       const hasAr = /[\u0600-\u06FF]/.test(node.value);
       ctx.save();
       ctx.textBaseline = "middle";
-      ctx.fillStyle = node.crossOut ? accentColor : node.highlight ? accentColor : inkColor;
-      if (hasAr) {
+      if (node.crossOut || node.highlight) {
+        ctx.fillStyle = accentColor;
+        if (hasAr) {
+          ctx.direction = "rtl";
+          ctx.textAlign = "right";
+          ctx.fillText(node.value, cursorX + w, baselineY);
+        } else {
+          ctx.direction = "ltr";
+          ctx.textAlign = "left";
+          ctx.fillText(node.value, cursorX, baselineY);
+        }
+      } else if (semanticCfg?.enabled && !hasAr) {
+        // Split into sub-runs so standalone variables (x, y, z, t, θ, π, ...) receive consistent 3B1B colors without shifting glyph width
+        const parts = node.value.split(/((?<![A-Za-z])[xyzXYZtθπαβφ](?![A-Za-z0-9]))/g);
+        let subX = cursorX;
+        ctx.direction = "ltr";
+        ctx.textAlign = "left";
+        for (const part of parts) {
+          if (!part) continue;
+          const semCol = getSemanticVariableColor(part, semanticCfg.isDarkStage);
+          ctx.fillStyle = semCol || inkColor;
+          ctx.fillText(part, subX, baselineY);
+          subX += ctx.measureText(part).width;
+        }
+      } else if (semanticCfg?.enabled && hasAr && /^[سصع]$/.test(node.value.trim())) {
+        const semCol = getSemanticVariableColor(node.value.trim(), semanticCfg.isDarkStage);
+        ctx.fillStyle = semCol || inkColor;
         ctx.direction = "rtl";
         ctx.textAlign = "right";
         ctx.fillText(node.value, cursorX + w, baselineY);
       } else {
-        ctx.direction = "ltr";
-        ctx.textAlign = "left";
-        ctx.fillText(node.value, cursorX, baselineY);
+        ctx.fillStyle = inkColor;
+        if (hasAr) {
+          ctx.direction = "rtl";
+          ctx.textAlign = "right";
+          ctx.fillText(node.value, cursorX + w, baselineY);
+        } else {
+          ctx.direction = "ltr";
+          ctx.textAlign = "left";
+          ctx.fillText(node.value, cursorX, baselineY);
+        }
       }
       ctx.restore();
 
@@ -791,7 +825,8 @@ function drawNodes(
         fontSize,
         inkColor,
         accentColor,
-        crossProgress
+        crossProgress,
+        semanticCfg
       );
       if (node.wrapParens) {
         ctx.save();
@@ -826,7 +861,8 @@ function drawNodes(
         fontSize,
         inkColor,
         accentColor,
-        crossProgress
+        crossProgress,
+        semanticCfg
       );
       const subSize = Math.round(fontSize * 0.54);
       const subW = drawNodes(
@@ -837,7 +873,8 @@ function drawNodes(
         subSize,
         inkColor,
         accentColor,
-        crossProgress
+        crossProgress,
+        semanticCfg
       );
       cursorX += baseW + subW + fontSize * 0.05;
     } else if (node.type === "frac") {
@@ -855,7 +892,8 @@ function drawNodes(
         subSize,
         inkColor,
         accentColor,
-        crossProgress
+        crossProgress,
+        semanticCfg
       );
 
       ctx.save();
@@ -925,7 +963,8 @@ function drawNodes(
         fontSize,
         inkColor,
         accentColor,
-        crossProgress
+        crossProgress,
+        semanticCfg
       );
 
       cursorX += hookW + innerM.width + padR + fontSize * 0.08;
@@ -940,7 +979,8 @@ function drawNodes(
         fontSize,
         inkColor,
         accentColor,
-        crossProgress
+        crossProgress,
+        semanticCfg
       );
       const topY = baselineY - innerM.ascent - fontSize * 0.12;
       const endNodeX = startNodeX + w;
@@ -1074,7 +1114,8 @@ function drawNodes(
             mat.cellSize,
             inkColor,
             accentColor,
-            crossProgress
+            crossProgress,
+            semanticCfg
           );
           curColX += cw + mat.colGap;
         });
@@ -1394,6 +1435,15 @@ export function measureRichMathBox(
   return { width: metrics.width, height: metrics.height, isRtl: false };
 }
 
+let activeCanvasSemanticState: { enabled: boolean; isDarkStage: boolean } = {
+  enabled: false,
+  isDarkStage: true,
+};
+
+export function setActiveCanvasSemanticMath(enabled: boolean, isDarkStage: boolean) {
+  activeCanvasSemanticState = { enabled, isDarkStage };
+}
+
 export interface RichMathOptions {
   cx: number;
   cy: number;
@@ -1407,6 +1457,8 @@ export interface RichMathOptions {
   crossProgress?: number;
   alpha?: number;
   notationMode?: NotationMode;
+  semanticColors?: boolean;
+  isDarkStage?: boolean;
 }
 
 export function drawRichMath(
@@ -1416,6 +1468,11 @@ export function drawRichMath(
 ) {
   if (!rawExpr) return;
   const mode = opts.notationMode || "latin";
+  const semEnabled = opts.semanticColors ?? activeCanvasSemanticState.enabled;
+  const semDark = opts.isDarkStage ?? activeCanvasSemanticState.isDarkStage;
+  const semCfg = semEnabled
+    ? { enabled: true, isDarkStage: semDark }
+    : undefined;
   const expr = localizeMathString(rawExpr, mode);
   const accent = opts.accentPart ? localizeMathString(opts.accentPart, mode) : undefined;
   const crossOut = opts.crossOutPart ? localizeMathString(opts.crossOutPart, mode) : undefined;
@@ -1495,7 +1552,8 @@ export function drawRichMath(
           fontSize,
           opts.inkColor,
           opts.accentColor,
-          opts.crossProgress ?? 1
+          opts.crossProgress ?? 1,
+          semCfg
         );
       }
       rightCursor -= item.w + layout.gap;
@@ -1524,7 +1582,8 @@ export function drawRichMath(
     fontSize,
     opts.inkColor,
     opts.accentColor,
-    opts.crossProgress ?? 1
+    opts.crossProgress ?? 1,
+    semCfg
   );
 
   ctx.restore();

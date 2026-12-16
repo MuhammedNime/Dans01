@@ -18,7 +18,7 @@ export function SafeZoneOverlay({ aspectRatio = "9:16" }: { aspectRatio?: VideoA
     );
   }
 
-  if (aspectRatio === "1:1") {
+  if (aspectRatio === "1:1" || aspectRatio === "4:5") {
     return (
       <div
         dir="rtl"
@@ -29,7 +29,9 @@ export function SafeZoneOverlay({ aspectRatio = "9:16" }: { aspectRatio?: VideoA
         <div className="absolute inset-[5%] border border-dashed border-emerald-400/75 rounded-lg" />
         {/* Bottom feed controls */}
         <div className="absolute bottom-0 left-0 right-0 h-[11%] bg-amber-500/15 border-t border-dashed border-amber-400/80 flex items-center justify-center text-amber-100">
-          <span className="px-1.5 py-0.5 rounded bg-black/55">هامش التفاعل السفلي</span>
+          <span className="px-1.5 py-0.5 rounded bg-black/55">
+            {aspectRatio === "4:5" ? "هامش تغذية فيسبوك وإنستغرام (4:5)" : "هامش التفاعل السفلي"}
+          </span>
         </div>
       </div>
     );

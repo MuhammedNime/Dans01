@@ -2,7 +2,8 @@ import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import type { MathProject } from "../types";
 import { getExportDimensions } from "./aspectRatio";
 import { scheduleBackgroundMusic, scheduleCustomMusicBuffer, scheduleSlideSfx } from "./audioEngine";
-import { renderSlideFrame } from "./canvasRenderer";
+import { connectVoicePolishChain } from "./audioPolish";
+import { renderSlideFrame, renderYoutubeEndScreenFrame } from "./canvasRenderer";
 import { drawRichMath } from "./mathNotation";
 import { clampNarrationSpeed } from "./slideTiming";
 import { computeTransitionFx } from "./stageMotionFx";
@@ -17,7 +18,8 @@ function renderFrameWithTransition(
   activeIdx: number,
   localElapsed: number,
   totalElapsed: number,
-  avatarImage: HTMLImageElement | null
+  avatarImage: HTMLImageElement | null,
+  pipMediaElement: HTMLImageElement | HTMLVideoElement | null = null
 ) {
   const transition = project.brand.overlaySettings?.transition || "none";
   const transDur =
@@ -43,7 +45,8 @@ function renderFrameWithTransition(
       avatarImage,
       totalElapsed,
       project.aspectRatio,
-      project.slides
+      project.slides,
+      pipMediaElement
     );
     ctx.restore();
 
@@ -62,7 +65,8 @@ function renderFrameWithTransition(
         avatarImage,
         totalElapsed,
         project.aspectRatio,
-        project.slides
+        project.slides,
+        pipMediaElement
       );
       sCtx.restore();
 
@@ -171,9 +175,58 @@ function renderFrameWithTransition(
     avatarImage,
     totalElapsed,
     project.aspectRatio,
-    project.slides
+    project.slides,
+    pipMediaElement
   );
   ctx.restore();
+
+  // True Seamless Loop crossfade on the final 0.55s of the last slide back into Slide 0
+  const endScreenActive =
+    project.aspectRatio === "16:9" && project.brand.visualStyle?.youtubeEndScreen !== false;
+  if (
+    project.brand.visualStyle?.seamlessLoop &&
+    !endScreenActive &&
+    activeIdx === project.slides.length - 1 &&
+    project.slides.length > 1 &&
+    transitionScratchCanvas
+  ) {
+    const slideDur = slideTimings[activeIdx]?.duration ?? project.slides[activeIdx].durationSec ?? 4;
+    const loopBlendWindow = Math.min(0.55, slideDur * 0.28);
+    const remaining = slideDur - localElapsed;
+    if (remaining >= 0 && remaining <= loopBlendWindow && loopBlendWindow > 0.05) {
+      const blendT = 1 - remaining / loopBlendWindow;
+      const eased = blendT * blendT * (3 - 2 * blendT);
+      const sCtx = transitionScratchCanvas.getContext("2d");
+      if (sCtx) {
+        sCtx.clearRect(0, 0, dims.width, dims.height);
+        sCtx.save();
+        sCtx.scale(dims.scaleX, dims.scaleY);
+        renderSlideFrame(
+          sCtx,
+          project.slides[0],
+          0,
+          project.slides.length,
+          project.brand,
+          0.04,
+          avatarImage,
+          0.04,
+          project.aspectRatio,
+          project.slides,
+          pipMediaElement
+        );
+        sCtx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = eased;
+        const zoomIn = 0.97 + 0.03 * eased;
+        ctx.translate(dims.width / 2, dims.height / 2);
+        ctx.scale(zoomIn, zoomIn);
+        ctx.translate(-dims.width / 2, -dims.height / 2);
+        ctx.drawImage(transitionScratchCanvas, 0, 0);
+        ctx.restore();
+      }
+    }
+  }
 }
 
 function applyMusicDuckingEnvelope(
@@ -280,13 +333,80 @@ async function loadAvatarImage(dataUrl?: string): Promise<HTMLImageElement | nul
   });
 }
 
+async function loadPipMediaElement(
+  pip?: MathProject["brand"]["visualStyle"] extends infer V
+    ? V extends { pipOverlay?: infer P }
+      ? P
+      : never
+    : never
+): Promise<HTMLImageElement | HTMLVideoElement | null> {
+  if (!pip || !pip.enabled || !pip.mediaDataUrl) return null;
+  if (pip.mediaType === "video") {
+    return new Promise<HTMLVideoElement | null>((resolve) => {
+      const vid = document.createElement("video");
+      vid.muted = true;
+      vid.loop = true;
+      vid.playsInline = true;
+      vid.preload = "auto";
+      const timer = setTimeout(() => resolve(vid), 3000);
+      vid.onloadeddata = () => {
+        clearTimeout(timer);
+        resolve(vid);
+      };
+      vid.onerror = () => {
+        clearTimeout(timer);
+        resolve(null);
+      };
+      vid.src = pip.mediaDataUrl!;
+      vid.load();
+    });
+  }
+  return loadAvatarImage(pip.mediaDataUrl);
+}
+
+async function seekVideoIfNeeded(el: HTMLImageElement | HTMLVideoElement | null, targetTimeSec: number) {
+  if (!el || !(el instanceof HTMLVideoElement)) return;
+  const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+  if (dur <= 0) return;
+  const loopT = targetTimeSec % dur;
+  if (Math.abs(el.currentTime - loopT) < 0.025) return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let fallback: ReturnType<typeof setTimeout> | null = null;
+    const onSeeked = () => done();
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      if (fallback !== null) clearTimeout(fallback);
+      el.removeEventListener("seeked", onSeeked);
+      resolve();
+    };
+    fallback = setTimeout(done, 80);
+    el.addEventListener("seeked", onSeeked, { once: true });
+    try {
+      el.currentTime = loopT;
+    } catch {
+      done();
+    }
+  });
+}
+
 async function pickSupportedVideoCodec(
   width: number,
   height: number,
-  bitrate: number
+  bitrate: number,
+  fps = 30
 ): Promise<string | null> {
   if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") return null;
-  const candidates = ["avc1.4d002a", "avc1.42002a", "avc1.64002a", "avc1.42E01F"];
+  // Include Level 5.1/5.2 profiles for 1440p/4K/60fps support
+  const candidates = [
+    "avc1.640033",
+    "avc1.4d0033",
+    "avc1.64002a",
+    "avc1.4d002a",
+    "avc1.42002a",
+    "avc1.42E01F",
+  ];
   for (const codec of candidates) {
     try {
       const support = await VideoEncoder.isConfigSupported({
@@ -294,7 +414,7 @@ async function pickSupportedVideoCodec(
         width,
         height,
         bitrate,
-        framerate: 30,
+        framerate: fps,
       });
       if (support.supported) return codec;
     } catch {
@@ -319,16 +439,24 @@ async function isAacSupported(sampleRate: number): Promise<boolean> {
   }
 }
 
+const YOUTUBE_END_SCREEN_SEC = 5.5;
+
 async function exportWithWebCodecsMp4(
   project: MathProject,
   avatarImage: HTMLImageElement | null,
+  pipMediaElement: HTMLImageElement | HTMLVideoElement | null,
   onProgress: (percent: number, statusText: string) => void
 ): Promise<ExportResult> {
   const sampleRate = 48000;
-  const fps = 30;
-  const dims = getExportDimensions(project.aspectRatio, project.exportQuality);
+  const fps = project.brand.visualStyle?.exportFps === 60 ? 60 : 30;
+  const dims = getExportDimensions(
+    project.aspectRatio,
+    project.exportQuality,
+    project.brand.visualStyle?.exportResolution,
+    fps
+  );
 
-  const videoCodec = await pickSupportedVideoCodec(dims.width, dims.height, dims.bitrate);
+  const videoCodec = await pickSupportedVideoCodec(dims.width, dims.height, dims.bitrate, fps);
   const aacOk = await isAacSupported(sampleRate);
   if (!videoCodec || !aacOk || typeof OfflineAudioContext === "undefined") {
     throw new Error("WEBCODECS_UNSUPPORTED");
@@ -346,9 +474,11 @@ async function exportWithWebCodecsMp4(
     musicVolume: 0.12,
     musicDucking: true,
     narrationSpeed: 1,
+    voicePolish: true,
   };
   const speed = clampNarrationSpeed(audioSettings.narrationSpeed);
   const duckingEnabled = audioSettings.musicDucking !== false;
+  const voicePolishEnabled = audioSettings.voicePolish !== false;
 
   // Decode TTS audio buffers first
   const decodeCtx = new OfflineAudioContext(2, sampleRate, sampleRate);
@@ -372,7 +502,11 @@ async function exportWithWebCodecsMp4(
     cursor += dur;
   }
 
-  const totalDuration = Math.max(1, cursor);
+  const contentDuration = Math.max(1, cursor);
+  const hasEndScreen =
+    project.aspectRatio === "16:9" && project.brand.visualStyle?.youtubeEndScreen !== false;
+  const endScreenDur = hasEndScreen ? YOUTUBE_END_SCREEN_SEC : 0;
+  const totalDuration = contentDuration + endScreenDur;
   const totalAudioSamples = Math.ceil(totalDuration * sampleRate);
 
   // Render full mixed audio offline (instantaneous, sample-accurate)
@@ -385,7 +519,7 @@ async function exportWithWebCodecsMp4(
       const src = offlineAudio.createBufferSource();
       src.buffer = st.buffer;
       src.playbackRate.value = speed;
-      src.connect(masterBus);
+      connectVoicePolishChain(offlineAudio, src, masterBus, voicePolishEnabled);
       src.start(st.start);
     }
     if (audioSettings.sfxEnabled) {
@@ -395,7 +529,9 @@ async function exportWithWebCodecsMp4(
         project.slides[idx],
         st.start,
         st.duration,
-        idx === 0
+        idx === 0,
+        0,
+        audioSettings.sfxVolume ?? 1
       );
     }
   });
@@ -423,7 +559,15 @@ async function exportWithWebCodecsMp4(
       }
     }
     if (customBuf) {
-      scheduleCustomMusicBuffer(offlineAudio, musicGain, customBuf, 0, totalDuration, 1.0);
+      scheduleCustomMusicBuffer(
+        offlineAudio,
+        musicGain,
+        customBuf,
+        0,
+        totalDuration,
+        1.0,
+        audioSettings.musicStartOffsetSec ?? 0
+      );
     } else {
       scheduleBackgroundMusic(
         offlineAudio,
@@ -515,10 +659,10 @@ async function exportWithWebCodecsMp4(
     throw new Error("تعذّر تهيئة محرك الرسم للتصدير.");
   }
 
-  const fadeScratchCanvas =
-    (project.brand.overlaySettings?.transition || "none") !== "none"
-      ? document.createElement("canvas")
-      : null;
+  const needsScratch =
+    (project.brand.overlaySettings?.transition || "none") !== "none" ||
+    Boolean(project.brand.visualStyle?.seamlessLoop);
+  const fadeScratchCanvas = needsScratch ? document.createElement("canvas") : null;
   if (fadeScratchCanvas) {
     fadeScratchCanvas.width = dims.width;
     fadeScratchCanvas.height = dims.height;
@@ -531,11 +675,47 @@ async function exportWithWebCodecsMp4(
     if (encoderError) throw encoderError;
     const t = f / fps;
 
+    if (hasEndScreen && t >= contentDuration) {
+      const endElapsed = t - contentDuration;
+      ctx.save();
+      ctx.scale(dims.scaleX, dims.scaleY);
+      renderYoutubeEndScreenFrame(
+        ctx,
+        project.slides[project.slides.length - 1],
+        project.brand,
+        endElapsed,
+        endScreenDur,
+        avatarImage,
+        project.aspectRatio
+      );
+      ctx.restore();
+
+      const videoFrame = new VideoFrame(canvas, {
+        timestamp: Math.round(t * 1_000_000),
+        duration: frameDurationUs,
+      });
+      videoEncoder.encode(videoFrame, { keyFrame: f % (fps * 2) === 0 });
+      videoFrame.close();
+
+      while (videoEncoder.encodeQueueSize > 8) {
+        await new Promise((r) => setTimeout(r, 8));
+      }
+      if (f % 6 === 0 || f === totalFrames - 1) {
+        const pct = Math.min(96, Math.max(15, Math.round(15 + (f / totalFrames) * 81)));
+        onProgress(pct, "تصيير شاشة النهاية التفاعلية ليوتيوب...");
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      continue;
+    }
+
     let activeIdx = 0;
     for (let i = 0; i < slideTimings.length; i++) {
       if (t >= slideTimings[i].start) activeIdx = i;
     }
     const localElapsed = t - slideTimings[activeIdx].start;
+    if (pipMediaElement instanceof HTMLVideoElement) {
+      await seekVideoIfNeeded(pipMediaElement, t);
+    }
 
     renderFrameWithTransition(
       ctx,
@@ -546,7 +726,8 @@ async function exportWithWebCodecsMp4(
       activeIdx,
       localElapsed,
       t,
-      avatarImage
+      avatarImage,
+      pipMediaElement
     );
 
     const videoFrame = new VideoFrame(canvas, {
@@ -562,7 +743,7 @@ async function exportWithWebCodecsMp4(
     }
     if (f % 6 === 0 || f === totalFrames - 1) {
       const pct = Math.min(96, Math.max(15, Math.round(15 + (f / totalFrames) * 81)));
-      onProgress(pct, `تصيير سريع MP4: المشهد ${activeIdx + 1} من ${project.slides.length}`);
+      onProgress(pct, `تصيير سريع MP4 (${fps}fps): المشهد ${activeIdx + 1} من ${project.slides.length}`);
       await new Promise((r) => setTimeout(r, 0));
     }
   }
@@ -587,9 +768,16 @@ async function exportWithWebCodecsMp4(
 async function exportWithMediaRecorder(
   project: MathProject,
   avatarImage: HTMLImageElement | null,
+  pipMediaElement: HTMLImageElement | HTMLVideoElement | null,
   onProgress: (percent: number, statusText: string) => void
 ): Promise<ExportResult> {
-  const dims = getExportDimensions(project.aspectRatio, project.exportQuality);
+  const fps = project.brand.visualStyle?.exportFps === 60 ? 60 : 30;
+  const dims = getExportDimensions(
+    project.aspectRatio,
+    project.exportQuality,
+    project.brand.visualStyle?.exportResolution,
+    fps
+  );
   const canvas = document.createElement("canvas");
   canvas.width = dims.width;
   canvas.height = dims.height;
@@ -618,228 +806,311 @@ async function exportWithMediaRecorder(
   silentGain.connect(dest);
   osc.start();
 
-  const audioSettings = project.brand.audioSettings || {
-    includeTts: true,
-    sfxEnabled: false,
-    musicEnabled: false,
-    musicVolume: 0.12,
-    musicDucking: true,
-    narrationSpeed: 1,
-  };
-  const speed = clampNarrationSpeed(audioSettings.narrationSpeed);
-  const duckingEnabled = audioSettings.musicDucking !== false;
-
-  const slideTimings: SlideTiming[] = [];
-  let cursor = 0;
-  for (let i = 0; i < project.slides.length; i++) {
-    const slide = project.slides[i];
-    onProgress(Math.round((i / project.slides.length) * 12), "تجهيز المسارات الصوتية...");
-    let decoded: AudioBuffer | undefined;
-    let dur = slide.durationSec || 4;
-    if (audioSettings.includeTts && slide.audioBase64) {
-      try {
-        decoded = await audioCtx.decodeAudioData(base64ToArrayBuffer(slide.audioBase64));
-        dur = Math.max(1.8, (decoded.duration + 0.35) / speed);
-      } catch {
-        // Fallback to configured duration
-      }
-    }
-    slideTimings.push({ start: cursor, duration: dur, buffer: decoded });
-    cursor += dur;
-  }
-
-  const totalDuration = Math.max(1, cursor);
-  const canvasStream = canvas.captureStream(30);
-  const combinedStream = new MediaStream([
-    ...canvasStream.getVideoTracks(),
-    ...dest.stream.getAudioTracks(),
-  ]);
-
-  const preferredMimes = [
-    { mime: "video/mp4;codecs=avc1.42E01E,mp4a.40.2", ext: "mp4" },
-    { mime: "video/mp4", ext: "mp4" },
-    { mime: "video/webm;codecs=vp9,opus", ext: "webm" },
-    { mime: "video/webm;codecs=vp8,opus", ext: "webm" },
-    { mime: "video/webm", ext: "webm" },
-  ];
-
-  const chosen =
-    preferredMimes.find((c) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(c.mime)) || {
-      mime: "video/webm",
-      ext: "webm",
-    };
-
-  const recorder = new MediaRecorder(combinedStream, {
-    mimeType: chosen.mime,
-    videoBitsPerSecond: dims.bitrate,
-  });
-
-  const chunks: BlobPart[] = [];
-  recorder.ondataavailable = (e) => {
-    if (e.data && e.data.size > 0) chunks.push(e.data);
-  };
-
-  const recordingFinished = new Promise<ExportResult>((resolve, reject) => {
-    recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: chosen.mime });
-      resolve({ blob, mimeType: chosen.mime, extension: chosen.ext });
-    };
-    recorder.onerror = () => reject(new Error("فشل تسجيل ملف الفيديو."));
-  });
-
-  if (audioCtx.state === "suspended") {
-    await audioCtx.resume();
-  }
-
-  const baseAudioTime = audioCtx.currentTime + 0.08;
-  const masterBus = createMasterAudioBus(audioCtx, dest, baseAudioTime, totalDuration);
-
-  slideTimings.forEach((st, idx) => {
-    if (audioSettings.includeTts && st.buffer) {
-      const src = audioCtx.createBufferSource();
-      src.buffer = st.buffer;
-      src.playbackRate.value = speed;
-      src.connect(masterBus);
-      src.start(baseAudioTime + st.start);
-    }
-    if (audioSettings.sfxEnabled) {
-      scheduleSlideSfx(
-        audioCtx,
-        masterBus,
-        project.slides[idx],
-        baseAudioTime + st.start,
-        st.duration,
-        idx === 0
-      );
-    }
-  });
-
   let stopMusic = () => {};
-  if (audioSettings.musicEnabled && audioSettings.musicVolume > 0) {
-    const musicGain = audioCtx.createGain();
-    musicGain.connect(masterBus);
-    applyMusicDuckingEnvelope(
-      musicGain.gain,
-      baseAudioTime,
-      audioSettings.musicVolume,
-      slideTimings,
-      audioSettings.includeTts,
-      duckingEnabled,
-      speed
-    );
-
-    let customBuf: AudioBuffer | null = null;
-    if (audioSettings.customMusicBase64) {
-      try {
-        customBuf = await audioCtx.decodeAudioData(
-          base64ToArrayBuffer(audioSettings.customMusicBase64)
-        );
-      } catch {
-        customBuf = null;
-      }
-    }
-    if (customBuf) {
-      stopMusic = scheduleCustomMusicBuffer(audioCtx, musicGain, customBuf, baseAudioTime, totalDuration, 1.0);
-    } else {
-      stopMusic = scheduleBackgroundMusic(
-        audioCtx,
-        musicGain,
-        baseAudioTime,
-        totalDuration,
-        1.0,
-        audioSettings.musicPreset || "lofi"
-      );
-    }
-  }
-
-  const fadeScratchCanvas =
-    (project.brand.overlaySettings?.transition || "none") !== "none"
-      ? document.createElement("canvas")
-      : null;
-  if (fadeScratchCanvas) {
-    fadeScratchCanvas.width = dims.width;
-    fadeScratchCanvas.height = dims.height;
-  }
-
-  recorder.start(250);
-  const startWall = performance.now();
-
-  await new Promise<void>((resolve) => {
-    const tick = () => {
-      const elapsed = (performance.now() - startWall) / 1000;
-      if (elapsed >= totalDuration) {
-        const lastIdx = project.slides.length - 1;
-        const lastTiming = slideTimings[lastIdx];
-        ctx.save();
-        ctx.scale(dims.scaleX, dims.scaleY);
-        renderSlideFrame(
-          ctx,
-          project.slides[lastIdx],
-          lastIdx,
-          project.slides.length,
-          project.brand,
-          lastTiming.duration,
-          avatarImage,
-          totalDuration,
-          project.aspectRatio,
-          project.slides
-        );
-        ctx.restore();
-        onProgress(98, "إنهاء ضغط الفيديو...");
-        resolve();
-        return;
-      }
-
-      let activeIdx = 0;
-      for (let i = 0; i < slideTimings.length; i++) {
-        if (elapsed >= slideTimings[i].start) activeIdx = i;
-      }
-      const localElapsed = elapsed - slideTimings[activeIdx].start;
-      renderFrameWithTransition(
-        ctx,
-        fadeScratchCanvas,
-        dims,
-        project,
-        slideTimings,
-        activeIdx,
-        localElapsed,
-        elapsed,
-        avatarImage
-      );
-
-      const pct = Math.min(97, Math.max(12, Math.round(12 + (elapsed / totalDuration) * 85)));
-      onProgress(pct, `جارٍ التصيير: المشهد ${activeIdx + 1} من ${project.slides.length}`);
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-
-  recorder.stop();
-  const result = await recordingFinished;
+  let canvasStream: MediaStream | null = null;
 
   try {
-    stopMusic();
-    osc.stop();
-    await audioCtx.close();
-  } catch {
-    // ignore cleanup error
-  }
+    const audioSettings = project.brand.audioSettings || {
+      includeTts: true,
+      sfxEnabled: false,
+      musicEnabled: false,
+      musicVolume: 0.12,
+      musicDucking: true,
+      narrationSpeed: 1,
+      voicePolish: true,
+    };
+    const speed = clampNarrationSpeed(audioSettings.narrationSpeed);
+    const duckingEnabled = audioSettings.musicDucking !== false;
+    const voicePolishEnabled = audioSettings.voicePolish !== false;
 
-  onProgress(100, "اكتمل التصدير بنجاح!");
-  return result;
+    const slideTimings: SlideTiming[] = [];
+    let cursor = 0;
+    for (let i = 0; i < project.slides.length; i++) {
+      const slide = project.slides[i];
+      onProgress(Math.round((i / project.slides.length) * 12), "تجهيز المسارات الصوتية...");
+      let decoded: AudioBuffer | undefined;
+      let dur = slide.durationSec || 4;
+      if (audioSettings.includeTts && slide.audioBase64) {
+        try {
+          decoded = await audioCtx.decodeAudioData(base64ToArrayBuffer(slide.audioBase64));
+          dur = Math.max(1.8, (decoded.duration + 0.35) / speed);
+        } catch {
+          // Fallback to configured duration
+        }
+      }
+      slideTimings.push({ start: cursor, duration: dur, buffer: decoded });
+      cursor += dur;
+    }
+
+    const contentDuration = Math.max(1, cursor);
+    const hasEndScreen =
+      project.aspectRatio === "16:9" && project.brand.visualStyle?.youtubeEndScreen !== false;
+    const endScreenDur = hasEndScreen ? YOUTUBE_END_SCREEN_SEC : 0;
+    const totalDuration = contentDuration + endScreenDur;
+    canvasStream = canvas.captureStream(fps);
+    const combinedStream = new MediaStream([
+      ...canvasStream.getVideoTracks(),
+      ...dest.stream.getAudioTracks(),
+    ]);
+
+    const preferredMimes = [
+      { mime: "video/mp4;codecs=avc1.42E01E,mp4a.40.2", ext: "mp4" },
+      { mime: "video/mp4", ext: "mp4" },
+      { mime: "video/webm;codecs=vp9,opus", ext: "webm" },
+      { mime: "video/webm;codecs=vp8,opus", ext: "webm" },
+      { mime: "video/webm", ext: "webm" },
+    ];
+
+    const chosen =
+      preferredMimes.find((c) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(c.mime)) || {
+        mime: "video/webm",
+        ext: "webm",
+      };
+
+    const recorder = new MediaRecorder(combinedStream, {
+      mimeType: chosen.mime,
+      videoBitsPerSecond: dims.bitrate,
+    });
+
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) chunks.push(e.data);
+    };
+
+    const recordingFinished = new Promise<ExportResult>((resolve, reject) => {
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: chosen.mime });
+        resolve({ blob, mimeType: chosen.mime, extension: chosen.ext });
+      };
+      recorder.onerror = () => reject(new Error("فشل تسجيل ملف الفيديو."));
+    });
+
+    if (audioCtx.state === "suspended") {
+      await audioCtx.resume();
+    }
+
+    const baseAudioTime = audioCtx.currentTime + 0.08;
+    const masterBus = createMasterAudioBus(audioCtx, dest, baseAudioTime, totalDuration);
+
+    slideTimings.forEach((st, idx) => {
+      if (audioSettings.includeTts && st.buffer) {
+        const src = audioCtx.createBufferSource();
+        src.buffer = st.buffer;
+        src.playbackRate.value = speed;
+        connectVoicePolishChain(audioCtx, src, masterBus, voicePolishEnabled);
+        src.start(baseAudioTime + st.start);
+      }
+      if (audioSettings.sfxEnabled) {
+        scheduleSlideSfx(
+          audioCtx,
+          masterBus,
+          project.slides[idx],
+          baseAudioTime + st.start,
+          st.duration,
+          idx === 0,
+          0,
+          audioSettings.sfxVolume ?? 1
+        );
+      }
+    });
+
+    if (audioSettings.musicEnabled && audioSettings.musicVolume > 0) {
+      const musicGain = audioCtx.createGain();
+      musicGain.connect(masterBus);
+      applyMusicDuckingEnvelope(
+        musicGain.gain,
+        baseAudioTime,
+        audioSettings.musicVolume,
+        slideTimings,
+        audioSettings.includeTts,
+        duckingEnabled,
+        speed
+      );
+
+      let customBuf: AudioBuffer | null = null;
+      if (audioSettings.customMusicBase64) {
+        try {
+          customBuf = await audioCtx.decodeAudioData(
+            base64ToArrayBuffer(audioSettings.customMusicBase64)
+          );
+        } catch {
+          customBuf = null;
+        }
+      }
+      if (customBuf) {
+        stopMusic = scheduleCustomMusicBuffer(
+          audioCtx,
+          musicGain,
+          customBuf,
+          baseAudioTime,
+          totalDuration,
+          1.0,
+          audioSettings.musicStartOffsetSec ?? 0
+        );
+      } else {
+        stopMusic = scheduleBackgroundMusic(
+          audioCtx,
+          musicGain,
+          baseAudioTime,
+          totalDuration,
+          1.0,
+          audioSettings.musicPreset || "lofi"
+        );
+      }
+    }
+
+    const needsScratchRec =
+      (project.brand.overlaySettings?.transition || "none") !== "none" ||
+      Boolean(project.brand.visualStyle?.seamlessLoop);
+    const fadeScratchCanvas = needsScratchRec ? document.createElement("canvas") : null;
+    if (fadeScratchCanvas) {
+      fadeScratchCanvas.width = dims.width;
+      fadeScratchCanvas.height = dims.height;
+    }
+
+    if (pipMediaElement instanceof HTMLVideoElement) {
+      pipMediaElement.currentTime = 0;
+      pipMediaElement.play().catch(() => {});
+    }
+
+    recorder.start(250);
+    const startWall = performance.now();
+
+    await new Promise<void>((resolve) => {
+      const tick = () => {
+        const elapsed = (performance.now() - startWall) / 1000;
+        if (elapsed >= totalDuration) {
+          ctx.save();
+          ctx.scale(dims.scaleX, dims.scaleY);
+          if (hasEndScreen) {
+            renderYoutubeEndScreenFrame(
+              ctx,
+              project.slides[project.slides.length - 1],
+              project.brand,
+              endScreenDur,
+              endScreenDur,
+              avatarImage,
+              project.aspectRatio
+            );
+          } else {
+            const lastIdx = project.slides.length - 1;
+            const lastTiming = slideTimings[lastIdx];
+            renderSlideFrame(
+              ctx,
+              project.slides[lastIdx],
+              lastIdx,
+              project.slides.length,
+              project.brand,
+              lastTiming.duration,
+              avatarImage,
+              totalDuration,
+              project.aspectRatio,
+              project.slides,
+              pipMediaElement
+            );
+          }
+          ctx.restore();
+          onProgress(98, "إنهاء ضغط الفيديو...");
+          resolve();
+          return;
+        }
+
+        if (hasEndScreen && elapsed >= contentDuration) {
+          ctx.save();
+          ctx.scale(dims.scaleX, dims.scaleY);
+          renderYoutubeEndScreenFrame(
+            ctx,
+            project.slides[project.slides.length - 1],
+            project.brand,
+            elapsed - contentDuration,
+            endScreenDur,
+            avatarImage,
+            project.aspectRatio
+          );
+          ctx.restore();
+          const pct = Math.min(97, Math.max(12, Math.round(12 + (elapsed / totalDuration) * 85)));
+          onProgress(pct, "جارٍ التصيير: شاشة النهاية ليوتيوب");
+          requestAnimationFrame(tick);
+          return;
+        }
+
+        let activeIdx = 0;
+        for (let i = 0; i < slideTimings.length; i++) {
+          if (elapsed >= slideTimings[i].start) activeIdx = i;
+        }
+        const localElapsed = elapsed - slideTimings[activeIdx].start;
+        renderFrameWithTransition(
+          ctx,
+          fadeScratchCanvas,
+          dims,
+          project,
+          slideTimings,
+          activeIdx,
+          localElapsed,
+          elapsed,
+          avatarImage,
+          pipMediaElement
+        );
+
+        const pct = Math.min(97, Math.max(12, Math.round(12 + (elapsed / totalDuration) * 85)));
+        onProgress(pct, `جارٍ التصيير: المشهد ${activeIdx + 1} من ${project.slides.length}`);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+
+    if (recorder.state !== "inactive") {
+      recorder.stop();
+    }
+    const result = await recordingFinished;
+    onProgress(100, "اكتمل التصدير بنجاح!");
+    return result;
+  } finally {
+    if (pipMediaElement instanceof HTMLVideoElement) {
+      try {
+        pipMediaElement.pause();
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      stopMusic();
+    } catch {
+      // ignore
+    }
+    try {
+      osc.stop();
+    } catch {
+      // ignore
+    }
+    try {
+      canvasStream?.getTracks().forEach((t) => t.stop());
+      dest.stream.getTracks().forEach((t) => t.stop());
+    } catch {
+      // ignore
+    }
+    try {
+      await audioCtx.close();
+    } catch {
+      // ignore cleanup error
+    }
+  }
 }
 
 export async function exportProjectVideo(
   project: MathProject,
   onProgress: (percent: number, statusText: string) => void
 ): Promise<ExportResult> {
-  const avatarImage = await loadAvatarImage(project.brand.avatarDataUrl);
+  const [avatarImage, pipMediaElement] = await Promise.all([
+    loadAvatarImage(project.brand.avatarDataUrl),
+    loadPipMediaElement(project.brand.visualStyle?.pipOverlay),
+  ]);
 
   try {
-    return await exportWithWebCodecsMp4(project, avatarImage, onProgress);
+    return await exportWithWebCodecsMp4(project, avatarImage, pipMediaElement, onProgress);
   } catch (err) {
     // Fallback cleanly to MediaRecorder if WebCodecs H.264/AAC is unsupported in this browser
     console.warn("Fast WebCodecs MP4 unavailable, falling back to MediaRecorder:", err);
-    return exportWithMediaRecorder(project, avatarImage, onProgress);
+    return exportWithMediaRecorder(project, avatarImage, pipMediaElement, onProgress);
   }
 }

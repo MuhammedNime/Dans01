@@ -114,17 +114,98 @@ function computeWordDurationWeight(rawWord: string): number {
   return weight;
 }
 
+export interface AudioCueAnalysisInput {
+  audioEnergyProfile?: number[];
+  audioSpeechRange?: { startFrac: number; endFrac: number };
+}
+
+function sampleEnergyAtFrac(profile: number[], frac: number): number {
+  if (!profile.length) return 0.5;
+  const clamped = Math.max(0, Math.min(1, frac));
+  const scaled = clamped * (profile.length - 1);
+  const lo = Math.floor(scaled);
+  const hi = Math.min(profile.length - 1, lo + 1);
+  const t = scaled - lo;
+  return profile[lo] * (1 - t) + profile[hi] * t;
+}
+
+function mapProgressByAudioEnergy(
+  clampedP: number,
+  profile: number[],
+  speechRange?: { startFrac: number; endFrac: number }
+): { spokenP: number; liveEnergy: number; inSpeech: boolean } {
+  const startFrac = Math.max(0, Math.min(0.45, speechRange?.startFrac ?? 0.02));
+  const endFrac = Math.max(startFrac + 0.2, Math.min(1, speechRange?.endFrac ?? 0.97));
+  const inSpeech = clampedP >= startFrac && clampedP <= endFrac + 0.02;
+  const liveEnergy = sampleEnergyAtFrac(profile, clampedP);
+
+  if (clampedP <= startFrac) {
+    return { spokenP: 0, liveEnergy, inSpeech: false };
+  }
+  if (clampedP >= endFrac) {
+    return { spokenP: 1, liveEnergy, inSpeech: false };
+  }
+
+  // Integrate speech energy inside [startFrac..endFrac] so pauses hold/slow word advance and bursts advance cleanly
+  const bins = 48;
+  const span = Math.max(0.01, endFrac - startFrac);
+  const relP = Math.max(0, Math.min(1, (clampedP - startFrac) / span));
+  const weights: number[] = [];
+  let totalWeight = 0;
+  let passedWeight = 0;
+  const exactBin = relP * bins;
+
+  for (let i = 0; i < bins; i++) {
+    const f = startFrac + ((i + 0.5) / bins) * span;
+    const e = sampleEnergyAtFrac(profile, f);
+    // Floor 0.24 guarantees silent pauses still nudge slowly while voiced bursts drive most progression
+    const w = 0.24 + 0.76 * Math.max(0, Math.min(1, e));
+    weights.push(w);
+    totalWeight += w;
+  }
+
+  const wholeBins = Math.floor(exactBin);
+  for (let i = 0; i < wholeBins && i < weights.length; i++) {
+    passedWeight += weights[i];
+  }
+  const fracBin = exactBin - wholeBins;
+  if (wholeBins < weights.length) {
+    passedWeight += weights[wholeBins] * fracBin;
+  }
+
+  return {
+    spokenP: Math.max(0, Math.min(1, passedWeight / (totalWeight || 1))),
+    liveEnergy,
+    inSpeech,
+  };
+}
+
 export function computeNarrationCueState(
   narration: string,
   progress: number,
   slideElapsedSec: number,
-  speechWindowRatio = 1
+  speechWindowRatio = 1,
+  audioAnalysis?: AudioCueAnalysisInput
 ): NarrationCueState {
   const words = (narration || "").trim().split(/\s+/).filter(Boolean);
   const normalizedWords = words.map((w) => normalizeArabicCueText(w));
   const clampedP = Math.max(0, Math.min(1, progress));
   const safeWindow = Math.max(0.4, Math.min(1, speechWindowRatio));
-  const spokenP = Math.max(0, Math.min(1, clampedP / safeWindow));
+  const hasRealEnergy =
+    Array.isArray(audioAnalysis?.audioEnergyProfile) &&
+    audioAnalysis!.audioEnergyProfile!.length >= 8;
+
+  const energyEval = hasRealEnergy
+    ? mapProgressByAudioEnergy(
+        clampedP,
+        audioAnalysis!.audioEnergyProfile!,
+        audioAnalysis?.audioSpeechRange
+      )
+    : null;
+
+  const spokenP = energyEval
+    ? energyEval.spokenP
+    : Math.max(0, Math.min(1, clampedP / safeWindow));
 
   const rawWeights = words.map(computeWordDurationWeight);
   const totalDurWeight = rawWeights.reduce((a, b) => a + b, 0) || 1;
@@ -193,17 +274,23 @@ export function computeNarrationCueState(
     }
   }
 
-  const isSpeaking = words.length > 0 && clampedP > 0.005 && clampedP < Math.min(0.995, safeWindow + 0.02);
+  const isSpeaking = energyEval
+    ? words.length > 0 && energyEval.inSpeech
+    : words.length > 0 && clampedP > 0.005 && clampedP < Math.min(0.995, safeWindow + 0.02);
   const wordFrac = exactPos - Math.floor(exactPos);
   const wordEnvelope = isSpeaking ? Math.sin(Math.max(0, Math.min(1, wordFrac)) * Math.PI) : 0;
   const syllableWave = 0.5 + 0.5 * Math.sin(slideElapsedSec * 10.5);
-  const voicePulse = isSpeaking
-    ? Math.min(1, 0.22 + 0.48 * wordEnvelope + 0.3 * syllableWave * (activeCue ? 1 : 0.72))
-    : 0;
+  const voicePulse = energyEval
+    ? isSpeaking
+      ? Math.min(1, 0.14 + 0.72 * energyEval.liveEnergy + 0.16 * wordEnvelope)
+      : Math.min(0.35, 0.22 * energyEval.liveEnergy)
+    : isSpeaking
+      ? Math.min(1, 0.22 + 0.48 * wordEnvelope + 0.3 * syllableWave * (activeCue ? 1 : 0.72))
+      : 0;
 
   const cueBoost = activeCue ? activeCue.strength : 0;
   const breathScale =
-    1 + 0.028 * Math.sin(slideElapsedSec * 2.3) + 0.038 * cueBoost + 0.014 * voicePulse;
+    1 + 0.028 * Math.sin(slideElapsedSec * 2.3) + 0.038 * cueBoost + 0.016 * voicePulse;
 
   return {
     cues,

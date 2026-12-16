@@ -8,6 +8,7 @@ import {
   LogOut,
   Mic,
   Palette,
+  Plus,
   RefreshCw,
   Save,
   Shuffle,
@@ -32,11 +33,14 @@ import {
   type PresentationStyleCategory,
 } from "../engine/visualDirector";
 import { EXTRA_PRESETS } from "../presets";
+import { MUSIC_PRESET_OPTIONS } from "../engine/audioEngine";
 import type {
   CameraMotionMode,
   CaptionHighlightStyle,
   MathProject,
+  MusicPreset,
   NotationMode,
+  PipOverlaySettings,
   ProgressBarStyle,
   SlideTransitionType,
   StageMotionPreset,
@@ -58,6 +62,7 @@ interface StudioSidebarProps {
   onLoadSaved: (saved: MathProject) => void;
   onDeleteSaved: (id: string) => void;
   onSaveCurrent: () => void;
+  onStartNewBlank?: () => void;
   onUpdateBrand: (patch: Partial<MathProject["brand"]>) => void;
   onUpdateProjectMeta: (patch: Partial<Pick<MathProject, "title" | "hashtags" | "description">>) => void;
   onAvatarUpload: (file: File | undefined) => void;
@@ -136,6 +141,7 @@ export function StudioSidebar({
   onLoadSaved,
   onDeleteSaved,
   onSaveCurrent,
+  onStartNewBlank,
   onUpdateBrand,
   onUpdateProjectMeta,
   onAvatarUpload,
@@ -191,16 +197,28 @@ export function StudioSidebar({
         </button>
       </div>
 
-      {/* Quick Save + Notation Mode */}
+      {/* Quick Start Blank + Save + Notation Mode */}
       <div className="px-4 py-3 border-b border-slate-100 flex flex-col gap-2.5 shrink-0">
-        <button
-          type="button"
-          onClick={onSaveCurrent}
-          className="w-full min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors whitespace-nowrap"
-        >
-          <Save className="w-3.5 h-3.5" />
-          <span>حفظ المشروع الحالي</span>
-        </button>
+        <div className="grid grid-cols-1 gap-1.5">
+          {onStartNewBlank && (
+            <button
+              type="button"
+              onClick={onStartNewBlank}
+              className="w-full min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#DC2626] text-white text-xs font-bold hover:bg-red-700 transition-colors whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>فيديو جديد من الصفر</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onSaveCurrent}
+            className="w-full min-h-[42px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors whitespace-nowrap"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>حفظ المشروع الحالي</span>
+          </button>
+        </div>
 
         <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
           <button
@@ -1014,8 +1032,184 @@ export function StudioSidebar({
                     </select>
                   </div>
                 </div>
+
+                <label className="min-h-[36px] flex items-center gap-2 pt-1 text-xs text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(project.brand.visualStyle?.seamlessLoop)}
+                    onChange={(e) =>
+                      onUpdateBrand({
+                        visualStyle: {
+                          ...project.brand.visualStyle,
+                          seamlessLoop: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#0F172A] w-4 h-4"
+                  />
+                  <span className="font-semibold">تكرار دائري متصل (Seamless Loop لـ Shorts/Reels)</span>
+                </label>
+
+                <label className="min-h-[36px] flex items-center gap-2 text-xs text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={project.brand.visualStyle?.semanticColorCoding !== false}
+                    onChange={(e) =>
+                      onUpdateBrand({
+                        visualStyle: {
+                          ...project.brand.visualStyle,
+                          semanticColorCoding: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#0284C7] w-4 h-4"
+                  />
+                  <span className="font-semibold">تلوين المتغيرات دلالياً (أسلوب 3B1B: س، ص، θ)</span>
+                </label>
+
+                <label className="min-h-[36px] flex items-center gap-2 text-xs text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={project.brand.visualStyle?.spotlightActiveStep !== false}
+                    onChange={(e) =>
+                      onUpdateBrand({
+                        visualStyle: {
+                          ...project.brand.visualStyle,
+                          spotlightActiveStep: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#0284C7] w-4 h-4"
+                  />
+                  <span className="font-semibold">تركيز المخرج (تعتيم الخطوات غير النشطة أثناء الشرح)</span>
+                </label>
               </div>
             </div>
+
+            {/* Teacher Picture-in-Picture (PiP) Corner Bubble */}
+            {(() => {
+              const pip: PipOverlaySettings = project.brand.visualStyle?.pipOverlay || {
+                enabled: false,
+                position: "bottom_left",
+                sizePct: 18,
+                shape: "circle",
+                borderGlow: true,
+              };
+              const setPip = (patch: Partial<PipOverlaySettings>) =>
+                onUpdateBrand({
+                  visualStyle: {
+                    ...project.brand.visualStyle,
+                    pipOverlay: { ...pip, ...patch },
+                  },
+                });
+              return (
+                <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+                  <label className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <span>نافذة المعلم العائمة (PiP: صورة أو فيديو)</span>
+                    <input
+                      type="checkbox"
+                      checked={pip.enabled}
+                      onChange={(e) => setPip({ enabled: e.target.checked })}
+                      className="accent-[#DC2626] w-4 h-4"
+                    />
+                  </label>
+                  {pip.enabled && (
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col gap-2 text-xs">
+                      <label className="min-h-[38px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 font-semibold hover:bg-slate-100 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{pip.mediaDataUrl ? "تغيير صورة/فيديو المعلم" : "رفع صورة أو فيديو قصير للمعلم"}</span>
+                        <input
+                          type="file"
+                          accept="image/*,video/mp4,video/webm"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const isVid = file.type.startsWith("video/");
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === "string") {
+                                setPip({
+                                  enabled: true,
+                                  mediaDataUrl: reader.result,
+                                  mediaType: isVid ? "video" : "image",
+                                });
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                            e.currentTarget.value = "";
+                          }}
+                        />
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: "top_right", label: "أعلى يمين" },
+                            { id: "top_left", label: "أعلى يسار" },
+                            { id: "bottom_right", label: "أسفل يمين" },
+                            { id: "bottom_left", label: "أسفل يسار" },
+                          ] as const
+                        ).map((pos) => (
+                          <button
+                            key={pos.id}
+                            type="button"
+                            onClick={() => setPip({ position: pos.id })}
+                            className={`min-h-[30px] px-2 rounded-lg border text-[11px] font-bold ${
+                              pip.position === pos.id
+                                ? "bg-slate-900 border-slate-900 text-white"
+                                : "bg-white border-slate-200 text-slate-700"
+                            }`}
+                          >
+                            {pos.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 items-center">
+                        <div className="flex items-center gap-1">
+                          {(["circle", "rounded"] as const).map((sh) => (
+                            <button
+                              key={sh}
+                              type="button"
+                              onClick={() => setPip({ shape: sh })}
+                              className={`flex-1 min-h-[28px] rounded border text-[11px] font-bold ${
+                                (pip.shape || "circle") === sh
+                                  ? "bg-slate-900 border-slate-900 text-white"
+                                  : "bg-white border-slate-200 text-slate-600"
+                              }`}
+                            >
+                              {sh === "circle" ? "دائري" : "مربع"}
+                            </button>
+                          ))}
+                        </div>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono-num text-slate-500">
+                            الحجم: {pip.sizePct ?? 18}%
+                          </span>
+                          <input
+                            type="range"
+                            min={14}
+                            max={28}
+                            step={1}
+                            value={pip.sizePct ?? 18}
+                            onChange={(e) => setPip({ sizePct: Number(e.target.value) })}
+                            className="accent-[#0F172A]"
+                          />
+                        </label>
+                      </div>
+                      <label className="flex items-center gap-2 cursor-pointer text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={pip.borderGlow !== false}
+                          onChange={(e) => setPip({ borderGlow: e.target.checked })}
+                          className="accent-[#0F172A] w-3.5 h-3.5"
+                        />
+                        <span>إطار مضيء متناغم مع ألوان القناة</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
               <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
@@ -1041,6 +1235,74 @@ export function StudioSidebar({
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="pt-2 flex flex-col gap-2 text-xs bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] font-semibold text-slate-600">طابع الموسيقى التلقائية</span>
+                  <select
+                    value={project.brand.audioSettings?.musicPreset || "lofi"}
+                    onChange={(e) =>
+                      onUpdateBrand({
+                        audioSettings: {
+                          ...project.brand.audioSettings,
+                          musicPreset: e.target.value as MusicPreset,
+                        },
+                      })
+                    }
+                    className="min-h-[34px] px-2 rounded-lg border border-slate-200 bg-white font-semibold"
+                  >
+                    {MUSIC_PRESET_OPTIONS.map((mp) => (
+                      <option key={mp.value} value={mp.value}>
+                        {mp.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[11px] font-semibold text-slate-600 font-mono-num">
+                    صوت المؤثرات (SFX): {Math.round((project.brand.audioSettings?.sfxVolume ?? 1) * 100)}%
+                  </span>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.5}
+                    step={0.1}
+                    value={project.brand.audioSettings?.sfxVolume ?? 1}
+                    onChange={(e) =>
+                      onUpdateBrand({
+                        audioSettings: {
+                          ...project.brand.audioSettings,
+                          sfxVolume: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full accent-[#0F172A]"
+                  />
+                </div>
+                {project.brand.audioSettings?.customMusicBase64 && (
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-[11px] font-semibold text-slate-600 font-mono-num">
+                      نقطة بداية الموسيقى المرفوعة: {project.brand.audioSettings?.musicStartOffsetSec ?? 0}ث
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={120}
+                      step={1}
+                      value={project.brand.audioSettings?.musicStartOffsetSec ?? 0}
+                      onChange={(e) =>
+                        onUpdateBrand({
+                          audioSettings: {
+                            ...project.brand.audioSettings,
+                            musicStartOffsetSec: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full accent-[#0F172A]"
+                    />
+                  </div>
+                )}
               </div>
             </div>
 

@@ -128,6 +128,7 @@ export const CAPTION_STYLE_OPTIONS: {
   label: string;
 }[] = [
   { id: "pill", label: "خلفية بارزة (Pill)" },
+  { id: "tiktok_pop", label: "كابتشن تيك توك/ريلز (Pop ديناميكي)" },
   { id: "text", label: "نص ملوّن فقط" },
   { id: "underline", label: "خط سفلي متوهّج" },
   { id: "glow", label: "توهّج ناطق مضيء" },
@@ -890,7 +891,7 @@ export function generateUniqueVisualLook(
   const progressBarStyle =
     validAiProg && validAiProg !== prevProg ? validAiProg : pickRandomExcluding(progStyles, prevProg);
 
-  const capStyles: CaptionHighlightStyle[] = ["pill", "text", "underline", "glow"];
+  const capStyles: CaptionHighlightStyle[] = ["pill", "tiktok_pop", "text", "underline", "glow"];
   const validAiCap =
     aiHint?.captionHighlightStyle && capStyles.includes(aiHint.captionHighlightStyle)
       ? aiHint.captionHighlightStyle

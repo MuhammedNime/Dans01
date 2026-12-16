@@ -39,6 +39,7 @@ export interface StudioPreferencesPayload {
   accuracyMode: MathAccuracyMode;
   includeVisualDiagrams: boolean;
   includeChallengeOutro: boolean;
+  startFromZero?: boolean;
   seriesCount: number;
   aspectRatio: VideoAspectRatio;
   exportQuality: ExportQuality;
@@ -230,7 +231,10 @@ export function sanitizeProjectForCloud(
   }
 
   const aspectRatio =
-    project.aspectRatio === "16:9" || project.aspectRatio === "1:1" || project.aspectRatio === "9:16"
+    project.aspectRatio === "16:9" ||
+    project.aspectRatio === "1:1" ||
+    project.aspectRatio === "4:5" ||
+    project.aspectRatio === "9:16"
       ? project.aspectRatio
       : "9:16";
   const exportQuality = project.exportQuality === "720p" ? "720p" : "1080p";
@@ -382,7 +386,10 @@ export async function loadCloudProjects(userUid: string): Promise<MathProject[]>
         description: String(data.description || ""),
         hashtags: String(data.hashtags || ""),
         aspectRatio:
-          data.aspectRatio === "16:9" || data.aspectRatio === "1:1" || data.aspectRatio === "9:16"
+          data.aspectRatio === "16:9" ||
+          data.aspectRatio === "1:1" ||
+          data.aspectRatio === "4:5" ||
+          data.aspectRatio === "9:16"
             ? data.aspectRatio
             : "9:16",
         exportQuality: data.exportQuality === "720p" ? "720p" : "1080p",

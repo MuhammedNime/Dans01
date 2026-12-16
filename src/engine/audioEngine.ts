@@ -83,6 +83,56 @@ export function playSfxTick(ctx: BaseAudioContext, dest: AudioNode, when: number
   osc.stop(when + 0.05);
 }
 
+export function playSfxBuzzer(ctx: BaseAudioContext, dest: AudioNode, when: number, volume = 0.16) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = "sawtooth";
+  osc.frequency.setValueAtTime(175, when);
+  osc.frequency.linearRampToValueAtTime(132, when + 0.24);
+  gain.gain.setValueAtTime(0.001, when);
+  gain.gain.linearRampToValueAtTime(volume, when + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.001, when + 0.28);
+  osc.connect(gain);
+  gain.connect(dest);
+  osc.start(when);
+  osc.stop(when + 0.3);
+}
+
+export function playSfxPencilStroke(ctx: BaseAudioContext, dest: AudioNode, when: number, volume = 0.08) {
+  const src = ctx.createBufferSource();
+  src.buffer = ensureNoiseBuffer(ctx);
+  const filter = ctx.createBiquadFilter();
+  filter.type = "highpass";
+  filter.frequency.setValueAtTime(2400, when);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, when);
+  gain.gain.linearRampToValueAtTime(volume, when + 0.018);
+  gain.gain.exponentialRampToValueAtTime(0.001, when + 0.11);
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(dest);
+  src.start(when);
+  src.stop(when + 0.12);
+}
+
+export function playSfxSuccessFanfare(ctx: BaseAudioContext, dest: AudioNode, when: number, volume = 0.18) {
+  const notes = [523.25, 659.25, 783.99, 1046.5];
+  notes.forEach((f, idx) => {
+    const t = when + idx * 0.06;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(f, t);
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(volume * 0.65, t + 0.018);
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.42);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(t);
+    osc.stop(t + 0.44);
+  });
+}
+
 export function scheduleSlideSfx(
   ctx: BaseAudioContext,
   dest: AudioNode,
@@ -90,52 +140,68 @@ export function scheduleSlideSfx(
   slideStartTime: number,
   slideDuration: number,
   isFirstSlide: boolean,
-  seekOffsetSec = 0
+  seekOffsetSec = 0,
+  sfxVolume = 1.0
 ) {
   const slide = typeof slideOrLayout === "string" ? null : slideOrLayout;
   const layout: SlideLayout = typeof slideOrLayout === "string" ? slideOrLayout : slideOrLayout.layout;
   const safeDur = Math.max(1.2, slideDuration);
   const safeSeek = Math.max(0, seekOffsetSec);
+  const volMul = Math.max(0.1, Math.min(1.6, sfxVolume));
 
-  const at = (offsetSec: number, fn: (when: number) => void) => {
+  const at = (offsetSec: number, fn: (when: number, mul: number) => void) => {
     if (offsetSec < safeSeek - 0.03) return;
     const delta = Math.max(0.005, offsetSec - safeSeek);
-    fn(slideStartTime + delta);
+    fn(slideStartTime + delta, volMul);
   };
 
   if (!isFirstSlide) {
-    at(0, (w) => playSfxWhoosh(ctx, dest, w, 0.12));
+    at(0, (w, m) => playSfxWhoosh(ctx, dest, w, 0.12 * m));
   }
-  at(0.08, (w) => playSfxPop(ctx, dest, w, 0.16));
+  at(0.08, (w, m) => playSfxPop(ctx, dest, w, 0.16 * m));
 
-  if (layout === "radial_answer") {
-    at(0.22, (w) => playSfxDing(ctx, dest, w, 0.18));
+  if (layout === "hero_hook") {
+    at(0.14, (w, m) => playSfxWhoosh(ctx, dest, w, 0.11 * m));
+    at(0.32, (w, m) => playSfxDing(ctx, dest, w, 0.12 * m));
+  } else if (layout === "radial_answer") {
+    at(0.22, (w, m) => playSfxSuccessFanfare(ctx, dest, w, 0.18 * m));
   } else if (layout === "steps_list") {
     const count = Math.min(4, Math.max(2, slide?.steps?.length || 3));
     for (let i = 1; i < count; i++) {
       const t = 0.45 + i * Math.min(0.5, (safeDur - 0.9) / count);
       if (t < safeDur - 0.15) {
-        at(t, (w) => playSfxPop(ctx, dest, w, 0.11));
+        at(t, (w, m) => playSfxPop(ctx, dest, w, 0.11 * m));
       }
     }
     if (safeDur > 1.8) {
-      at(Math.min(safeDur - 0.25, safeDur * 0.88), (w) => playSfxDing(ctx, dest, w, 0.14));
+      at(Math.min(safeDur - 0.25, safeDur * 0.88), (w, m) => playSfxDing(ctx, dest, w, 0.14 * m));
     }
   } else if (layout === "find_mistake") {
     const revealOffset = Math.min(safeDur * 0.52, 1.75);
-    at(0.4, (w) => playSfxTick(ctx, dest, w, 0.1));
+    at(0.4, (w, m) => playSfxTick(ctx, dest, w, 0.1 * m));
     if (revealOffset > 1.05) {
-      at(0.95, (w) => playSfxTick(ctx, dest, w, 0.1));
+      at(0.95, (w, m) => playSfxBuzzer(ctx, dest, w, 0.12 * m));
     }
-    at(revealOffset, (w) => playSfxDing(ctx, dest, w, 0.17));
-  } else if (layout === "challenge_outro") {
-    at(0.6, (w) => playSfxTick(ctx, dest, w, 0.11));
-    if (safeDur > 2.2) {
-      at(1.4, (w) => playSfxTick(ctx, dest, w, 0.11));
-    }
-    if (safeDur > 3.0) {
-      at(2.2, (w) => playSfxTick(ctx, dest, w, 0.11));
-    }
+    at(revealOffset, (w, m) => playSfxDing(ctx, dest, w, 0.17 * m));
+  } else if (layout === "challenge_outro" || layout === "pause_challenge") {
+    const countdownStart = Math.max(0.45, safeDur * 0.22);
+    const stepGap = layout === "pause_challenge" ? 0.55 : 0.72;
+    [0, 1, 2].forEach((stepIdx) => {
+      const t = countdownStart + stepIdx * stepGap;
+      if (t < safeDur * 0.78) {
+        at(t, (w, m) => playSfxTick(ctx, dest, w, (0.1 + stepIdx * 0.02) * m));
+      }
+    });
+    at(Math.min(safeDur - 0.22, safeDur * 0.74), (w, m) => playSfxSuccessFanfare(ctx, dest, w, 0.17 * m));
+  } else if (layout === "viral_puzzle") {
+    at(0.32, (w, m) => playSfxPop(ctx, dest, w, 0.11 * m));
+    at(0.85, (w, m) => playSfxTick(ctx, dest, w, 0.11 * m));
+    at(Math.min(safeDur * 0.62, 1.8), (w, m) => playSfxBuzzer(ctx, dest, w, 0.1 * m));
+    at(Math.min(safeDur - 0.22, safeDur * 0.76), (w, m) => playSfxSuccessFanfare(ctx, dest, w, 0.16 * m));
+  } else if (layout === "visual_3d_solid" || layout === "visual_proof" || layout === "stats_chart") {
+    at(0.28, (w, m) => playSfxWhoosh(ctx, dest, w, 0.08 * m));
+    at(Math.min(safeDur * 0.45, 1.5), (w, m) => playSfxPop(ctx, dest, w, 0.11 * m));
+    at(Math.min(safeDur - 0.2, safeDur * 0.8), (w, m) => playSfxSuccessFanfare(ctx, dest, w, 0.15 * m));
   } else if (layout === "live_solve") {
     const steps = slide ? resolveLiveSolveSteps(slide) : [{ expr: "a", isFinalAnswer: false }, { expr: "b", isFinalAnswer: true }];
     const n = steps.length;
@@ -149,11 +215,11 @@ export function scheduleSlideSfx(
       const span = (weights[idx] / totalW) * tSpan;
       if (cursor < safeDur - 0.15) {
         const cOffset = cursor + 0.02;
-        at(cOffset, (w) => playSfxTick(ctx, dest, w, 0.065));
+        at(cOffset, (w, m) => playSfxPencilStroke(ctx, dest, w, 0.075 * m));
       }
       if (st.isFinalAnswer || idx === n - 1) {
         const finalAt = Math.min(safeDur - 0.2, cursor + span * 0.72);
-        at(finalAt, (w) => playSfxDing(ctx, dest, w, 0.15));
+        at(finalAt, (w, m) => playSfxDing(ctx, dest, w, 0.15 * m));
       }
       cursor += span;
     });
@@ -245,6 +311,8 @@ export const MUSIC_PRESET_OPTIONS: { value: MusicPreset; label: string }[] = [
   { value: "upbeat", label: "حيوي إيقاعي (Upbeat)" },
   { value: "calm", label: "تأملي علمي (Calm)" },
   { value: "tension", label: "حماسي وتشويق (Challenge)" },
+  { value: "cinematic", label: "ملحمي سينمائي (3B1B)" },
+  { value: "quiz_show", label: "مسابقات وتحدي (Quiz)" },
 ];
 
 /**
@@ -325,6 +393,32 @@ export function scheduleBackgroundMusic(
       beatDur: 0.36,
       padWave: "triangle",
       bassWave: "sawtooth",
+      pulseBeats: [0, 1, 2, 3],
+      arpeggio: true,
+    },
+    cinematic: {
+      chords: [
+        [146.83, 220.0, 293.66, 349.23], // Dm9 warm low
+        [174.61, 261.63, 349.23, 440.0], // Fmaj7
+        [130.81, 196.0, 261.63, 329.63], // C
+        [164.81, 246.94, 329.63, 392.0], // Em7
+      ],
+      beatDur: 0.62,
+      padWave: "sine",
+      bassWave: "triangle",
+      pulseBeats: [0, 2, 3],
+      arpeggio: true,
+    },
+    quiz_show: {
+      chords: [
+        [261.63, 329.63, 392.0, 523.25], // C
+        [293.66, 349.23, 440.0, 587.33], // Dm
+        [329.63, 392.0, 493.88, 659.25], // Em
+        [293.66, 392.0, 493.88, 587.33], // G
+      ],
+      beatDur: 0.34,
+      padWave: "triangle",
+      bassWave: "triangle",
       pulseBeats: [0, 1, 2, 3],
       arpeggio: true,
     },
@@ -427,7 +521,8 @@ export function scheduleCustomMusicBuffer(
   buffer: AudioBuffer,
   startTime: number,
   totalDuration: number,
-  volume: number
+  volume: number,
+  startOffsetSec = 0
 ): () => void {
   if (volume <= 0.001 || totalDuration <= 0) {
     return () => {};
@@ -440,7 +535,9 @@ export function scheduleCustomMusicBuffer(
   src.buffer = buffer;
   src.loop = true;
   src.connect(gain);
-  src.start(startTime);
+  const safeOffset =
+    buffer.duration > 0.25 ? Math.max(0, startOffsetSec) % buffer.duration : 0;
+  src.start(startTime, safeOffset);
   src.stop(startTime + totalDuration + 0.05);
 
   return () => {

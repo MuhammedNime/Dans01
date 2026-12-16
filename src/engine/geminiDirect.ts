@@ -1,38 +1,67 @@
 import type {
+  AbHookVariant,
   MathSlide,
   PlanChatStage,
   QuestionAnalysisSummary,
   QuotaCategoryId,
   QuotaStatusSnapshot,
   VideoPlanProposal,
+  ViralIdeaArchetype,
+  ViralIdeaCard,
 } from "../types";
 import { clientQuotaTracker } from "./clientQuota";
 import {
   ALLOWED_VOICES,
+  ARCHITECT_AUDIT_SYSTEM_INSTRUCTION,
+  abHooksResponseSchema,
+  architectAuditResponseSchema,
   batchSlidesSchema,
+  buildAbHooksPrompt,
+  buildArchitectAuditPrompt,
   buildBatchSlidesPrompt,
+  buildCrossSlideFactCheckPrompt,
+  buildFallbackAbHooks,
+  buildFallbackViralIdeas,
+  buildFallbackYoutubeGrowthPack,
   buildImproveSlidePrompt,
   buildLessonArchitectPrompt,
   buildLessonPrompt,
+  buildPlanAuditPrompt,
   buildPlanChatPrompt,
   buildRepairSlidePrompt,
+  buildViralIdeasPrompt,
+  buildYoutubeGrowthPrompt,
+  CROSS_SLIDE_FACT_CHECK_SYSTEM_INSTRUCTION,
+  type CrossSlideFactCheckResult,
+  crossSlideFactCheckResponseSchema,
   type ImproveSlideLessonContext,
   isRotatableKeyErrorText,
   isTransientErrorText,
   LESSON_SYSTEM_INSTRUCTION,
   lessonArchitectSchema,
   lessonResponseSchema,
+  normalizeCrossSlideFactCheck,
   normalizeNarrationForTts,
+  normalizePlanAuditPayload,
   normalizeSlidePayload,
+  normalizeViralIdeaCards,
   normalizeVisualDirection,
+  normalizeYoutubeGrowthPack,
   parseApiKeyList,
   parseModelJsonObject,
+  PLAN_AUDITOR_SYSTEM_INSTRUCTION,
   PLAN_CHAT_SYSTEM_INSTRUCTION,
+  planAuditResponseSchema,
   planChatResponseSchema,
   type PlannedSlideOutline,
   repairSlideSchema,
+  runDeterministicOutlineChecks,
   slideItemSchema,
   splitTextForTtsChunks,
+  VIRAL_IDEAS_SYSTEM_INSTRUCTION,
+  viralIdeasResponseSchema,
+  YOUTUBE_GROWTH_SYSTEM_INSTRUCTION,
+  youtubeGrowthResponseSchema,
 } from "./lessonSchema";
 import type { VisualDirectionHint } from "./visualDirector";
 import { autoFixAllSlides, autoFixSlide, getSlideErrorMessages } from "./mathValidator";
@@ -442,6 +471,7 @@ export async function generateLessonDirect(params: {
   accuracyMode?: string;
   approvedPlan?: string;
   mathDomain?: string;
+  startFromZero?: boolean;
   onProgress?: (percent: number, stage: string) => void;
   signal?: AbortSignal;
 }): Promise<{
@@ -457,6 +487,7 @@ export async function generateLessonDirect(params: {
   const isAutoSlideCount = params.slideCount === "auto" || params.slideCount === 0;
   const numericCount = isAutoSlideCount ? 0 : Math.min(120, Math.max(3, Number(params.slideCount) || 10));
   const isDeep = params.accuracyMode === "deep";
+  const startFromZero = params.startFromZero !== false;
   const mathDomain = resolveMathDomain(params.mathDomain);
   const effectiveDomain =
     mathDomain === "auto" && params.topic ? inferMathDomainFromTopic(params.topic) : mathDomain;
@@ -492,6 +523,7 @@ export async function generateLessonDirect(params: {
     callCategory?: QuotaCategoryId;
     itemCountHint?: number;
     allowShortWait?: boolean;
+    systemInstruction?: string;
   }): Promise<Record<string, unknown>> => {
     const callCategory = callParams.callCategory ?? lessonCategory;
     return runWithKeyRotation(
@@ -510,7 +542,7 @@ export async function generateLessonDirect(params: {
             apiKey,
             callParams.model,
             {
-              systemInstruction: { parts: [{ text: LESSON_SYSTEM_INSTRUCTION }] },
+              systemInstruction: { parts: [{ text: callParams.systemInstruction || LESSON_SYSTEM_INSTRUCTION }] },
               contents: [{ role: "user", parts }],
               generationConfig: {
                 responseMimeType: "application/json",
@@ -564,6 +596,7 @@ export async function generateLessonDirect(params: {
     callCategory?: QuotaCategoryId;
     itemCountHint?: number;
     preferMedium?: boolean;
+    systemInstruction?: string;
   }): Promise<Record<string, unknown>> => {
     const callRole = callParams.callRole ?? role;
     const callCategory = callParams.callCategory ?? lessonCategory;
@@ -629,6 +662,16 @@ export async function generateLessonDirect(params: {
     const coreQuestion = String(r.coreQuestion || "").trim();
     const exactFinalAnswer = String(r.exactFinalAnswer || "").trim();
     if (!coreQuestion && !exactFinalAnswer) return undefined;
+    const workedExamples = Array.isArray(r.workedExamples)
+      ? r.workedExamples.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 8)
+      : undefined;
+    const verificationBadges =
+      r.verificationBadges && typeof r.verificationBadges === "object"
+        ? (r.verificationBadges as QuestionAnalysisSummary["verificationBadges"])
+        : undefined;
+    const verificationNotes = Array.isArray(r.verificationNotes)
+      ? r.verificationNotes.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 8)
+      : undefined;
     return {
       coreQuestion,
       mathDomain: String(r.mathDomain || "").trim(),
@@ -640,6 +683,10 @@ export async function generateLessonDirect(params: {
       ...(typeof r.strictScopeRule === "string" && r.strictScopeRule.trim()
         ? { strictScopeRule: r.strictScopeRule.trim() }
         : {}),
+      ...(workedExamples && workedExamples.length > 0 ? { workedExamples } : {}),
+      ...(verificationBadges ? { verificationBadges } : {}),
+      ...(verificationNotes && verificationNotes.length > 0 ? { verificationNotes } : {}),
+      ...(typeof r.verifiedAt === "string" && r.verifiedAt ? { verifiedAt: r.verifiedAt } : {}),
     };
   };
 
@@ -666,6 +713,7 @@ export async function generateLessonDirect(params: {
           accuracyMode: params.accuracyMode,
           approvedPlan: params.approvedPlan,
           mathDomain: effectiveDomain,
+          startFromZero,
         });
         const arch = await runWithDirectLadder({
           promptText: architectPrompt,
@@ -675,7 +723,7 @@ export async function generateLessonDirect(params: {
           itemCountHint: 1,
           preferMedium: true,
         });
-        const planned = Array.isArray(arch.plannedSlides)
+        let planned = Array.isArray(arch.plannedSlides)
           ? (arch.plannedSlides as PlannedSlideOutline[]).filter(
               (p) => Boolean(p && typeof p === "object" && (p.title || p.mathTarget))
             )
@@ -687,6 +735,47 @@ export async function generateLessonDirect(params: {
             arch.questionAnalysis && typeof arch.questionAnalysis === "object"
               ? (arch.questionAnalysis as Record<string, unknown>)
               : { coreQuestion: params.topic };
+
+          // Stage 1.5: Audit architect outline (deep mode or deterministic flags)
+          const deterministicFlags = runDeterministicOutlineChecks(planned, startFromZero);
+          if ((isDeep || deterministicFlags.length > 0) && !params.signal?.aborted) {
+            setStageProgress(20, "تدقيق الخطة الرياضية والتأكد من البدء من الصفر والأمثلة...");
+            try {
+              const outlineAuditPrompt = buildArchitectAuditPrompt({
+                topic: params.topic || String(rawQuestionAnalysis.coreQuestion || "حل المسألة"),
+                questionAnalysis: rawQuestionAnalysis,
+                plannedSlides: planned,
+                deterministicFlags,
+                startFromZero,
+                mathDomain: effectiveDomain,
+              });
+              const auditedArch = await runWithDirectLadder({
+                promptText: outlineAuditPrompt,
+                schema: architectAuditResponseSchema as Record<string, unknown>,
+                withImage: false,
+                primaryTimeoutMs: 26000,
+                callRole: "ai",
+                callCategory: "videoLesson",
+                itemCountHint: 1,
+                preferMedium: true,
+                systemInstruction: ARCHITECT_AUDIT_SYSTEM_INSTRUCTION,
+              });
+              const auditedSlides = Array.isArray(auditedArch.plannedSlides)
+                ? (auditedArch.plannedSlides as PlannedSlideOutline[]).filter(
+                    (p) => Boolean(p && typeof p === "object" && (p.title || p.mathTarget))
+                  )
+                : [];
+              if (auditedSlides.length >= 3) {
+                planned = auditedSlides;
+              }
+              if (auditedArch.questionAnalysis && typeof auditedArch.questionAnalysis === "object") {
+                rawQuestionAnalysis = auditedArch.questionAnalysis as Record<string, unknown>;
+              }
+            } catch {
+              // skip non-fatal stage 1.5 outline audit
+            }
+          }
+
           const batchSize = isDeep ? 4 : 5;
           const totalBatches = Math.ceil(planned.length / batchSize);
           const previousSummary: string[] = [];
@@ -709,6 +798,7 @@ export async function generateLessonDirect(params: {
               gradeLevel: params.gradeLevel,
               accuracyMode: params.accuracyMode,
               mathDomain: effectiveDomain,
+              startFromZero,
             });
             const batchRes = await runWithDirectLadder({
               promptText: batchPrompt,
@@ -761,6 +851,7 @@ export async function generateLessonDirect(params: {
         accuracyMode: params.accuracyMode,
         approvedPlan: params.approvedPlan,
         mathDomain: effectiveDomain,
+        startFromZero,
       });
       const isLarge = isAutoSlideCount || numericCount > 12;
       const primaryTimeoutMs = isLarge ? 105000 : isDeep ? 95000 : hasImage ? 75000 : 70000;
@@ -791,17 +882,79 @@ export async function generateLessonDirect(params: {
     const guardrailedSlides = enforceLessonDomainGuardrails(fixedSlides, mathDomain);
     const slides = diversifyConsecutiveLayouts(guardrailedSlides);
 
-    const flaggedIndices: number[] = [];
+    // Stage 3.5: Cross-slide AI Fact-Checker + JS structural validation + targeted repair
+    const aiIssuesBySlide = new Map<number, string[]>();
+    if (isDeep && !params.signal?.aborted) {
+      setStageProgress(86, "تدقيق المعلومات والأمثلة ومطابقة الصوت مع الشاشة...");
+      try {
+        const fcPrompt = buildCrossSlideFactCheckPrompt({
+          topic: params.topic || String(parsedMeta.title || "درس رياضيات"),
+          questionAnalysis: rawQuestionAnalysis,
+          slides,
+          startFromZero,
+        });
+        const fcRaw = await runWithDirectLadder({
+          promptText: fcPrompt,
+          schema: crossSlideFactCheckResponseSchema as Record<string, unknown>,
+          withImage: false,
+          primaryTimeoutMs: 28000,
+          callRole: "ai",
+          callCategory: "videoLesson",
+          itemCountHint: 1,
+          preferMedium: true,
+          systemInstruction: CROSS_SLIDE_FACT_CHECK_SYSTEM_INSTRUCTION,
+        });
+        const fc = normalizeCrossSlideFactCheck(fcRaw, slides.length);
+        for (const f of fc.findings) {
+          if (f.severity === "error" || !fc.mathVerified) {
+            const cur = aiIssuesBySlide.get(f.slideIndex) || [];
+            cur.push(f.fixInstruction ? `${f.issue} — التصحيح المطلوب: ${f.fixInstruction}` : f.issue);
+            aiIssuesBySlide.set(f.slideIndex, cur);
+          }
+        }
+        const baseQa: Record<string, unknown> = rawQuestionAnalysis
+          ? { ...rawQuestionAnalysis }
+          : {
+              coreQuestion: params.topic || String(parsedMeta.title || "حل المسألة"),
+              mathDomain: String(effectiveDomain),
+              solvedStepsCheck: fc.verifiedSummary,
+              exactFinalAnswer: "",
+            };
+        if (fc.workedExamples.length > 0 && !Array.isArray(baseQa.workedExamples)) {
+          baseQa.workedExamples = fc.workedExamples;
+        }
+        baseQa.verificationBadges = {
+          mathVerified: fc.mathVerified && aiIssuesBySlide.size === 0,
+          fromZeroVerified: fc.fromZeroVerified,
+          examplesVerified: fc.examplesVerified,
+        };
+        baseQa.verificationNotes = [fc.verifiedSummary, ...fc.verificationNotes].filter(Boolean).slice(0, 6);
+        baseQa.verifiedAt = new Date().toISOString();
+        rawQuestionAnalysis = baseQa;
+      } catch {
+        // non-fatal fact-check skip
+      }
+    }
+
+    const flaggedIndicesSet = new Set<number>();
     slides.forEach((sl, idx) => {
-      if (getSlideErrorMessages(sl).length > 0) flaggedIndices.push(idx);
+      if (getSlideErrorMessages(sl).length > 0) flaggedIndicesSet.add(idx);
     });
+    for (const idx of aiIssuesBySlide.keys()) {
+      flaggedIndicesSet.add(idx);
+    }
+    const flaggedIndices = Array.from(flaggedIndicesSet);
+
     if (flaggedIndices.length > 0 && !params.signal?.aborted) {
-      const repairTargets = flaggedIndices.slice(0, 2);
-      setStageProgress(90, `مراجعة وتصحيح ${repairTargets.length} مشهد لضمان الدقة الرياضية...`);
+      const repairTargets = flaggedIndices.slice(0, 4);
+      setStageProgress(91, `إصلاح وتدقيق ${repairTargets.length} مشهد لضمان الدقة الرياضية 100%...`);
       for (const rIdx of repairTargets) {
         if (params.signal?.aborted) break;
         const targetSlide = slides[rIdx];
-        const errMsgs = getSlideErrorMessages(targetSlide);
+        const errMsgs = [
+          ...getSlideErrorMessages(targetSlide),
+          ...(aiIssuesBySlide.get(rIdx) || []),
+        ];
         if (errMsgs.length === 0) continue;
         try {
           const repairPrompt = buildRepairSlidePrompt({
@@ -814,7 +967,7 @@ export async function generateLessonDirect(params: {
             promptText: repairPrompt,
             schema: repairSlideSchema as Record<string, unknown>,
             withImage: false,
-            primaryTimeoutMs: 26000,
+            primaryTimeoutMs: 28000,
             callRole: "ai",
             callCategory: "videoLesson",
             itemCountHint: 1,
@@ -826,12 +979,16 @@ export async function generateLessonDirect(params: {
           const normRepaired = normalizeSlidePayload(repairedObj, rIdx, targetSlide.id);
           const autoRepaired = autoFixSlide(normRepaired as unknown as MathSlide);
           const checked = enforceLessonDomainGuardrails([autoRepaired], mathDomain)[0];
-          if (checked && getSlideErrorMessages(checked).length <= errMsgs.length) {
+          if (checked && getSlideErrorMessages(checked).length <= getSlideErrorMessages(targetSlide).length) {
             slides[rIdx] = checked;
           }
         } catch {
           // ignore non-fatal repair failure
         }
+      }
+      if (rawQuestionAnalysis && aiIssuesBySlide.size > 0 && rawQuestionAnalysis.verificationBadges) {
+        const vb = rawQuestionAnalysis.verificationBadges as Record<string, boolean>;
+        vb.mathVerified = slides.every((sl) => getSlideErrorMessages(sl).length === 0);
       }
     }
 
@@ -947,6 +1104,7 @@ export async function planLessonChatDirect(params: {
   forceBuildPlan?: boolean;
   imageBase64?: string;
   imageMimeType?: string;
+  startFromZero?: boolean;
 }): Promise<{ chatStage: PlanChatStage; reply: string; proposedPlan: VideoPlanProposal | null }> {
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
   const role: ApiKeyRole = hasImage ? "vision" : "ai";
@@ -966,6 +1124,7 @@ export async function planLessonChatDirect(params: {
     hasActivePlan: params.hasActivePlan,
     activePlanTitle: params.activePlanTitle,
     forceBuildPlan: params.forceBuildPlan,
+    startFromZero: params.startFromZero,
   });
 
   const parts = hasImage
@@ -1042,10 +1201,39 @@ export async function planLessonChatDirect(params: {
         : rawStage === "plan_ready" || parsed.proposedPlan
           ? "plan_ready"
           : "discussing";
+
+    let finalProposedPlan =
+      parsed.proposedPlan && typeof parsed.proposedPlan === "object"
+        ? (parsed.proposedPlan as VideoPlanProposal)
+        : null;
+
+    // Mandatory AI Critic / Auditor pass whenever the model produces a plan
+    if (finalProposedPlan && (chatStage === "plan_ready" || chatStage === "execute_now")) {
+      try {
+        const conversationSummary = cleanMessages
+          .slice(-6)
+          .map((m) => `${m.role === "user" ? "المستخدم" : "الذكاء"}: ${m.text}`)
+          .join("\n");
+        finalProposedPlan = await auditPlanDirect({
+          plan: finalProposedPlan,
+          conversationSummary,
+          gradeLevel: params.gradeLevel,
+          mathDomain: resolveMathDomain(params.mathDomain),
+          startFromZero: params.startFromZero,
+        });
+      } catch {
+        // fallback cleanly to original plan if audit fails on transient quota error
+      }
+    }
+
+    if (chatStage === "discussing" && !params.forceBuildPlan) {
+      finalProposedPlan = null;
+    }
+
     return {
       chatStage,
       reply: String(parsed.reply || "أهلاً بك! لنناقش فكرة الفيديو والقاعدة الأساسية أولاً:"),
-      proposedPlan: (parsed.proposedPlan as VideoPlanProposal | undefined) || null,
+      proposedPlan: finalProposedPlan,
     };
   } catch (err) {
     throw formatUserError(err);
@@ -1138,5 +1326,484 @@ export async function generateTtsDirect(params: {
     };
   } catch (err) {
     throw formatUserError(err);
+  }
+}
+
+export async function generateAbHooksDirect(params: {
+  title: string;
+  topic?: string;
+  mainExpression: string;
+  narration?: string;
+}): Promise<AbHookVariant[]> {
+  const prompt = buildAbHooksPrompt(params);
+  const invoke = async (model: string, thinkingLevel: "LOW" | null, timeoutMs: number) =>
+    runWithKeyRotation("ai", "slideImprove", async (apiKey, slotId) => {
+      const execute = async (withSchema: boolean) =>
+        callGeminiRest(
+          apiKey,
+          model,
+          {
+            systemInstruction: {
+              parts: [{ text: "أنت خبير تسويق فيديوهات تعليمية قصيرة. أعد JSON صالحاً فقط يحتوي 3 خطافات عربية قوية." }],
+            },
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              ...(withSchema ? { responseSchema: abHooksResponseSchema } : {}),
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+            },
+          },
+          timeoutMs
+        );
+      let resp;
+      try {
+        resp = await execute(true);
+      } catch (schemaErr) {
+        const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+        if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+          resp = await execute(false);
+        } else {
+          throw schemaErr;
+        }
+      }
+      const parsed = parseModelJsonObject(extractRestText(resp));
+      const usage = extractRestUsage(resp);
+      clientQuotaTracker.recordSuccess({
+        category: "slideImprove",
+        role: "ai",
+        slotId,
+        model,
+        promptTokens: usage.promptTokens,
+        outputTokens: usage.outputTokens,
+        itemsGenerated: 3,
+      });
+      return parsed;
+    });
+
+  try {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = await invoke("gemini-4-hydrogen", "LOW", 18000);
+    } catch {
+      parsed = await invoke("gemini-3.5-flash-lite", null, 18000);
+    }
+    const rawHooks = Array.isArray(parsed.hooks) ? parsed.hooks : [];
+    if (rawHooks.length >= 2) {
+      return rawHooks.slice(0, 3).map((h: Record<string, unknown>, i: number) => ({
+        id: String(h.id || `hook-${i + 1}`),
+        styleLabel: String(h.styleLabel || `خطاف ${i + 1}`),
+        title: String(h.title || params.title),
+        kicker: String(h.kicker || "تحدي سريع"),
+        mainExpression: String(h.mainExpression || params.mainExpression),
+        badgeText: String(h.badgeText || ""),
+        narration: String(h.narration || h.title || ""),
+      }));
+    }
+    return buildFallbackAbHooks({ title: params.title, mainExpression: params.mainExpression });
+  } catch {
+    return buildFallbackAbHooks({ title: params.title, mainExpression: params.mainExpression });
+  }
+}
+
+export async function generateViralIdeasDirect(params: {
+  archetype?: ViralIdeaArchetype;
+  mathDomain?: string;
+  gradeLevel?: string;
+  aspectRatio?: string;
+  seedTopic?: string;
+  avoidTitles?: string[];
+  startFromZero?: boolean;
+}): Promise<{ ideas: ViralIdeaCard[]; source: "ai" | "curated" }> {
+  const resolvedDomain = resolveMathDomain(params.mathDomain);
+  const prompt = buildViralIdeasPrompt({
+    archetype: params.archetype,
+    mathDomain: resolvedDomain,
+    gradeLevel: params.gradeLevel,
+    aspectRatio: params.aspectRatio,
+    seedTopic: params.seedTopic,
+    avoidTitles: params.avoidTitles,
+    startFromZero: params.startFromZero,
+  });
+
+  const invoke = async (
+    model: string,
+    thinkingLevel: "LOW" | "MEDIUM" | null,
+    timeoutMs: number
+  ) =>
+    runWithKeyRotation("ai", "planChat", async (apiKey, slotId) => {
+      const execute = async (withSchema: boolean) =>
+        callGeminiRest(
+          apiKey,
+          model,
+          {
+            systemInstruction: {
+              parts: [{ text: VIRAL_IDEAS_SYSTEM_INSTRUCTION }],
+            },
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              ...(withSchema ? { responseSchema: viralIdeasResponseSchema } : {}),
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+            },
+          },
+          timeoutMs
+        );
+
+      let resp;
+      try {
+        resp = await execute(true);
+      } catch (schemaErr) {
+        const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+        if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+          resp = await execute(false);
+        } else {
+          throw schemaErr;
+        }
+      }
+      const parsed = parseModelJsonObject(extractRestText(resp));
+      const usage = extractRestUsage(resp);
+      clientQuotaTracker.recordSuccess({
+        category: "planChat",
+        role: "ai",
+        slotId,
+        model,
+        promptTokens: usage.promptTokens,
+        outputTokens: usage.outputTokens,
+        itemsGenerated: 4,
+      });
+      return parsed;
+    });
+
+  try {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = await invoke("gemini-4-hydrogen", "MEDIUM", 24000);
+    } catch {
+      parsed = await invoke("gemini-3.5-flash-lite", null, 22000);
+    }
+    const ideas = normalizeViralIdeaCards(parsed.ideas, resolvedDomain);
+    if (ideas.length >= 2) {
+      return { ideas, source: "ai" };
+    }
+    return {
+      ideas: buildFallbackViralIdeas({
+        archetype: params.archetype,
+        mathDomain: resolvedDomain,
+        seedTopic: params.seedTopic,
+      }),
+      source: "curated",
+    };
+  } catch {
+    return {
+      ideas: buildFallbackViralIdeas({
+        archetype: params.archetype,
+        mathDomain: resolvedDomain,
+        seedTopic: params.seedTopic,
+      }),
+      source: "curated",
+    };
+  }
+}
+
+export async function auditPlanDirect(params: {
+  plan: VideoPlanProposal;
+  conversationSummary?: string;
+  gradeLevel?: string;
+  mathDomain?: string;
+  startFromZero?: boolean;
+}): Promise<VideoPlanProposal> {
+  const prompt = buildPlanAuditPrompt({
+    plan: params.plan,
+    conversationSummary: params.conversationSummary,
+    gradeLevel: params.gradeLevel,
+    mathDomain: resolveMathDomain(params.mathDomain),
+    startFromZero: params.startFromZero,
+  });
+
+  const invokeAudit = async (
+    model: string,
+    thinkingLevel: "LOW" | "MEDIUM" | null,
+    timeoutMs: number
+  ) =>
+    runWithKeyRotation("ai", "planChat", async (apiKey, slotId) => {
+      const execute = async (withSchema: boolean) =>
+        callGeminiRest(
+          apiKey,
+          model,
+          {
+            systemInstruction: { parts: [{ text: PLAN_AUDITOR_SYSTEM_INSTRUCTION }] },
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              ...(withSchema ? { responseSchema: planAuditResponseSchema } : {}),
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+            },
+          },
+          timeoutMs
+        );
+      let resp;
+      try {
+        resp = await execute(true);
+      } catch (schemaErr) {
+        const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+        if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+          resp = await execute(false);
+        } else {
+          throw schemaErr;
+        }
+      }
+      const parsedObj = parseModelJsonObject(extractRestText(resp));
+      const usage = extractRestUsage(resp);
+      clientQuotaTracker.recordSuccess({
+        category: "planChat",
+        role: "ai",
+        slotId,
+        model,
+        promptTokens: usage.promptTokens,
+        outputTokens: usage.outputTokens,
+        itemsGenerated: 1,
+      });
+      return parsedObj;
+    });
+
+  try {
+    let auditRaw: Record<string, unknown>;
+    try {
+      auditRaw = await invokeAudit("gemini-4-hydrogen", "MEDIUM", 26000);
+    } catch (primaryErr) {
+      const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      if (!isTransientErrorText(msg) && !msg.includes("429") && !msg.includes("RESOURCE_EXHAUSTED")) {
+        throw primaryErr;
+      }
+      auditRaw = await invokeAudit("gemini-3.5-flash-lite", null, 22000);
+    }
+    return normalizePlanAuditPayload(auditRaw, params.plan);
+  } catch (err) {
+    throw formatUserError(err);
+  }
+}
+
+export async function verifyLessonDirect(params: {
+  title: string;
+  slides: MathSlide[];
+  questionAnalysis?: Record<string, unknown>;
+  mathDomain?: string;
+  startFromZero?: boolean;
+}): Promise<{ slides: MathSlide[]; repairedCount: number; factCheck: CrossSlideFactCheckResult }> {
+  const mathDomain = resolveMathDomain(params.mathDomain);
+  let workingSlides = autoFixAllSlides(params.slides);
+  const fcPrompt = buildCrossSlideFactCheckPrompt({
+    topic: params.title,
+    questionAnalysis: params.questionAnalysis,
+    slides: workingSlides,
+    startFromZero: params.startFromZero,
+  });
+
+  const invokeCall = async (
+    model: string,
+    thinkingLevel: "LOW" | "MEDIUM" | null,
+    systemInstruction: string,
+    promptText: string,
+    schema: Record<string, unknown>,
+    timeoutMs: number
+  ) =>
+    runWithKeyRotation("ai", "slideImprove", async (apiKey, slotId) => {
+      const execute = async (withSchema: boolean) =>
+        callGeminiRest(
+          apiKey,
+          model,
+          {
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents: [{ role: "user", parts: [{ text: promptText }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              ...(withSchema ? { responseSchema: schema } : {}),
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+            },
+          },
+          timeoutMs
+        );
+      let resp;
+      try {
+        resp = await execute(true);
+      } catch (schemaErr) {
+        const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+        if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+          resp = await execute(false);
+        } else {
+          throw schemaErr;
+        }
+      }
+      const parsedObj = parseModelJsonObject(extractRestText(resp));
+      const usage = extractRestUsage(resp);
+      clientQuotaTracker.recordSuccess({
+        category: "slideImprove",
+        role: "ai",
+        slotId,
+        model,
+        promptTokens: usage.promptTokens,
+        outputTokens: usage.outputTokens,
+        itemsGenerated: 1,
+      });
+      return parsedObj;
+    });
+
+  try {
+    let fcRaw: Record<string, unknown>;
+    try {
+      fcRaw = await invokeCall(
+        "gemini-4-hydrogen",
+        "MEDIUM",
+        CROSS_SLIDE_FACT_CHECK_SYSTEM_INSTRUCTION,
+        fcPrompt,
+        crossSlideFactCheckResponseSchema as Record<string, unknown>,
+        28000
+      );
+    } catch (primaryErr) {
+      const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      if (!isTransientErrorText(msg) && !msg.includes("429") && !msg.includes("RESOURCE_EXHAUSTED")) {
+        throw primaryErr;
+      }
+      fcRaw = await invokeCall(
+        "gemini-3.5-flash-lite",
+        null,
+        CROSS_SLIDE_FACT_CHECK_SYSTEM_INSTRUCTION,
+        fcPrompt,
+        crossSlideFactCheckResponseSchema as Record<string, unknown>,
+        24000
+      );
+    }
+
+    const fc = normalizeCrossSlideFactCheck(fcRaw, workingSlides.length);
+    const issuesByIdx = new Map<number, string[]>();
+    workingSlides.forEach((sl, idx) => {
+      const jsErrs = getSlideErrorMessages(sl);
+      if (jsErrs.length > 0) issuesByIdx.set(idx, jsErrs);
+    });
+    for (const f of fc.findings) {
+      if (f.severity === "error" || !fc.mathVerified) {
+        const cur = issuesByIdx.get(f.slideIndex) || [];
+        cur.push(f.fixInstruction ? `${f.issue} — التصحيح المطلوب: ${f.fixInstruction}` : f.issue);
+        issuesByIdx.set(f.slideIndex, cur);
+      }
+    }
+
+    let repairedCount = 0;
+    const targets = Array.from(issuesByIdx.keys()).slice(0, 4);
+    for (const rIdx of targets) {
+      const targetSlide = workingSlides[rIdx];
+      const errMsgs = issuesByIdx.get(rIdx) || [];
+      if (!targetSlide || errMsgs.length === 0) continue;
+      try {
+        const repairPrompt = buildRepairSlidePrompt({
+          topic: params.title,
+          questionAnalysis: params.questionAnalysis,
+          slide: targetSlide as unknown as Record<string, unknown>,
+          issues: errMsgs,
+        });
+        const repairedWrap = await invokeCall(
+          "gemini-4-hydrogen",
+          "LOW",
+          LESSON_SYSTEM_INSTRUCTION,
+          repairPrompt,
+          repairSlideSchema as Record<string, unknown>,
+          26000
+        );
+        const repairedObj =
+          repairedWrap.slide && typeof repairedWrap.slide === "object"
+            ? (repairedWrap.slide as Record<string, unknown>)
+            : repairedWrap;
+        const normRepaired = normalizeSlidePayload(repairedObj, rIdx, targetSlide.id);
+        const autoRepaired = autoFixSlide(normRepaired as unknown as MathSlide);
+        const checked = enforceLessonDomainGuardrails([autoRepaired], mathDomain)[0];
+        if (checked) {
+          workingSlides[rIdx] = {
+            ...checked,
+            id: targetSlide.id,
+            audioBase64: undefined,
+            audioDurationSec: undefined,
+          };
+          repairedCount++;
+        }
+      } catch {
+        // skip non-fatal repair error
+      }
+    }
+
+    return { slides: workingSlides, repairedCount, factCheck: fc };
+  } catch (err) {
+    throw formatUserError(err);
+  }
+}
+
+export async function generateYoutubeGrowthDirect(params: {
+  title: string;
+  description?: string;
+  hashtags?: string;
+  slides: { index: number; title: string; mainExpression: string; narration: string }[];
+}): Promise<import("../types").YoutubeGrowthPack> {
+  const prompt = buildYoutubeGrowthPrompt(params);
+  const invoke = async (
+    model: string,
+    thinkingLevel: "LOW" | "MEDIUM" | null,
+    timeoutMs: number
+  ) =>
+    runWithKeyRotation("ai", "slideImprove", async (apiKey, slotId) => {
+      const execute = async (withSchema: boolean) =>
+        callGeminiRest(
+          apiKey,
+          model,
+          {
+            systemInstruction: { parts: [{ text: YOUTUBE_GROWTH_SYSTEM_INSTRUCTION }] },
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              ...(withSchema ? { responseSchema: youtubeGrowthResponseSchema } : {}),
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+            },
+          },
+          timeoutMs
+        );
+      let resp;
+      try {
+        resp = await execute(true);
+      } catch (schemaErr) {
+        const sm = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+        if (sm.includes("400") || sm.includes("INVALID_ARGUMENT")) {
+          resp = await execute(false);
+        } else {
+          throw schemaErr;
+        }
+      }
+      const parsedObj = parseModelJsonObject(extractRestText(resp));
+      const usage = extractRestUsage(resp);
+      clientQuotaTracker.recordSuccess({
+        category: "slideImprove",
+        role: "ai",
+        slotId,
+        model,
+        promptTokens: usage.promptTokens,
+        outputTokens: usage.outputTokens,
+        itemsGenerated: 1,
+      });
+      return parsedObj;
+    });
+
+  try {
+    let raw: Record<string, unknown>;
+    try {
+      raw = await invoke("gemini-4-hydrogen", "LOW", 24000);
+    } catch {
+      raw = await invoke("gemini-3.5-flash-lite", null, 22000);
+    }
+    return normalizeYoutubeGrowthPack(raw, {
+      title: params.title,
+      slides: params.slides,
+    });
+  } catch {
+    return buildFallbackYoutubeGrowthPack({
+      title: params.title,
+      slides: params.slides,
+    });
   }
 }

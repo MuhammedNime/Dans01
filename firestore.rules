@@ -73,7 +73,7 @@ service cloud.firestore {
              data.description.size() <= 4000 &&
              data.hashtags is string &&
              data.hashtags.size() <= 500 &&
-             (!('aspectRatio' in data) || (data.aspectRatio is string && data.aspectRatio.size() <= 10 && data.aspectRatio in ['9:16', '16:9', '1:1'])) &&
+             (!('aspectRatio' in data) || (data.aspectRatio is string && data.aspectRatio.size() <= 10 && data.aspectRatio in ['9:16', '16:9', '1:1', '4:5'])) &&
              (!('exportQuality' in data) || (data.exportQuality is string && data.exportQuality.size() <= 10 && data.exportQuality in ['1080p', '720p'])) &&
              (!('category' in data) || (data.category is string && data.category.size() <= 40)) &&
              data.slides is list &&

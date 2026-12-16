@@ -54,9 +54,10 @@ export function computeLogoPlacement(
   const t = Math.max(0, elapsedSec) * speed;
 
   const isShort = stageH <= 1200;
+  const isFeed45 = stageH > 1200 && stageH <= 1500;
   const sideMargin = stageW >= 1600 ? 96 : 82;
-  const topY = isShort ? 88 : 175;
-  const bottomY = isShort ? stageH - 110 : 1690;
+  const topY = isShort ? 88 : isFeed45 ? 112 : 175;
+  const bottomY = isShort ? stageH - 110 : isFeed45 ? stageH - 135 : 1690;
 
   // Base anchor by preset or custom percentage
   let anchorX = sideMargin;

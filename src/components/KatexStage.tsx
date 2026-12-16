@@ -52,8 +52,22 @@ import {
   shouldShowAudioSpectrum,
   type AnswerBurstFrame,
 } from "../engine/stageMotionFx";
-import type { ChannelBrand, DiagramColorRole, MathSlide, VideoAspectRatio } from "../types";
-import { KatexMath } from "./KatexMath";
+import {
+  compute3DSolidFrame,
+  computePauseChallengePhase,
+  computeVisualProofFrame,
+  resolvePauseChallengeData,
+  resolveStatsChartData,
+  resolveViralPuzzleData,
+} from "../engine/visual3dAndProofs";
+import type {
+  ChannelBrand,
+  DiagramColorRole,
+  FreehandStroke,
+  MathSlide,
+  VideoAspectRatio,
+} from "../types";
+import { KatexMath, SemanticMathContext } from "./KatexMath";
 
 function easeOutCubic(x: number): number {
   const clamped = Math.max(0, Math.min(1, x));
@@ -252,6 +266,13 @@ interface KatexStageProps {
   globalElapsedSec?: number;
   audioAmplitude?: number;
   onDragLogo?: (customX: number, customY: number) => void;
+  drawMode?: {
+    enabled: boolean;
+    color: string;
+    isLaser?: boolean;
+    width?: number;
+  };
+  onAddFreehandStroke?: (stroke: FreehandStroke) => void;
 }
 
 export function KatexStage({
@@ -265,10 +286,15 @@ export function KatexStage({
   globalElapsedSec,
   audioAmplitude = 0,
   onDragLogo,
+  drawMode,
+  onAddFreehandStroke,
 }: KatexStageProps) {
   const spec = getAspectRatioSpec(aspectRatio);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const draggingLogoRef = useRef(false);
+  const drawingActiveRef = useRef(false);
+  const draftPtsRef = useRef<{ xPct: number; yPct: number }[]>([]);
+  const [draftPoints, setDraftPoints] = useState<{ xPct: number; yPct: number }[]>([]);
   const [scale, setScale] = useState(320 / spec.width);
 
   useEffect(() => {
@@ -328,7 +354,11 @@ export function KatexStage({
     slide.narration,
     progress,
     slideElapsedSec,
-    getSpeechWindowRatio(slide, brand.audioSettings)
+    getSpeechWindowRatio(slide, brand.audioSettings),
+    {
+      audioEnergyProfile: slide.audioEnergyProfile,
+      audioSpeechRange: slide.audioSpeechRange,
+    }
   );
   const liveVoicePulse = Math.max(cueState.voicePulse, Math.min(1, audioAmplitude * 1.45));
 
@@ -516,8 +546,11 @@ export function KatexStage({
   })();
 
   const mathWatermarkSymbols = ["π", "∑", "√", "∞", "∫", "Δ", "θ", "≈", "÷", "×"];
+  const semanticColorsEnabled = visualStyle?.semanticColorCoding !== false;
+  const spotlightActiveEnabled = visualStyle?.spotlightActiveStep !== false;
 
   return (
+    <SemanticMathContext.Provider value={{ semanticColors: semanticColorsEnabled, isDarkStage }}>
     <div ref={containerRef} dir="ltr" className="absolute inset-0 overflow-hidden select-none">
       <div
         dir="ltr"
@@ -2249,6 +2282,10 @@ export function KatexStage({
                       const boxW = 796;
                       const boxH = row.height - 12;
                       const perimeter = 2 * (boxW + boxH);
+                      const spotDim =
+                        spotlightActiveEnabled && m.activeStepIndex >= 0 && !row.isActive && !row.isFinalAnswer
+                          ? 0.62
+                          : 1;
 
                       return (
                         <div
@@ -2259,7 +2296,7 @@ export function KatexStage({
                             right: "20px",
                             top: `${relTop}px`,
                             height: `${row.height}px`,
-                            opacity: row.rowOpacity,
+                            opacity: row.rowOpacity * spotDim,
                           }}
                         >
                           {/* Subtle active row highlight */}
@@ -3750,6 +3787,10 @@ export function KatexStage({
                   const hideStepForQuiz = Boolean(slide.visualData?.stepQuizMode) && isLast && progress < 0.7;
                   const stepPulse = matchStepCue(step.note, step.expr, cueState);
                   const isSpokenActive = stepPulse > 0.16;
+                  const anySpokenActive =
+                    spotlightActiveEnabled &&
+                    (slide.steps || []).some((st) => matchStepCue(st.note, st.expr, cueState) > 0.16);
+                  const spotDim = anySpokenActive && !isSpokenActive ? 0.62 : 1;
                   const rowPen = computeStepWritingState(idx, slideElapsedSec, motionStyle, stepDelay + 0.08, 0.48);
                   const stepExprStr = hideStepForQuiz ? "؟" : step.expr;
                   const isRtlStep = isPureArabicText(localizeMathString(stepExprStr, notationMode));
@@ -3771,7 +3812,7 @@ export function KatexStage({
                         backgroundColor: isSpokenActive ? palette.accentSoft : palette.cardBg,
                         border: `${isSpokenActive ? 3.5 : 2}px solid ${isSpokenActive ? palette.accent : palette.cardBorder}`,
                         borderRadius: isDense ? "22px" : "26px",
-                        opacity: stepEnter,
+                        opacity: stepEnter * spotDim,
                         transform: `scale(${1 + 0.028 * stepPulse})`,
                         boxShadow: isSpokenActive
                           ? `0 12px 30px rgba(245, 158, 11, ${0.22 * stepPulse})`
@@ -6784,6 +6825,58 @@ export function KatexStage({
                   </g>
                 </svg>
 
+                {/* Live Animated Parameter Sliders HUD (Desmos-style) */}
+                {frame.parameters && frame.parameters.length > 0 && (
+                  <div
+                    dir="ltr"
+                    style={{
+                      position: "absolute",
+                      left: `${board.x + 18}px`,
+                      top: `${board.y + board.h - 14 - frame.parameters.slice(0, 3).length * 46}px`,
+                      width: "268px",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "8px",
+                    }}
+                  >
+                    {frame.parameters.slice(0, 3).map((pm, pIdx) => {
+                      const pct = Math.max(0, Math.min(100, Math.round(pm.progress * 100)));
+                      return (
+                        <div
+                          key={`${pm.name}-${pIdx}`}
+                          style={{
+                            backgroundColor: palette.cardBg,
+                            border: `2px solid ${palette.cardBorder}`,
+                            borderRadius: "14px",
+                            padding: "6px 12px",
+                            opacity: 0.94,
+                          }}
+                        >
+                          <div className="flex items-center justify-between text-[19px] font-bold mb-1" style={{ fontFamily: "var(--font-mono)", color: palette.ink }}>
+                            <span style={{ color: palette.accent }}>{pm.label || pm.name}</span>
+                            <span>{pm.value.toFixed(2)}{pm.unit || ""}</span>
+                          </div>
+                          <div style={{ height: "6px", borderRadius: "9999px", backgroundColor: palette.bgSecondary, position: "relative" }}>
+                            <div style={{ width: `${pct}%`, height: "100%", borderRadius: "9999px", backgroundColor: palette.accent }} />
+                            <div
+                              style={{
+                                position: "absolute",
+                                left: `calc(${pct}% - 7px)`,
+                                top: "-4px",
+                                width: "14px",
+                                height: "14px",
+                                borderRadius: "9999px",
+                                backgroundColor: palette.accent,
+                                border: "2px solid #FFFFFF",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {slide.mainExpression && (
                   <div
                     style={{
@@ -8093,6 +8186,848 @@ export function KatexStage({
               </>
             );
           })()}
+
+          {slide.layout === "visual_3d_solid" && (() => {
+            const board = { x: 130, y: stageCenterY - 365, w: 820, h: 530 };
+            const solidFrame = compute3DSolidFrame(slide, slideElapsedSec, progress, {
+              cx: board.x + board.w / 2,
+              cy: board.y + board.h / 2 + 12,
+              scale: 82,
+            });
+            const resolveCol = (role: DiagramColorRole) =>
+              role === "secondary"
+                ? palette.secondaryAccent
+                : role === "muted"
+                  ? palette.muted
+                  : role === "ink"
+                    ? palette.ink
+                    : palette.accent;
+            return (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${board.x}px`,
+                    top: `${board.y}px`,
+                    width: `${board.w}px`,
+                    height: `${board.h}px`,
+                    backgroundColor: palette.cardBg,
+                    border: `2.5px solid ${palette.cardBorder}`,
+                    borderRadius: "30px",
+                    boxShadow: "0 18px 46px rgba(15, 23, 42, 0.14)",
+                  }}
+                />
+                <svg width="1080" height="1920" className="absolute inset-0">
+                  {solidFrame.sphereOutline && (
+                    <circle
+                      cx={solidFrame.sphereOutline.cx}
+                      cy={solidFrame.sphereOutline.cy}
+                      r={solidFrame.sphereOutline.r}
+                      fill={palette.accent}
+                      fillOpacity={0.12}
+                      stroke={palette.ink}
+                      strokeWidth={4}
+                    />
+                  )}
+                  {solidFrame.faces.map((f, fIdx) => (
+                    <polygon
+                      key={`f3d-${fIdx}`}
+                      points={f.points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")}
+                      fill={resolveCol(f.color)}
+                      fillOpacity={f.fillOpacity}
+                      stroke={f.strokeOpacity > 0 ? palette.ink : "none"}
+                      strokeOpacity={f.strokeOpacity}
+                      strokeWidth={3.5}
+                      strokeLinejoin="round"
+                    />
+                  ))}
+                  {solidFrame.ellipses.map((el, eIdx) => {
+                    const col = resolveCol(el.color);
+                    return (
+                      <g key={`e3d-${eIdx}`}>
+                        <ellipse
+                          cx={el.cx}
+                          cy={el.cy}
+                          rx={Math.max(1, el.rx)}
+                          ry={Math.max(1, el.ry)}
+                          fill={col}
+                          fillOpacity={el.fillOpacity ?? 0.15}
+                          stroke={col}
+                          strokeWidth={3.5}
+                          strokeDasharray={el.dashedBack ? "9 7" : undefined}
+                        />
+                      </g>
+                    );
+                  })}
+                  {solidFrame.lines.map((ln, lIdx) => (
+                    <line
+                      key={`l3d-${lIdx}`}
+                      x1={ln.x1}
+                      y1={ln.y1}
+                      x2={ln.x2}
+                      y2={ln.y2}
+                      stroke={resolveCol(ln.color)}
+                      strokeWidth={ln.width || 4}
+                      strokeLinecap="round"
+                      strokeDasharray={ln.dashed ? "9 7" : undefined}
+                    />
+                  ))}
+                  {solidFrame.labels.map((lb, bIdx) => (
+                    <g key={`lb3d-${bIdx}`}>
+                      <rect
+                        x={lb.x - 42}
+                        y={lb.y - 18}
+                        width={84}
+                        height={34}
+                        rx={10}
+                        fill={palette.cardBg}
+                        fillOpacity={0.94}
+                        stroke={resolveCol(lb.color)}
+                        strokeWidth={2}
+                      />
+                      <text
+                        x={lb.x}
+                        y={lb.y + 6}
+                        textAnchor="middle"
+                        fill={resolveCol(lb.color)}
+                        fontSize="21"
+                        fontFamily="var(--font-mono)"
+                        fontWeight="800"
+                      >
+                        {lb.text}
+                      </text>
+                    </g>
+                  ))}
+                </svg>
+
+                {solidFrame.formulaTop && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "80px",
+                      right: "80px",
+                      top: `${stageCenterY + 205}px`,
+                      height: "110px",
+                    }}
+                    className="flex items-center justify-center"
+                  >
+                    <KatexMath
+                      expr={solidFrame.formulaTop}
+                      notationMode={notationMode}
+                      accentPart={slide.accentPart}
+                      accentColor={palette.accent}
+                      fontSizePx={56}
+                      maxWidthPx={860}
+                      color={palette.ink}
+                    />
+                  </div>
+                )}
+
+                {(solidFrame.formulaBottom || solidFrame.note) && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${stageCenterY + 325}px`,
+                    }}
+                    className="flex justify-center"
+                  >
+                    <StagePill
+                      text={solidFrame.formulaBottom || solidFrame.note}
+                      bgColor={palette.accentSoft}
+                      textColor={palette.accent}
+                      borderColor={palette.accent}
+                      fontSize={34}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {slide.layout === "visual_proof" && (() => {
+            const board = { x: 120, y: stageCenterY - 365, w: 840, h: 525 };
+            const proofFrame = computeVisualProofFrame(slide, progress, {
+              cx: board.x + board.w / 2,
+              cy: board.y + board.h / 2 + 18,
+              w: board.w - 80,
+              h: board.h - 100,
+            });
+            const resolveCol = (role: DiagramColorRole) =>
+              role === "secondary"
+                ? palette.secondaryAccent
+                : role === "muted"
+                  ? palette.muted
+                  : role === "ink"
+                    ? palette.ink
+                    : palette.accent;
+            return (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${board.x}px`,
+                    top: `${board.y}px`,
+                    width: `${board.w}px`,
+                    height: `${board.h}px`,
+                    backgroundColor: palette.cardBg,
+                    border: `2.5px solid ${palette.cardBorder}`,
+                    borderRadius: "30px",
+                    boxShadow: "0 18px 46px rgba(15, 23, 42, 0.14)",
+                  }}
+                />
+                <div
+                  dir="rtl"
+                  style={{
+                    position: "absolute",
+                    left: `${board.x + 24}px`,
+                    top: `${board.y + 18}px`,
+                    padding: "8px 22px",
+                    borderRadius: "9999px",
+                    backgroundColor: palette.accentSoft,
+                    color: palette.accent,
+                    fontFamily: "var(--font-sans)",
+                    fontSize: "24px",
+                  }}
+                  className="font-bold"
+                >
+                  {proofFrame.stageLabel}
+                </div>
+                <svg width="1080" height="1920" className="absolute inset-0">
+                  {proofFrame.blocks.map((blk, bIdx) => {
+                    const col = resolveCol(blk.color);
+                    const cxB = blk.x + blk.w / 2;
+                    const cyB = blk.y + blk.h / 2;
+                    return (
+                      <g key={`vp-b-${bIdx}`} transform={blk.rotationDeg ? `rotate(${blk.rotationDeg} ${cxB} ${cyB})` : undefined}>
+                        <rect
+                          x={blk.x}
+                          y={blk.y}
+                          width={blk.w}
+                          height={blk.h}
+                          rx={10}
+                          fill={col}
+                          fillOpacity={blk.fillOpacity}
+                          stroke={col}
+                          strokeWidth={3.5}
+                        />
+                        {blk.label && (
+                          <text
+                            x={cxB}
+                            y={cyB + 8}
+                            textAnchor="middle"
+                            fill={palette.ink}
+                            fontSize="26"
+                            fontFamily="var(--font-mono)"
+                            fontWeight="800"
+                          >
+                            {blk.label}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                  {proofFrame.wedges.map((wg, wIdx) => {
+                    const col = resolveCol(wg.color);
+                    const x1 = wg.cx + wg.r * Math.cos(wg.startAngleRad);
+                    const y1 = wg.cy + wg.r * Math.sin(wg.startAngleRad);
+                    const x2 = wg.cx + wg.r * Math.cos(wg.endAngleRad);
+                    const y2 = wg.cy + wg.r * Math.sin(wg.endAngleRad);
+                    const d = `M ${wg.cx.toFixed(1)} ${wg.cy.toFixed(1)} L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${wg.r.toFixed(1)} ${wg.r.toFixed(1)} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`;
+                    return (
+                      <path
+                        key={`vp-w-${wIdx}`}
+                        d={d}
+                        fill={col}
+                        fillOpacity={wg.fillOpacity}
+                        stroke={palette.ink}
+                        strokeWidth={2.5}
+                      />
+                    );
+                  })}
+                  {proofFrame.trianglePoints && proofFrame.trianglePoints.length >= 3 && (
+                    <polygon
+                      points={proofFrame.trianglePoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")}
+                      fill={palette.accent}
+                      fillOpacity={0.14}
+                      stroke={palette.ink}
+                      strokeWidth={4}
+                      strokeLinejoin="round"
+                    />
+                  )}
+                </svg>
+
+                {proofFrame.formulaMain && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "80px",
+                      right: "80px",
+                      top: `${stageCenterY + 205}px`,
+                      height: "110px",
+                    }}
+                    className="flex items-center justify-center"
+                  >
+                    <KatexMath
+                      expr={proofFrame.formulaMain}
+                      notationMode={notationMode}
+                      accentPart={slide.accentPart}
+                      accentColor={palette.accent}
+                      fontSizePx={54}
+                      maxWidthPx={860}
+                      color={palette.ink}
+                    />
+                  </div>
+                )}
+
+                {proofFrame.note && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      right: 0,
+                      top: `${stageCenterY + 325}px`,
+                    }}
+                    className="flex justify-center"
+                  >
+                    <StagePill
+                      text={proofFrame.note}
+                      bgColor={palette.accentSoft}
+                      textColor={palette.accent}
+                      borderColor={palette.accent}
+                      fontSize={32}
+                      notationMode={notationMode}
+                      accentColor={palette.accent}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {slide.layout === "stats_chart" && (() => {
+            const chart = resolveStatsChartData(slide);
+            const board = { x: 110, y: stageCenterY - 360, w: 860, h: 525 };
+            const growP = easeOutCubic(Math.min(1, progress / 0.58));
+            const resolveCol = (role?: DiagramColorRole) =>
+              role === "secondary"
+                ? palette.secondaryAccent
+                : role === "ink"
+                  ? palette.ink
+                  : role === "muted"
+                    ? palette.muted
+                    : palette.accent;
+            return (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${board.x}px`,
+                    top: `${board.y}px`,
+                    width: `${board.w}px`,
+                    height: `${board.h}px`,
+                    backgroundColor: palette.cardBg,
+                    border: `2.5px solid ${palette.cardBorder}`,
+                    borderRadius: "30px",
+                    boxShadow: "0 18px 46px rgba(15, 23, 42, 0.14)",
+                  }}
+                />
+                {chart.mode === "bar_chart" && (() => {
+                  const items = (chart.items && chart.items.length > 0 ? chart.items : [{ label: "أ", value: 10 }, { label: "ب", value: 18 }]).slice(0, 6);
+                  const maxVal = Math.max(1, ...items.map((it) => Number(it.value) || 0));
+                  const meanVal = items.reduce((s, it) => s + (Number(it.value) || 0), 0) / items.length;
+                  const baseY = board.y + board.h - 76;
+                  const maxBarH = board.h - 165;
+                  const slotW = (board.w - 110) / items.length;
+                  const barW = Math.min(92, slotW * 0.58);
+                  const meanY = baseY - (meanVal / maxVal) * maxBarH;
+                  return (
+                    <svg width="1080" height="1920" className="absolute inset-0">
+                      <line x1={board.x + 55} y1={baseY} x2={board.x + board.w - 55} y2={baseY} stroke={palette.muted} strokeWidth={3} />
+                      {items.map((it, idx) => {
+                        const val = Number(it.value) || 0;
+                        const h = (val / maxVal) * maxBarH * growP;
+                        const bx = board.x + 55 + idx * slotW + (slotW - barW) / 2;
+                        const by = baseY - h;
+                        const col = resolveCol(it.colorRole || (idx % 2 === 0 ? "accent" : "secondary"));
+                        return (
+                          <g key={`bar-${idx}`}>
+                            <rect x={bx} y={by} width={barW} height={Math.max(4, h)} rx={12} fill={col} fillOpacity={0.86} />
+                            <text x={bx + barW / 2} y={by - 12} textAnchor="middle" fill={col} fontSize="24" fontFamily="var(--font-mono)" fontWeight="800">
+                              {Math.round(val * growP * 10) / 10}
+                            </text>
+                            <text x={bx + barW / 2} y={baseY + 38} textAnchor="middle" fill={palette.ink} fontSize="24" fontFamily="var(--font-sans)" fontWeight="700">
+                              {it.label}
+                            </text>
+                          </g>
+                        );
+                      })}
+                      {chart.showMeanLine && progress > 0.4 && (
+                        <g opacity={easeOutCubic((progress - 0.4) / 0.2)}>
+                          <line x1={board.x + 55} y1={meanY} x2={board.x + board.w - 55} y2={meanY} stroke="#EF4444" strokeWidth={3} strokeDasharray="10 7" />
+                          <rect x={board.x + board.w - 235} y={meanY - 34} width={175} height={30} rx={10} fill="#EF4444" />
+                          <text x={board.x + board.w - 147} y={meanY - 13} textAnchor="middle" fill="#FFFFFF" fontSize="18" fontFamily="var(--font-sans)" fontWeight="800">
+                            المتوسط: {meanVal.toFixed(1)}
+                          </text>
+                        </g>
+                      )}
+                    </svg>
+                  );
+                })()}
+
+                {chart.mode === "pie_chart" && (() => {
+                  const items = (chart.items && chart.items.length > 0 ? chart.items : [{ label: "أ", value: 50 }, { label: "ب", value: 50 }]).slice(0, 5);
+                  const total = Math.max(1, items.reduce((s, it) => s + Math.max(0.1, Number(it.value) || 0), 0));
+                  const cxP = board.x + board.w * 0.34;
+                  const cyP = board.y + board.h * 0.5;
+                  const r = 168;
+                  const pieCols = [palette.accent, palette.secondaryAccent, palette.ink, "#10B981", "#F59E0B"];
+                  let curA = -Math.PI / 2;
+                  const sweepMax = Math.PI * 2 * growP;
+                  return (
+                    <>
+                      <svg width="1080" height="1920" className="absolute inset-0">
+                        {items.map((it, idx) => {
+                          const frac = Math.max(0.01, Number(it.value) || 0) / total;
+                          const span = frac * sweepMax;
+                          const a1 = curA;
+                          const a2 = curA + span;
+                          curA = a2;
+                          const x1 = cxP + r * Math.cos(a1);
+                          const y1 = cyP + r * Math.sin(a1);
+                          const x2 = cxP + r * Math.cos(a2);
+                          const y2 = cyP + r * Math.sin(a2);
+                          const largeArc = span > Math.PI ? 1 : 0;
+                          const col = pieCols[idx % pieCols.length];
+                          const d = `M ${cxP} ${cyP} L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`;
+                          return <path key={`pie-${idx}`} d={d} fill={col} stroke={palette.cardBg} strokeWidth={4} />;
+                        })}
+                        <circle cx={cxP} cy={cyP} r={72} fill={palette.cardBg} />
+                      </svg>
+                      <div
+                        dir="rtl"
+                        style={{
+                          position: "absolute",
+                          left: `${board.x + board.w * 0.62}px`,
+                          top: `${board.y + 85}px`,
+                          width: "280px",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "16px",
+                        }}
+                      >
+                        {items.map((it, idx) => {
+                          const pct = Math.round(((Number(it.value) || 0) / total) * 100);
+                          const col = pieCols[idx % pieCols.length];
+                          return (
+                            <div key={`leg-${idx}`} className="flex items-center justify-between px-4 py-3 rounded-2xl" style={{ backgroundColor: palette.bgSecondary, border: `1.5px solid ${palette.cardBorder}` }}>
+                              <div className="flex items-center gap-3">
+                                <span style={{ width: "16px", height: "16px", borderRadius: "9999px", backgroundColor: col, display: "inline-block" }} />
+                                <span style={{ fontSize: "24px", color: palette.ink, fontFamily: "var(--font-sans)" }} className="font-bold">{it.label}</span>
+                              </div>
+                              <span style={{ fontSize: "24px", color: col, fontFamily: "var(--font-mono)" }} className="font-extrabold">{pct}%</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  );
+                })()}
+
+                {chart.mode === "probability_tree" && (() => {
+                  const branches = (chart.treeBranches || []).slice(0, 2);
+                  const rootX = board.x + 120;
+                  const rootY = board.y + board.h / 2;
+                  const midX = board.x + 410;
+                  const leafX = board.x + 715;
+                  const midOffsets = [-115, 115];
+                  const leafOffsets = [-55, 55];
+                  return (
+                    <svg width="1080" height="1920" className="absolute inset-0">
+                      <circle cx={rootX} cy={rootY} r={38} fill={palette.accent} />
+                      <text x={rootX} y={rootY + 8} textAnchor="middle" fill="#FFFFFF" fontSize="22" fontFamily="var(--font-sans)" fontWeight="800">
+                        {chart.treeRootLabel || "البداية"}
+                      </text>
+                      {branches.map((br, bIdx) => {
+                        const my = rootY + (midOffsets[bIdx] ?? 0);
+                        const brCol = bIdx === 0 ? palette.accent : palette.secondaryAccent;
+                        const p1 = easeOutCubic(Math.min(1, progress / 0.35));
+                        const mxCur = rootX + (midX - rootX) * p1;
+                        const myCur = rootY + (my - rootY) * p1;
+                        return (
+                          <g key={`tr-${bIdx}`}>
+                            <line x1={rootX + 38} y1={rootY} x2={mxCur} y2={myCur} stroke={brCol} strokeWidth={5} strokeLinecap="round" />
+                            <rect x={(rootX + midX) / 2 - 36} y={(rootY + my) / 2 - 18} width={72} height={32} rx={10} fill={palette.cardBg} stroke={brCol} strokeWidth={2} />
+                            <text x={(rootX + midX) / 2} y={(rootY + my) / 2 + 5} textAnchor="middle" fill={brCol} fontSize="20" fontFamily="var(--font-mono)" fontWeight="800">
+                              {br.prob}
+                            </text>
+                            {p1 > 0.65 && (
+                              <>
+                                <rect x={midX - 58} y={my - 26} width={116} height={52} rx={16} fill={palette.bgSecondary} stroke={brCol} strokeWidth={2.5} />
+                                <text x={midX} y={my + 8} textAnchor="middle" fill={palette.ink} fontSize="22" fontFamily="var(--font-sans)" fontWeight="800">
+                                  {br.label}
+                                </text>
+                              </>
+                            )}
+                            {(br.children || []).slice(0, 2).map((ch, cIdx) => {
+                              const ly = my + (leafOffsets[cIdx] ?? 0);
+                              const p2 = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.35) / 0.4)));
+                              if (p2 <= 0.05) return null;
+                              const lxCur = midX + 58 + (leafX - (midX + 58)) * p2;
+                              const lyCur = my + (ly - my) * p2;
+                              return (
+                                <g key={`chl-${cIdx}`} opacity={p2}>
+                                  <line x1={midX + 58} y1={my} x2={lxCur} y2={lyCur} stroke={palette.muted} strokeWidth={3.5} strokeLinecap="round" />
+                                  <text x={(midX + 58 + leafX) / 2} y={(my + ly) / 2 - 8} textAnchor="middle" fill={palette.muted} fontSize="19" fontFamily="var(--font-mono)" fontWeight="700">
+                                    {ch.prob}
+                                  </text>
+                                  {p2 > 0.7 && (
+                                    <>
+                                      <rect x={leafX - 58} y={ly - 22} width={128} height={44} rx={14} fill={palette.accentSoft} stroke={brCol} strokeWidth={2} />
+                                      <text x={leafX + 6} y={ly + 7} textAnchor="middle" fill={palette.ink} fontSize="20" fontFamily="var(--font-mono)" fontWeight="800">
+                                        {ch.outcome || ch.label}
+                                      </text>
+                                    </>
+                                  )}
+                                </g>
+                              );
+                            })}
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  );
+                })()}
+
+                {chart.mode === "matrix_ops" && (() => {
+                  const m = chart.matrixA || [["3", "2"], ["1", "4"]];
+                  const diag1P = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.18) / 0.28)));
+                  const diag2P = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.42) / 0.28)));
+                  const cxM = board.x + board.w / 2;
+                  const cyM = board.y + board.h * 0.44;
+                  return (
+                    <>
+                      <svg width="1080" height="1920" className="absolute inset-0">
+                        {/* Matrix Brackets */}
+                        <path d={`M ${cxM - 155} ${cyM - 135} L ${cxM - 185} ${cyM - 135} L ${cxM - 185} ${cyM + 135} L ${cxM - 155} ${cyM + 135}`} fill="none" stroke={palette.ink} strokeWidth={7} strokeLinecap="round" />
+                        <path d={`M ${cxM + 155} ${cyM - 135} L ${cxM + 185} ${cyM - 135} L ${cxM + 185} ${cyM + 135} L ${cxM + 155} ${cyM + 135}`} fill="none" stroke={palette.ink} strokeWidth={7} strokeLinecap="round" />
+                        {/* Cross Diagonal Highlights */}
+                        {diag1P > 0.05 && (
+                          <line x1={cxM - 90} y1={cyM - 65} x2={cxM + 90} y2={cyM + 65} stroke={palette.accent} strokeWidth={24} strokeOpacity={0.28 * diag1P} strokeLinecap="round" />
+                        )}
+                        {diag2P > 0.05 && (
+                          <line x1={cxM + 90} y1={cyM - 65} x2={cxM - 90} y2={cyM + 65} stroke={palette.secondaryAccent} strokeWidth={24} strokeOpacity={0.28 * diag2P} strokeLinecap="round" />
+                        )}
+                        {[0, 1].map((r) =>
+                          [0, 1].map((c) => (
+                            <text
+                              key={`m-${r}-${c}`}
+                              x={cxM + (c === 0 ? -90 : 90)}
+                              y={cyM + (r === 0 ? -52 : 76)}
+                              textAnchor="middle"
+                              fill={r === c ? palette.accent : palette.secondaryAccent}
+                              fontSize="68"
+                              fontFamily="var(--font-mono)"
+                              fontWeight="800"
+                            >
+                              {m[r]?.[c] ?? "0"}
+                            </text>
+                          ))
+                        )}
+                      </svg>
+                      <div
+                        style={{
+                          position: "absolute",
+                          left: `${board.x + 60}px`,
+                          right: `${1080 - (board.x + board.w) + 60}px`,
+                          top: `${board.y + board.h - 110}px`,
+                        }}
+                        className="flex items-center justify-center gap-6"
+                      >
+                        {chart.matrixOpLabel && (
+                          <StagePill text={chart.matrixOpLabel} bgColor={palette.bgSecondary} textColor={palette.ink} borderColor={palette.cardBorder} fontSize={30} notationMode={notationMode} accentColor={palette.accent} />
+                        )}
+                        {chart.matrixResult && progress > 0.65 && (
+                          <StagePill text={`= ${chart.matrixResult}`} bgColor={palette.accent} textColor="#FFFFFF" fontSize={34} notationMode={notationMode} accentColor="#FFFFFF" />
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
+
+                {slide.mainExpression && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: "80px",
+                      right: "80px",
+                      top: `${stageCenterY + 205}px`,
+                      height: "105px",
+                    }}
+                    className="flex items-center justify-center"
+                  >
+                    <KatexMath expr={slide.mainExpression} notationMode={notationMode} accentColor={palette.accent} fontSizePx={52} maxWidthPx={860} color={palette.ink} />
+                  </div>
+                )}
+
+                {chart.note && (
+                  <div style={{ position: "absolute", left: 0, right: 0, top: `${stageCenterY + 325}px` }} className="flex justify-center">
+                    <StagePill text={chart.note} bgColor={palette.accentSoft} textColor={palette.accent} borderColor={palette.accent} fontSize={32} notationMode={notationMode} accentColor={palette.accent} />
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          {slide.layout === "viral_puzzle" && (() => {
+            const vp = resolveViralPuzzleData(slide);
+            const revealAns = progress >= 0.72;
+            const revealPop = easeOutBack(Math.max(0, Math.min(1, (progress - 0.72) / 0.2)));
+            return (
+              <div
+                style={{
+                  position: "absolute",
+                  left: "96px",
+                  right: "96px",
+                  top: `${stageCenterY - 360}px`,
+                }}
+                className="flex flex-col items-center gap-6"
+              >
+                {vp.mode === "pemdas_trap" ? (
+                  <>
+                    <div
+                      dir="ltr"
+                      style={{
+                        width: "100%",
+                        padding: "44px 32px",
+                        borderRadius: "34px",
+                        backgroundColor: palette.cardBg,
+                        border: `3px solid ${palette.accent}`,
+                        boxShadow: "0 20px 50px rgba(15, 23, 42, 0.16)",
+                      }}
+                      className="flex items-center justify-center"
+                    >
+                      <KatexMath
+                        expr={vp.rows?.[0]?.expr || slide.mainExpression || "6 \\div 2(1+2)"}
+                        notationMode={notationMode}
+                        accentColor={palette.accent}
+                        fontSizePx={76}
+                        maxWidthPx={780}
+                        color={palette.ink}
+                      />
+                    </div>
+                    <div dir="rtl" className="grid grid-cols-2 gap-6 w-full">
+                      <div
+                        style={{
+                          padding: "30px 24px",
+                          borderRadius: "28px",
+                          backgroundColor: "#FEF2F2",
+                          border: "3px solid #EF4444",
+                          opacity: easeOutCubic(Math.min(1, (progress - 0.25) / 0.22)),
+                        }}
+                        className="flex flex-col items-center gap-3 text-center"
+                      >
+                        <span style={{ fontSize: "28px", color: "#DC2626", fontFamily: "var(--font-sans)" }} className="font-extrabold">الفخ الشائع ❌</span>
+                        <span style={{ fontSize: "64px", color: "#991B1B", fontFamily: "var(--font-mono)" }} className="font-extrabold">{vp.trapAnswer || "1"}</span>
+                      </div>
+                      <div
+                        style={{
+                          padding: "30px 24px",
+                          borderRadius: "28px",
+                          backgroundColor: revealAns ? "#ECFDF5" : palette.cardBg,
+                          border: `3px solid ${revealAns ? "#10B981" : palette.cardBorder}`,
+                          opacity: revealAns ? 1 : 0.45,
+                          transform: revealAns ? `scale(${0.92 + 0.08 * revealPop})` : undefined,
+                        }}
+                        className="flex flex-col items-center gap-3 text-center"
+                      >
+                        <span style={{ fontSize: "28px", color: revealAns ? "#059669" : palette.muted, fontFamily: "var(--font-sans)" }} className="font-extrabold">الحل الصحيح ✅</span>
+                        <span style={{ fontSize: "64px", color: revealAns ? "#065F46" : palette.muted, fontFamily: "var(--font-mono)" }} className="font-extrabold">{revealAns ? vp.correctAnswer : "?"}</span>
+                      </div>
+                    </div>
+                  </>
+                ) : vp.mode === "matchstick_riddle" ? (
+                  <div
+                    style={{
+                      width: "100%",
+                      padding: "40px 36px",
+                      borderRadius: "34px",
+                      backgroundColor: palette.cardBg,
+                      border: `2.5px solid ${palette.cardBorder}`,
+                      boxShadow: "0 20px 50px rgba(15, 23, 42, 0.16)",
+                    }}
+                    className="flex flex-col items-center gap-8"
+                  >
+                    <div dir="ltr" className="flex flex-col items-center gap-3">
+                      <span style={{ fontSize: "26px", color: palette.muted, fontFamily: "var(--font-sans)" }} className="font-bold">قبل التحريك</span>
+                      <div style={{ fontSize: "86px", color: "#F59E0B", fontFamily: "var(--font-mono)", letterSpacing: "8px", textShadow: "0 0 18px rgba(245,158,11,0.35)" }} className="font-extrabold">
+                        {vp.matchBefore || "6 + 4 = 4"}
+                      </div>
+                    </div>
+                    {vp.matchMoveNote && (
+                      <StagePill text={vp.matchMoveNote} bgColor={palette.accentSoft} textColor={palette.accent} borderColor={palette.accent} fontSize={28} notationMode={notationMode} accentColor={palette.accent} />
+                    )}
+                    <div
+                      dir="ltr"
+                      style={{
+                        opacity: revealAns ? 1 : 0.25,
+                        transform: revealAns ? `scale(${0.92 + 0.08 * revealPop})` : undefined,
+                      }}
+                      className="flex flex-col items-center gap-2"
+                    >
+                      <span style={{ fontSize: "26px", color: "#10B981", fontFamily: "var(--font-sans)" }} className="font-bold">الحل ✅</span>
+                      <div style={{ fontSize: "84px", color: "#10B981", fontFamily: "var(--font-mono)", letterSpacing: "8px" }} className="font-extrabold">
+                        {revealAns ? (vp.matchAfter || vp.correctAnswer) : "? ? ?"}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-4 w-full">
+                    {(vp.rows || []).slice(0, 4).map((row, rIdx) => {
+                      const rowP = easeOutCubic(Math.max(0, Math.min(1, (progress - rIdx * 0.14) / 0.22)));
+                      const showRes = row.isQuestion && revealAns ? vp.correctAnswer : row.result;
+                      return (
+                        <div
+                          key={`vp-r-${rIdx}`}
+                          dir="ltr"
+                          style={{
+                            padding: "24px 36px",
+                            borderRadius: "26px",
+                            backgroundColor: row.isQuestion ? palette.accentSoft : palette.cardBg,
+                            border: `3px solid ${row.isQuestion ? palette.accent : palette.cardBorder}`,
+                            opacity: rowP,
+                            transform: `translateY(${(1 - rowP) * 16}px)`,
+                          }}
+                          className="flex items-center justify-between"
+                        >
+                          <span style={{ fontSize: "52px", fontFamily: "var(--font-mono)", color: palette.ink }} className="font-extrabold">
+                            {row.expr}
+                          </span>
+                          <span style={{ fontSize: "52px", fontFamily: "var(--font-mono)", color: palette.accent }} className="font-extrabold">
+                            = {showRes}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {vp.debateHint && (
+                  <StagePill
+                    text={vp.debateHint}
+                    bgColor={palette.cardBg}
+                    textColor={palette.ink}
+                    borderColor={palette.cardBorder}
+                    fontSize={30}
+                    notationMode={notationMode}
+                    accentColor={palette.accent}
+                  />
+                )}
+              </div>
+            );
+          })()}
+
+          {slide.layout === "pause_challenge" && (() => {
+            const pc = resolvePauseChallengeData(slide);
+            const ph = computePauseChallengePhase(progress);
+            const freezeScale = 1 + 0.045 * ph.freezePulse;
+            const revealPop = easeOutBack(ph.revealAlpha);
+            return (
+              <div
+                style={{
+                  position: "absolute",
+                  left: "96px",
+                  right: "96px",
+                  top: `${stageCenterY - 355}px`,
+                }}
+                className="flex flex-col items-center gap-7"
+              >
+                {/* Freeze Banner */}
+                <div
+                  dir="rtl"
+                  style={{
+                    padding: "16px 38px",
+                    borderRadius: "9999px",
+                    backgroundColor: ph.phase === "pause_freeze" ? "#EF4444" : ph.phase === "reveal" ? "#10B981" : palette.accent,
+                    color: "#FFFFFF",
+                    fontSize: "34px",
+                    fontFamily: "var(--font-display)",
+                    transform: ph.phase === "pause_freeze" ? `scale(${freezeScale})` : undefined,
+                    boxShadow: ph.phase === "pause_freeze" ? "0 0 36px rgba(239,68,68,0.45)" : undefined,
+                  }}
+                  className="font-extrabold text-center"
+                >
+                  {ph.phase === "reveal" ? "✅ الإجابة الصحيحة" : `⏸️ ${pc.pausePrompt || "أوقف الفيديو الآن واحسبها!"}`}
+                </div>
+
+                {/* Question Card */}
+                <div
+                  style={{
+                    width: "100%",
+                    padding: "46px 36px",
+                    borderRadius: "34px",
+                    backgroundColor: palette.cardBg,
+                    border: `3px solid ${ph.phase === "pause_freeze" ? "#EF4444" : palette.cardBorder}`,
+                    boxShadow: "0 20px 52px rgba(15, 23, 42, 0.16)",
+                  }}
+                  className="flex flex-col items-center justify-center gap-5"
+                >
+                  <KatexMath
+                    expr={pc.questionExpr}
+                    notationMode={notationMode}
+                    accentPart={slide.accentPart}
+                    accentColor={palette.accent}
+                    fontSizePx={82}
+                    maxWidthPx={780}
+                    color={palette.ink}
+                  />
+                  {ph.phase === "pause_freeze" && (
+                    <div
+                      style={{
+                        width: "110px",
+                        height: "110px",
+                        borderRadius: "9999px",
+                        border: "6px solid #EF4444",
+                        backgroundColor: "rgba(239,68,68,0.12)",
+                        color: "#EF4444",
+                        fontSize: "56px",
+                        fontFamily: "var(--font-mono)",
+                      }}
+                      className="flex items-center justify-center font-extrabold"
+                    >
+                      {ph.countdownDigit}
+                    </div>
+                  )}
+                </div>
+
+                {/* Revealed Answer & Trick Rule */}
+                {ph.phase === "reveal" && (
+                  <div
+                    style={{
+                      width: "100%",
+                      padding: "28px 34px",
+                      borderRadius: "28px",
+                      backgroundColor: "#ECFDF5",
+                      border: "3px solid #10B981",
+                      opacity: ph.revealAlpha,
+                      transform: `scale(${0.9 + 0.1 * revealPop})`,
+                    }}
+                    className="flex flex-col items-center gap-3 text-center"
+                  >
+                    <KatexMath expr={pc.revealAnswer} notationMode={notationMode} accentColor="#059669" fontSizePx={64} maxWidthPx={760} color="#065F46" />
+                    {pc.revealRule && (
+                      <div dir="rtl" style={{ fontSize: "28px", color: "#047857", fontFamily: "var(--font-sans)" }} className="font-bold">
+                        {pc.revealRule}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
         </div>
 
@@ -8303,6 +9238,69 @@ export function KatexStage({
                   : Math.round(spec.height * 0.67)
                 : spec.captionTopPx;
 
+          if (highlightStyle === "tiktok_pop") {
+            const popStart = Math.max(0, Math.min(Math.max(0, words.length - 3), activeWordIdx - 1));
+            const popWords = words.slice(popStart, popStart + 3);
+            const popLocalActive = activeWordIdx - popStart;
+            const curWord = words[activeWordIdx] || "";
+            const smartEmoji = /صح|نعم|يساوي|إذن|النتيجة|ممتاز/.test(curWord)
+              ? "✅"
+              : /خطأ|غلط|انتبه|فخ|تخطئ/.test(curWord)
+                ? "❌"
+                : /سرعة|خدعة|ذكية|فوراً|ثواني/.test(curWord)
+                  ? "⚡"
+                  : /أوقف|تحدي|احسب|جرب/.test(curWord)
+                    ? "⏸️"
+                    : "🎯";
+            return (
+              <div
+                dir="rtl"
+                style={{
+                  position: "absolute",
+                  left: `${spec.captionMarginX}px`,
+                  right: `${spec.captionMarginX}px`,
+                  top: `${topPx - 18}px`,
+                  minHeight: "110px",
+                  fontSize: `${Math.round(spec.captionFontSize * capScale * 1.24)}px`,
+                  fontFamily: "var(--font-display)",
+                  lineHeight: 1.32,
+                }}
+                className="flex items-center justify-center"
+              >
+                <div
+                  style={{
+                    backgroundColor: "rgba(15, 23, 42, 0.88)",
+                    border: "3px solid rgba(250, 204, 21, 0.55)",
+                    borderRadius: "24px",
+                    padding: "12px 30px",
+                    boxShadow: "0 14px 36px rgba(0, 0, 0, 0.36)",
+                  }}
+                  className="inline-flex flex-wrap items-center justify-center gap-x-[18px] font-black text-center"
+                >
+                  {popWords.map((w, i) => {
+                    const isCur = i === popLocalActive;
+                    return (
+                      <span
+                        key={`${popStart}-${i}`}
+                        style={{
+                          color: isCur ? "#FACC15" : "#FFFFFF",
+                          transform: isCur ? "scale(1.12)" : "scale(0.96)",
+                          textShadow: isCur ? "0 3px 16px rgba(250,204,21,0.55)" : "0 2px 6px rgba(0,0,0,0.6)",
+                          display: "inline-block",
+                        }}
+                      >
+                        {w}
+                      </span>
+                    );
+                  })}
+                  <span style={{ fontSize: `${Math.round(spec.captionFontSize * capScale * 1.15)}px` }}>
+                    {smartEmoji}
+                  </span>
+                </div>
+              </div>
+            );
+          }
+
           return (
             <div
               dir="rtl"
@@ -8387,78 +9385,115 @@ export function KatexStage({
           );
         })()}
 
-        {/* Overall Progress Bar: Continuous Bottom, Segmented Top Story Bars, or Top Thin Line */}
-        {overlay.showProgressBar && (
-          overlay.progressBarStyle === "segments" ? (
-            <div
-              dir="ltr"
-              style={{
-                position: "absolute",
-                left: `${spec.progressMarginX}px`,
-                right: `${spec.progressMarginX}px`,
-                top: `${spec.id === "9:16" ? 34 : 18}px`,
-                height: "8px",
-                gap: `${totalSlides > 14 ? 5 : 9}px`,
-                zIndex: 24,
-              }}
-              className="flex items-center"
-            >
-              {Array.from({ length: Math.max(1, totalSlides) }).map((_, segIdx) => {
-                const fillPct =
-                  segIdx < slideIndex
-                    ? 100
-                    : segIdx === slideIndex
-                      ? Math.round(progress * 100)
-                      : 0;
-                return (
-                  <div
-                    key={segIdx}
-                    style={{
-                      flex: 1,
-                      height: "100%",
-                      borderRadius: "9999px",
-                      backgroundColor: palette.cardBorder,
-                      overflow: "hidden",
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: `${fillPct}%`,
-                        height: "100%",
-                        backgroundColor: palette.accent,
-                        borderRadius: "9999px",
-                      }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          ) : overlay.progressBarStyle === "top_line" ? (
-            <div
-              dir="ltr"
-              style={{
-                position: "absolute",
-                left: `${spec.progressMarginX}px`,
-                right: `${spec.progressMarginX}px`,
-                top: `${spec.id === "9:16" ? 34 : 18}px`,
-                height: "7px",
-                borderRadius: "9999px",
-                backgroundColor: palette.cardBorder,
-                overflow: "hidden",
-                zIndex: 24,
-              }}
-            >
+        {/* Overall Progress Bar: Continuous Bottom, Segmented Top Story Bars, or Top Thin Line + Chapter Ticks */}
+        {overlay.showProgressBar && (() => {
+          const showChapterTicks = visualStyle?.showChapterBumpers !== false && totalSlides > 2;
+          const chapterTickPositions: number[] = [];
+          if (showChapterTicks) {
+            const durs = (allSlides || []).map((s) =>
+              Math.max(0.5, getEffectiveSlideDuration(s, brand.audioSettings))
+            );
+            const totalD = durs.reduce((a, b) => a + b, 0) || totalSlides;
+            let acc = 0;
+            for (let i = 0; i < totalSlides - 1; i++) {
+              acc += durs[i] ?? 1;
+              chapterTickPositions.push(allSlides?.length ? acc / totalD : (i + 1) / totalSlides);
+            }
+          }
+
+          if (overlay.progressBarStyle === "segments") {
+            return (
               <div
+                dir="ltr"
                 style={{
-                  width: `${overallProgress * 100}%`,
-                  height: "100%",
-                  borderRadius: "9999px",
-                  backgroundColor: palette.accent,
+                  position: "absolute",
+                  left: `${spec.progressMarginX}px`,
+                  right: `${spec.progressMarginX}px`,
+                  top: `${spec.id === "9:16" ? 34 : 18}px`,
+                  height: "8px",
+                  gap: `${totalSlides > 14 ? 5 : 9}px`,
+                  zIndex: 24,
                 }}
-              />
-            </div>
-          ) : (
+                className="flex items-center"
+              >
+                {Array.from({ length: Math.max(1, totalSlides) }).map((_, segIdx) => {
+                  const fillPct =
+                    segIdx < slideIndex
+                      ? 100
+                      : segIdx === slideIndex
+                        ? Math.round(progress * 100)
+                        : 0;
+                  return (
+                    <div
+                      key={segIdx}
+                      style={{
+                        flex: 1,
+                        height: "100%",
+                        borderRadius: "9999px",
+                        backgroundColor: palette.cardBorder,
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${fillPct}%`,
+                          height: "100%",
+                          backgroundColor: palette.accent,
+                          borderRadius: "9999px",
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          }
+
+          if (overlay.progressBarStyle === "top_line") {
+            return (
+              <div
+                dir="ltr"
+                style={{
+                  position: "absolute",
+                  left: `${spec.progressMarginX}px`,
+                  right: `${spec.progressMarginX}px`,
+                  top: `${spec.id === "9:16" ? 34 : 18}px`,
+                  height: "7px",
+                  borderRadius: "9999px",
+                  backgroundColor: palette.cardBorder,
+                  overflow: "visible",
+                  zIndex: 24,
+                }}
+              >
+                <div
+                  style={{
+                    width: `${overallProgress * 100}%`,
+                    height: "100%",
+                    borderRadius: "9999px",
+                    backgroundColor: palette.accent,
+                  }}
+                />
+                {chapterTickPositions.map((frac, tIdx) => (
+                  <div
+                    key={tIdx}
+                    style={{
+                      position: "absolute",
+                      left: `${(frac * 100).toFixed(2)}%`,
+                      top: "-2px",
+                      width: "4px",
+                      height: "11px",
+                      transform: "translateX(-2px)",
+                      backgroundColor: palette.bg,
+                    }}
+                  />
+                ))}
+              </div>
+            );
+          }
+
+          return (
             <div
+              dir="ltr"
               style={{
                 position: "absolute",
                 left: `${spec.progressMarginX}px`,
@@ -8475,9 +9510,135 @@ export function KatexStage({
                   backgroundColor: palette.accent,
                 }}
               />
+              {chapterTickPositions.map((frac, tIdx) => (
+                <div
+                  key={tIdx}
+                  style={{
+                    position: "absolute",
+                    left: `${(frac * 100).toFixed(2)}%`,
+                    top: "-2px",
+                    width: "4px",
+                    height: "10px",
+                    transform: "translateX(-2px)",
+                    backgroundColor: palette.bg,
+                  }}
+                />
+              ))}
             </div>
-          )
-        )}
+          );
+        })()}
+
+        {/* Chapter Bumper Pill on New Section Entry */}
+        {visualStyle?.showChapterBumpers !== false && totalSlides >= 3 && (() => {
+          const prevKicker = slideIndex > 0 ? (allSlides?.[slideIndex - 1]?.kicker || "").trim() : "";
+          const curKicker = (slide.kicker || slide.title || "").trim();
+          const isBoundary =
+            slideIndex === 0 ||
+            (curKicker && curKicker !== prevKicker) ||
+            slide.layout === "pause_challenge" ||
+            slide.layout === "find_mistake" ||
+            slide.layout === "challenge_outro";
+          if (!isBoundary || slideElapsedSec > 1.25 || !curKicker) return null;
+          const bumpIn = easeOutCubic(Math.min(1, slideElapsedSec / 0.28));
+          const bumpOut = slideElapsedSec > 0.92 ? 1 - easeOutCubic((slideElapsedSec - 0.92) / 0.33) : 1;
+          const bumpAlpha = Math.max(0, Math.min(1, bumpIn * bumpOut));
+          if (bumpAlpha <= 0.02) return null;
+          const bumpY = (spec.id === "9:16" ? 76 : 46) - (1 - bumpIn) * 18;
+          return (
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: `${bumpY}px`,
+                transform: "translateY(-50%)",
+                opacity: bumpAlpha * 0.95,
+                zIndex: 27,
+                pointerEvents: "none",
+              }}
+              className="flex justify-center"
+            >
+              <StagePill
+                text={`الفصل ${String(slideIndex + 1).padStart(2, "0")} • ${curKicker}`}
+                bgColor={palette.cardBg}
+                textColor={palette.accent}
+                borderColor={palette.accent}
+                fontSize={spec.id === "16:9" ? 20 : 22}
+                notationMode={notationMode}
+                accentColor={palette.accent}
+              />
+            </div>
+          );
+        })()}
+
+        {/* Pinned Core Rule / Reference Formula Badge */}
+        {visualStyle?.showPinnedFormula &&
+          allSlides &&
+          slideIndex >= 1 &&
+          slide.layout !== "hero_hook" &&
+          slide.layout !== "challenge_outro" &&
+          slide.layout !== "pause_challenge" && (() => {
+            const refSlide =
+              allSlides
+                .slice(0, Math.min(2, slideIndex))
+                .find((s) => (s.mainExpression || "").trim().length > 0) || null;
+            const pinnedExpr = (refSlide?.mainExpression || "").trim();
+            if (!pinnedExpr || pinnedExpr === (slide.mainExpression || "").trim()) return null;
+            const logoPos = brand.logoSettings?.position || "top_left";
+            const badgeW = spec.id === "16:9" ? 370 : 320;
+            const badgeH = spec.id === "16:9" ? 96 : 92;
+            const pinX = spec.id === "16:9" ? 44 : 40;
+            const pinY =
+              spec.id === "16:9"
+                ? logoPos === "top_left"
+                  ? 122
+                  : 112
+                : logoPos === "top_left"
+                  ? 248
+                  : 132;
+            return (
+              <div
+                style={{
+                  position: "absolute",
+                  left: `${pinX}px`,
+                  top: `${pinY}px`,
+                  width: `${badgeW}px`,
+                  height: `${badgeH}px`,
+                  backgroundColor: palette.cardBg,
+                  border: `2px solid ${palette.accent}`,
+                  borderRadius: "20px",
+                  opacity: 0.92 * enter,
+                  zIndex: 23,
+                  pointerEvents: "none",
+                }}
+                className="flex flex-col items-center justify-between px-4 py-2 overflow-hidden"
+              >
+                <div
+                  dir="rtl"
+                  style={{
+                    fontSize: "17px",
+                    color: palette.accent,
+                    fontFamily: "var(--font-sans)",
+                  }}
+                  className="w-full text-right font-bold leading-none truncate"
+                >
+                  📌 القاعدة المرجعية
+                </div>
+                <div className="flex-1 flex items-center justify-center w-full">
+                  <KatexMath
+                    expr={pinnedExpr}
+                    notationMode={notationMode}
+                    accentColor={palette.accent}
+                    fontSizePx={28}
+                    maxWidthPx={badgeW - 32}
+                    maxHeightPx={46}
+                    color={palette.ink}
+                    displayMode={false}
+                  />
+                </div>
+              </div>
+            );
+          })()}
 
         {/* Customizable Animated & Draggable Brand Logo Overlay */}
         {showAnyLogo && (
@@ -8583,7 +9744,172 @@ export function KatexStage({
             )}
           </div>
         )}
+
+        {/* Teacher Freehand Pen / Laser Annotations Overlay */}
+        {((slide.freehandStrokes && slide.freehandStrokes.length > 0) || draftPoints.length > 1 || drawMode?.enabled) && (
+          <svg
+            width={spec.width}
+            height={spec.height}
+            viewBox={`0 0 ${spec.width} ${spec.height}`}
+            onPointerDown={(e) => {
+              if (!drawMode?.enabled || !containerRef.current) return;
+              e.stopPropagation();
+              const rect = containerRef.current.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return;
+              drawingActiveRef.current = true;
+              const pt = {
+                xPct: Math.max(0, Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 1000) / 10)),
+                yPct: Math.max(0, Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 1000) / 10)),
+              };
+              draftPtsRef.current = [pt];
+              setDraftPoints([pt]);
+              (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (!drawingActiveRef.current || !drawMode?.enabled || !containerRef.current) return;
+              const rect = containerRef.current.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return;
+              const pt = {
+                xPct: Math.max(0, Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 1000) / 10)),
+                yPct: Math.max(0, Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 1000) / 10)),
+              };
+              const next = [...draftPtsRef.current, pt];
+              draftPtsRef.current = next;
+              setDraftPoints(next);
+            }}
+            onPointerUp={(e) => {
+              if (!drawingActiveRef.current) return;
+              drawingActiveRef.current = false;
+              try {
+                (e.currentTarget as SVGSVGElement).releasePointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              const pts = draftPtsRef.current;
+              draftPtsRef.current = [];
+              setDraftPoints([]);
+              if (pts.length >= 2 && drawMode && onAddFreehandStroke) {
+                onAddFreehandStroke({
+                  id: `fh-${Date.now().toString(36)}`,
+                  points: pts,
+                  color: drawMode.color || palette.accent,
+                  width: drawMode.width || 8,
+                  isLaser: Boolean(drawMode.isLaser),
+                });
+              }
+            }}
+            style={{
+              position: "absolute",
+              inset: 0,
+              zIndex: 29,
+              pointerEvents: drawMode?.enabled ? "auto" : "none",
+              cursor: drawMode?.enabled ? "crosshair" : "default",
+              touchAction: drawMode?.enabled ? "none" : "auto",
+            }}
+          >
+            {(slide.freehandStrokes || []).map((st) => {
+              if (!st.points || st.points.length < 2) return null;
+              const d = st.points
+                .map(
+                  (p, idx) =>
+                    `${idx === 0 ? "M" : "L"} ${((p.xPct / 100) * spec.width).toFixed(1)} ${((p.yPct / 100) * spec.height).toFixed(1)}`
+                )
+                .join(" ");
+              return (
+                <g key={st.id}>
+                  {st.isLaser && (
+                    <path d={d} fill="none" stroke={st.color} strokeWidth={(st.width || 8) + 12} strokeLinecap="round" strokeLinejoin="round" opacity={0.32} />
+                  )}
+                  <path d={d} fill="none" stroke={st.color} strokeWidth={st.width || 8} strokeLinecap="round" strokeLinejoin="round" />
+                </g>
+              );
+            })}
+            {draftPoints.length > 1 && (
+              <path
+                d={draftPoints
+                  .map(
+                    (p, idx) =>
+                      `${idx === 0 ? "M" : "L"} ${((p.xPct / 100) * spec.width).toFixed(1)} ${((p.yPct / 100) * spec.height).toFixed(1)}`
+                  )
+                  .join(" ")}
+                fill="none"
+                stroke={drawMode?.color || palette.accent}
+                strokeWidth={drawMode?.width || 8}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+          </svg>
+        )}
+
+        {/* Teacher PiP Corner Bubble Overlay */}
+        {brand.visualStyle?.pipOverlay?.enabled && brand.visualStyle.pipOverlay.mediaDataUrl && (() => {
+          const pip = brand.visualStyle.pipOverlay;
+          const sizePx = Math.round(spec.width * (Math.max(14, Math.min(34, pip.sizePct || 22)) / 100));
+          const pad = 44;
+          const posStyle =
+            pip.position === "top_left"
+              ? { left: `${pad}px`, top: `${pad + 70}px` }
+              : pip.position === "top_right"
+                ? { right: `${pad}px`, top: `${pad + 70}px` }
+                : pip.position === "bottom_left"
+                  ? { left: `${pad}px`, bottom: `${pad + 120}px` }
+                  : { right: `${pad}px`, bottom: `${pad + 120}px` };
+          return (
+            <div
+              style={{
+                position: "absolute",
+                ...posStyle,
+                width: `${sizePx}px`,
+                height: `${sizePx}px`,
+                borderRadius: pip.shape === "rounded" ? "28px" : "9999px",
+                border: `4px solid ${palette.accent}`,
+                boxShadow:
+                  pip.borderGlow === false
+                    ? "0 10px 24px rgba(15, 23, 42, 0.25)"
+                    : `0 14px 36px rgba(15, 23, 42, 0.35), 0 0 22px ${palette.accent}55`,
+                overflow: "hidden",
+                zIndex: 28,
+                pointerEvents: "none",
+                backgroundColor: palette.cardBg,
+              }}
+            >
+              {pip.mediaType === "video" ? (
+                <video
+                  src={pip.mediaDataUrl}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <img
+                  src={pip.mediaDataUrl}
+                  alt="Teacher"
+                  draggable={false}
+                  className="w-full h-full object-cover"
+                />
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Seamless Loop Subtle End-of-Last-Slide Bridge */}
+        {brand.visualStyle?.seamlessLoop && slideIndex === totalSlides - 1 && progress > 0.85 && (
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              pointerEvents: "none",
+              zIndex: 30,
+              background: `radial-gradient(circle at center, transparent 40%, ${palette.bg} 100%)`,
+              opacity: ((progress - 0.85) / 0.15) * 0.45,
+            }}
+          />
+        )}
       </div>
     </div>
+    </SemanticMathContext.Provider>
   );
 }

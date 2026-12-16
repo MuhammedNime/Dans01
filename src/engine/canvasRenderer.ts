@@ -9,6 +9,7 @@ import {
   matchChallengeOptionIndex,
   measureRichMathBox,
   measureRichMathTokenX,
+  setActiveCanvasSemanticMath,
 } from "./mathNotation";
 import { computeLiveSolveFrame } from "./liveSolveTimeline";
 import { computeLongDivisionFrame } from "./longDivisionTimeline";
@@ -53,6 +54,14 @@ import {
   shouldShowAudioSpectrum,
   type AnswerBurstFrame,
 } from "./stageMotionFx";
+import {
+  compute3DSolidFrame,
+  computePauseChallengePhase,
+  computeVisualProofFrame,
+  resolvePauseChallengeData,
+  resolveStatsChartData,
+  resolveViralPuzzleData,
+} from "./visual3dAndProofs";
 import type { CaptionHighlightStyle } from "../types";
 
 export const CANVAS_WIDTH = 1080;
@@ -284,18 +293,9 @@ function drawKaraokeCaptions(
 
   const activeWordIdx = Math.max(0, Math.min(words.length - 1, activeWordIdxFromCue));
 
-  const windowSize = 6;
-  const windowIdx = Math.floor(activeWordIdx / windowSize);
-  const start = windowIdx * windowSize;
-  const visibleWords = words.slice(start, start + windowSize);
-  const localActive = activeWordIdx - start;
-
   const capPos = overlay.captionPosition || "bottom";
   const capScale = Math.max(0.75, Math.min(1.35, overlay.captionScale ?? 1));
   const highlightStyle = overlay.captionHighlightStyle || "pill";
-  const usePill = highlightStyle === "pill";
-  const useUnderline = highlightStyle === "underline";
-  const useGlow = highlightStyle === "glow";
   const targetTop =
     capPos === "top"
       ? spec.id === "9:16"
@@ -307,6 +307,78 @@ function drawKaraokeCaptions(
           : Math.round(spec.height * 0.67)
         : spec.captionTopPx;
   const deltaY = targetTop - spec.captionTopPx;
+
+  if (highlightStyle === "tiktok_pop") {
+    const popStart = Math.max(0, Math.min(Math.max(0, words.length - 3), activeWordIdx - 1));
+    const popWords = words.slice(popStart, popStart + 3);
+    const popLocalActive = activeWordIdx - popStart;
+    const curWord = words[activeWordIdx] || "";
+    const smartEmoji = /صح|نعم|يساوي|إذن|النتيجة|ممتاز/.test(curWord)
+      ? "✅"
+      : /خطأ|غلط|انتبه|فخ|تخطئ/.test(curWord)
+        ? "❌"
+        : /سرعة|خدعة|ذكية|فوراً|ثواني/.test(curWord)
+          ? "⚡"
+          : /أوقف|تحدي|احسب|جرب/.test(curWord)
+            ? "⏸️"
+            : "🎯";
+    const popSize = Math.round(spec.captionFontSize * capScale * 1.24);
+    ctx.save();
+    ctx.font = `900 ${popSize}px ${overlay.sansFont || '"Cairo", "IBM Plex Sans Arabic", sans-serif'}`;
+    ctx.textBaseline = "middle";
+    ctx.direction = "rtl";
+    const gapPop = 20;
+    const emojiW = popSize * 1.15;
+    const wWidths = popWords.map((w) => ctx.measureText(w).width);
+    const totalPopW = wWidths.reduce((a, b) => a + b, 0) + gapPop * popWords.length + emojiW;
+    const pillW = Math.min(spec.width - spec.captionMarginX * 2, totalPopW + 74);
+    const pillH = Math.round(popSize * 1.65);
+    const boxY = spec.captionSingleY + deltaY;
+
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    drawRoundedRect(ctx, spec.width / 2 - pillW / 2, boxY - pillH / 2, pillW, pillH, 24);
+    ctx.fillStyle = "#0F172A";
+    ctx.shadowColor = "rgba(0,0,0,0.38)";
+    ctx.shadowBlur = 24;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.55)";
+    ctx.stroke();
+    ctx.restore();
+
+    let cursorX = spec.width / 2 + (totalPopW - gapPop * 0.2) / 2;
+    popWords.forEach((word, i) => {
+      const w = wWidths[i];
+      const cxWord = cursorX - w / 2;
+      const isCur = i === popLocalActive;
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.translate(cxWord, boxY);
+      ctx.scale(isCur ? 1.12 : 0.96, isCur ? 1.12 : 0.96);
+      ctx.fillStyle = isCur ? "#FACC15" : "#FFFFFF";
+      ctx.shadowColor = isCur ? "rgba(250,204,21,0.55)" : "rgba(0,0,0,0.6)";
+      ctx.shadowBlur = isCur ? 16 : 6;
+      ctx.fillText(word, 0, 2);
+      ctx.restore();
+      cursorX -= w + gapPop;
+    });
+    ctx.textAlign = "center";
+    ctx.fillText(smartEmoji, cursorX - emojiW / 2, boxY + 2);
+    ctx.restore();
+    return;
+  }
+
+  const windowSize = 6;
+  const windowIdx = Math.floor(activeWordIdx / windowSize);
+  const start = windowIdx * windowSize;
+  const visibleWords = words.slice(start, start + windowSize);
+  const localActive = activeWordIdx - start;
+
+  const usePill = highlightStyle === "pill";
+  const useUnderline = highlightStyle === "underline";
+  const useGlow = highlightStyle === "glow";
   const fontSize = Math.round(spec.captionFontSize * capScale);
 
   ctx.save();
@@ -827,7 +899,45 @@ export function renderSlideFrame(
   avatarImage?: HTMLImageElement | null,
   globalElapsedSec?: number,
   aspectRatio?: VideoAspectRatio,
-  allSlides?: MathSlide[]
+  allSlides?: MathSlide[],
+  pipMediaElement?: HTMLImageElement | HTMLVideoElement | null
+) {
+  const paletteForSem = resolveSlidePalette(slide.theme, brand.customTheme, brand.visualStyle);
+  const isDarkForSem = brand.customTheme?.enabled
+    ? !isHexLight(paletteForSem.bg)
+    : slide.theme === "dark" || slide.theme === "navy" || slide.theme === "chalkboard";
+  setActiveCanvasSemanticMath(brand.visualStyle?.semanticColorCoding !== false, isDarkForSem);
+  try {
+    renderSlideFrameInner(
+      ctx,
+      slide,
+      slideIndex,
+      totalSlides,
+      brand,
+      slideElapsedSec,
+      avatarImage,
+      globalElapsedSec,
+      aspectRatio,
+      allSlides,
+      pipMediaElement
+    );
+  } finally {
+    setActiveCanvasSemanticMath(false, true);
+  }
+}
+
+function renderSlideFrameInner(
+  ctx: CanvasRenderingContext2D,
+  slide: MathSlide,
+  slideIndex: number,
+  totalSlides: number,
+  brand: ChannelBrand,
+  slideElapsedSec: number,
+  avatarImage?: HTMLImageElement | null,
+  globalElapsedSec?: number,
+  aspectRatio?: VideoAspectRatio,
+  allSlides?: MathSlide[],
+  pipMediaElement?: HTMLImageElement | HTMLVideoElement | null
 ) {
   const spec = getAspectRatioSpec(aspectRatio);
   const duration = getEffectiveSlideDuration(slide, brand.audioSettings);
@@ -838,6 +948,7 @@ export function renderSlideFrame(
   const bgPattern = resolveEffectiveBackgroundPattern(slide.theme, visualStyle);
   const cardStyle = visualStyle?.cardStyle || "auto";
   const motionStyle = resolveEffectiveMotionStyle(slide.theme, visualStyle);
+  const spotlightActiveEnabled = visualStyle?.spotlightActiveStep !== false;
   const ambientT = globalElapsedSec ?? slideElapsedSec;
   const enter =
     motionStyle === "kinetic_pop"
@@ -853,7 +964,11 @@ export function renderSlideFrame(
     slide.narration,
     progress,
     slideElapsedSec,
-    getSpeechWindowRatio(slide, brand.audioSettings)
+    getSpeechWindowRatio(slide, brand.audioSettings),
+    {
+      audioEnergyProfile: slide.audioEnergyProfile,
+      audioSpeechRange: slide.audioSpeechRange,
+    }
   );
   const liveVoicePulse = cueState.voicePulse;
   const glowColor = "#F59E0B";
@@ -2308,7 +2423,11 @@ export function renderSlideFrame(
 
     for (const row of m.rows) {
       if (!row.started || row.rowOpacity <= 0.01) continue;
-      const rowAlpha = enter * row.rowOpacity;
+      const spotDim =
+        spotlightActiveEnabled && m.activeStepIndex >= 0 && !row.isActive && !row.isFinalAnswer
+          ? 0.62
+          : 1;
+      const rowAlpha = enter * row.rowOpacity * spotDim;
 
       ctx.save();
       ctx.globalAlpha = rowAlpha;
@@ -3388,16 +3507,21 @@ export function renderSlideFrame(
       ctx.restore();
     }
 
+    const anySpokenActive =
+      spotlightActiveEnabled &&
+      steps.some((st) => matchStepCue(st.note, st.expr, cueState) > 0.16);
+
     steps.forEach((step, idx) => {
       const stepDelay = idx * 0.45;
       const stepEnter = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - stepDelay) / 0.45)));
       const ry = startY + idx * rowGap + (1 - stepEnter) * 24;
       const stepPulse = matchStepCue(step.note, step.expr, cueState);
       const isSpokenActive = stepPulse > 0.16;
+      const spotDim = anySpokenActive && !isSpokenActive ? 0.62 : 1;
       const rowPen = computeStepWritingState(idx, slideElapsedSec, motionStyle, stepDelay + 0.08, 0.48);
 
       ctx.save();
-      ctx.globalAlpha = stepEnter;
+      ctx.globalAlpha = stepEnter * spotDim;
       ctx.translate(centerX, ry);
       ctx.scale(1 + 0.028 * stepPulse, 1 + 0.028 * stepPulse);
       ctx.translate(-centerX, -ry);
@@ -5857,6 +5981,54 @@ export function renderSlideFrame(
     }
 
     ctx.restore(); // end breathing diagram group
+
+    // Live Animated Parameter Sliders HUD (Desmos-style)
+    if (frame.parameters && frame.parameters.length > 0) {
+      const visibleParams = frame.parameters.slice(0, 3);
+      const startY = board.y + board.h - 14 - visibleParams.length * 46;
+      visibleParams.forEach((pm, pIdx) => {
+        const px = board.x + 18;
+        const py = startY + pIdx * 46;
+        const pw = 268;
+        const ph = 40;
+        const pct = Math.max(0, Math.min(1, pm.progress));
+        ctx.save();
+        ctx.globalAlpha = enter * 0.94;
+        drawRoundedRect(ctx, px, py, pw, ph, 14);
+        ctx.fillStyle = palette.cardBg;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = palette.cardBorder;
+        ctx.stroke();
+
+        ctx.font = `700 18px "IBM Plex Mono", monospace`;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+        ctx.fillStyle = palette.accent;
+        ctx.fillText(pm.label || pm.name, px + 12, py + 14);
+        ctx.textAlign = "right";
+        ctx.fillStyle = palette.ink;
+        ctx.fillText(`${pm.value.toFixed(2)}${pm.unit || ""}`, px + pw - 12, py + 14);
+
+        drawRoundedRect(ctx, px + 12, py + 28, pw - 24, 6, 3);
+        ctx.fillStyle = palette.bgSecondary;
+        ctx.fill();
+        drawRoundedRect(ctx, px + 12, py + 28, Math.max(6, (pw - 24) * pct), 6, 3);
+        ctx.fillStyle = palette.accent;
+        ctx.fill();
+
+        const thumbX = px + 12 + (pw - 24) * pct;
+        ctx.beginPath();
+        ctx.arc(thumbX, py + 31, 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = palette.accent;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.stroke();
+        ctx.restore();
+      });
+    }
+
     ctx.restore(); // unclip board
 
     if (slide.mainExpression) {
@@ -7018,6 +7190,775 @@ export function renderSlideFrame(
     });
     ctx.restore();
     ctx.restore();
+  } else if (slide.layout === "visual_3d_solid") {
+    const board = { x: 130, y: stageCenterY - 365, w: 820, h: 530 };
+    const solidFrame = compute3DSolidFrame(slide, slideElapsedSec, progress, {
+      cx: board.x + board.w / 2,
+      cy: board.y + board.h / 2 + 12,
+      scale: 82,
+    });
+    const resolveCol = (role: DiagramColorRole) =>
+      role === "secondary"
+        ? palette.secondaryAccent
+        : role === "muted"
+          ? palette.muted
+          : role === "ink"
+            ? palette.ink
+            : palette.accent;
+
+    ctx.save();
+    ctx.globalAlpha = enter;
+    drawRoundedRect(ctx, board.x, board.y, board.w, board.h, 30);
+    ctx.fillStyle = palette.cardBg;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.stroke();
+
+    if (solidFrame.sphereOutline) {
+      const s = solidFrame.sphereOutline;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(s.cx, s.cy, s.r, 0, Math.PI * 2);
+      ctx.fillStyle = palette.accent;
+      ctx.globalAlpha = enter * 0.12;
+      ctx.fill();
+      ctx.globalAlpha = enter;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = palette.ink;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const f of solidFrame.faces) {
+      if (f.points.length < 3) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(f.points[0].x, f.points[0].y);
+      for (let i = 1; i < f.points.length; i++) ctx.lineTo(f.points[i].x, f.points[i].y);
+      ctx.closePath();
+      ctx.fillStyle = resolveCol(f.color);
+      ctx.globalAlpha = enter * f.fillOpacity;
+      ctx.fill();
+      if (f.strokeOpacity > 0) {
+        ctx.globalAlpha = enter * f.strokeOpacity;
+        ctx.strokeStyle = palette.ink;
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    for (const el of solidFrame.ellipses) {
+      const col = resolveCol(el.color);
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(el.cx, el.cy, Math.max(1, el.rx), Math.max(1, el.ry), 0, 0, Math.PI * 2);
+      ctx.fillStyle = col;
+      ctx.globalAlpha = enter * (el.fillOpacity ?? 0.15);
+      ctx.fill();
+      ctx.globalAlpha = enter;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 3.5;
+      if (el.dashedBack) ctx.setLineDash([9, 7]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const ln of solidFrame.lines) {
+      ctx.save();
+      ctx.strokeStyle = resolveCol(ln.color);
+      ctx.lineWidth = ln.width || 4;
+      ctx.lineCap = "round";
+      if (ln.dashed) ctx.setLineDash([9, 7]);
+      ctx.beginPath();
+      ctx.moveTo(ln.x1, ln.y1);
+      ctx.lineTo(ln.x2, ln.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const lb of solidFrame.labels) {
+      const col = resolveCol(lb.color);
+      ctx.save();
+      drawRoundedRect(ctx, lb.x - 42, lb.y - 18, 84, 34, 10);
+      ctx.fillStyle = palette.cardBg;
+      ctx.globalAlpha = enter * 0.94;
+      ctx.fill();
+      ctx.globalAlpha = enter;
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = col;
+      ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.font = `800 21px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(lb.text, lb.x, lb.y);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    if (solidFrame.formulaTop) {
+      drawRichMath(ctx, solidFrame.formulaTop, {
+        cx: centerX,
+        cy: stageCenterY + 260,
+        baseSize: 56,
+        maxWidth: 860,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        accentPart: slide.accentPart,
+        alpha: enter,
+        notationMode,
+      });
+    }
+    if (solidFrame.formulaBottom || solidFrame.note) {
+      drawPill(
+        ctx,
+        solidFrame.formulaBottom || solidFrame.note,
+        centerX,
+        stageCenterY + 365,
+        palette.accentSoft,
+        palette.accent,
+        palette.accent,
+        34,
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
+      );
+    }
+  } else if (slide.layout === "visual_proof") {
+    const board = { x: 120, y: stageCenterY - 365, w: 840, h: 525 };
+    const proofFrame = computeVisualProofFrame(slide, progress, {
+      cx: board.x + board.w / 2,
+      cy: board.y + board.h / 2 + 18,
+      w: board.w - 80,
+      h: board.h - 100,
+    });
+    const resolveCol = (role: DiagramColorRole) =>
+      role === "secondary"
+        ? palette.secondaryAccent
+        : role === "muted"
+          ? palette.muted
+          : role === "ink"
+            ? palette.ink
+            : palette.accent;
+
+    ctx.save();
+    ctx.globalAlpha = enter;
+    drawRoundedRect(ctx, board.x, board.y, board.w, board.h, 30);
+    ctx.fillStyle = palette.cardBg;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.stroke();
+
+    drawPill(
+      ctx,
+      proofFrame.stageLabel,
+      board.x + 170,
+      board.y + 42,
+      palette.accentSoft,
+      palette.accent,
+      undefined,
+      24,
+      enter,
+      notationMode,
+      palette.accent,
+      fontPair.canvasSans
+    );
+
+    for (const blk of proofFrame.blocks) {
+      const col = resolveCol(blk.color);
+      const cxB = blk.x + blk.w / 2;
+      const cyB = blk.y + blk.h / 2;
+      ctx.save();
+      if (blk.rotationDeg) {
+        ctx.translate(cxB, cyB);
+        ctx.rotate((blk.rotationDeg * Math.PI) / 180);
+        ctx.translate(-cxB, -cyB);
+      }
+      drawRoundedRect(ctx, blk.x, blk.y, blk.w, blk.h, 10);
+      ctx.fillStyle = col;
+      ctx.globalAlpha = enter * blk.fillOpacity;
+      ctx.fill();
+      ctx.globalAlpha = enter;
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = col;
+      ctx.stroke();
+      if (blk.label) {
+        ctx.fillStyle = palette.ink;
+        ctx.font = `800 26px "IBM Plex Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(blk.label, cxB, cyB);
+      }
+      ctx.restore();
+    }
+
+    for (const wg of proofFrame.wedges) {
+      const col = resolveCol(wg.color);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(wg.cx, wg.cy);
+      ctx.arc(wg.cx, wg.cy, wg.r, wg.startAngleRad, wg.endAngleRad);
+      ctx.closePath();
+      ctx.fillStyle = col;
+      ctx.globalAlpha = enter * wg.fillOpacity;
+      ctx.fill();
+      ctx.globalAlpha = enter;
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = palette.ink;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (proofFrame.trianglePoints && proofFrame.trianglePoints.length >= 3) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(proofFrame.trianglePoints[0].x, proofFrame.trianglePoints[0].y);
+      for (let i = 1; i < proofFrame.trianglePoints.length; i++) {
+        ctx.lineTo(proofFrame.trianglePoints[i].x, proofFrame.trianglePoints[i].y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = palette.accent;
+      ctx.globalAlpha = enter * 0.14;
+      ctx.fill();
+      ctx.globalAlpha = enter;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = palette.ink;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    if (proofFrame.formulaMain) {
+      drawRichMath(ctx, proofFrame.formulaMain, {
+        cx: centerX,
+        cy: stageCenterY + 260,
+        baseSize: 54,
+        maxWidth: 860,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        accentPart: slide.accentPart,
+        alpha: enter,
+        notationMode,
+      });
+    }
+    if (proofFrame.note) {
+      drawPill(
+        ctx,
+        proofFrame.note,
+        centerX,
+        stageCenterY + 365,
+        palette.accentSoft,
+        palette.accent,
+        palette.accent,
+        32,
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
+      );
+    }
+  } else if (slide.layout === "stats_chart") {
+    const chart = resolveStatsChartData(slide);
+    const board = { x: 110, y: stageCenterY - 360, w: 860, h: 525 };
+    const growP = easeOutCubic(Math.min(1, progress / 0.58));
+    const resolveCol = (role?: DiagramColorRole) =>
+      role === "secondary"
+        ? palette.secondaryAccent
+        : role === "ink"
+          ? palette.ink
+          : role === "muted"
+            ? palette.muted
+            : palette.accent;
+
+    ctx.save();
+    ctx.globalAlpha = enter;
+    drawRoundedRect(ctx, board.x, board.y, board.w, board.h, 30);
+    ctx.fillStyle = palette.cardBg;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.stroke();
+
+    if (chart.mode === "bar_chart") {
+      const items = (chart.items && chart.items.length > 0 ? chart.items : [{ label: "أ", value: 10 }, { label: "ب", value: 18 }]).slice(0, 6);
+      const maxVal = Math.max(1, ...items.map((it) => Number(it.value) || 0));
+      const meanVal = items.reduce((s, it) => s + (Number(it.value) || 0), 0) / items.length;
+      const baseY = board.y + board.h - 76;
+      const maxBarH = board.h - 165;
+      const slotW = (board.w - 110) / items.length;
+      const barW = Math.min(92, slotW * 0.58);
+      const meanY = baseY - (meanVal / maxVal) * maxBarH;
+
+      ctx.strokeStyle = palette.muted;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(board.x + 55, baseY);
+      ctx.lineTo(board.x + board.w - 55, baseY);
+      ctx.stroke();
+
+      items.forEach((it, idx) => {
+        const val = Number(it.value) || 0;
+        const h = Math.max(4, (val / maxVal) * maxBarH * growP);
+        const bx = board.x + 55 + idx * slotW + (slotW - barW) / 2;
+        const by = baseY - h;
+        const col = resolveCol(it.colorRole || (idx % 2 === 0 ? "accent" : "secondary"));
+        ctx.save();
+        drawRoundedRect(ctx, bx, by, barW, h, 12);
+        ctx.fillStyle = col;
+        ctx.globalAlpha = enter * 0.86;
+        ctx.fill();
+        ctx.globalAlpha = enter;
+        ctx.fillStyle = col;
+        ctx.font = `800 24px "IBM Plex Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.fillText(String(Math.round(val * growP * 10) / 10), bx + barW / 2, by - 14);
+        ctx.fillStyle = palette.ink;
+        ctx.font = `700 24px ${fontPair.canvasSans}`;
+        ctx.fillText(it.label, bx + barW / 2, baseY + 34);
+        ctx.restore();
+      });
+
+      if (chart.showMeanLine && progress > 0.4) {
+        const mp = easeOutCubic((progress - 0.4) / 0.2);
+        ctx.save();
+        ctx.globalAlpha = enter * mp;
+        ctx.strokeStyle = "#EF4444";
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 7]);
+        ctx.beginPath();
+        ctx.moveTo(board.x + 55, meanY);
+        ctx.lineTo(board.x + board.w - 55, meanY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        drawRoundedRect(ctx, board.x + board.w - 235, meanY - 34, 175, 30, 10);
+        ctx.fillStyle = "#EF4444";
+        ctx.fill();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = `800 18px ${fontPair.canvasSans}`;
+        ctx.textAlign = "center";
+        ctx.fillText(`المتوسط: ${meanVal.toFixed(1)}`, board.x + board.w - 147, meanY - 14);
+        ctx.restore();
+      }
+    } else if (chart.mode === "pie_chart") {
+      const items = (chart.items && chart.items.length > 0 ? chart.items : [{ label: "أ", value: 50 }, { label: "ب", value: 50 }]).slice(0, 5);
+      const total = Math.max(1, items.reduce((s, it) => s + Math.max(0.1, Number(it.value) || 0), 0));
+      const cxP = board.x + board.w * 0.34;
+      const cyP = board.y + board.h * 0.5;
+      const r = 168;
+      const pieCols = [palette.accent, palette.secondaryAccent, palette.ink, "#10B981", "#F59E0B"];
+      let curA = -Math.PI / 2;
+      const sweepMax = Math.PI * 2 * growP;
+
+      items.forEach((it, idx) => {
+        const frac = Math.max(0.01, Number(it.value) || 0) / total;
+        const span = frac * sweepMax;
+        const col = pieCols[idx % pieCols.length];
+        ctx.beginPath();
+        ctx.moveTo(cxP, cyP);
+        ctx.arc(cxP, cyP, r, curA, curA + span);
+        ctx.closePath();
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = palette.cardBg;
+        ctx.stroke();
+        curA += span;
+
+        const ly = board.y + 100 + idx * 72;
+        const lx = board.x + board.w * 0.62;
+        const pct = Math.round(((Number(it.value) || 0) / total) * 100);
+        drawRoundedRect(ctx, lx, ly, 280, 56, 16);
+        ctx.fillStyle = palette.bgSecondary;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = palette.cardBorder;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(lx + 252, ly + 28, 8, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.fillStyle = palette.ink;
+        ctx.font = `700 22px ${fontPair.canvasSans}`;
+        ctx.textAlign = "right";
+        ctx.fillText(it.label, lx + 234, ly + 30);
+        ctx.fillStyle = col;
+        ctx.font = `800 22px "IBM Plex Mono", monospace`;
+        ctx.textAlign = "left";
+        ctx.fillText(`${pct}%`, lx + 18, ly + 30);
+      });
+      ctx.beginPath();
+      ctx.arc(cxP, cyP, 72, 0, Math.PI * 2);
+      ctx.fillStyle = palette.cardBg;
+      ctx.fill();
+    } else if (chart.mode === "probability_tree") {
+      const branches = (chart.treeBranches || []).slice(0, 2);
+      const rootX = board.x + 120;
+      const rootY = board.y + board.h / 2;
+      const midX = board.x + 410;
+      const leafX = board.x + 715;
+      const midOffsets = [-115, 115];
+      const leafOffsets = [-55, 55];
+
+      ctx.beginPath();
+      ctx.arc(rootX, rootY, 38, 0, Math.PI * 2);
+      ctx.fillStyle = palette.accent;
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = `800 22px ${fontPair.canvasSans}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(chart.treeRootLabel || "البداية", rootX, rootY);
+
+      branches.forEach((br, bIdx) => {
+        const my = rootY + (midOffsets[bIdx] ?? 0);
+        const brCol = bIdx === 0 ? palette.accent : palette.secondaryAccent;
+        const p1 = easeOutCubic(Math.min(1, progress / 0.35));
+        const mxCur = rootX + (midX - rootX) * p1;
+        const myCur = rootY + (my - rootY) * p1;
+        ctx.strokeStyle = brCol;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(rootX + 38, rootY);
+        ctx.lineTo(mxCur, myCur);
+        ctx.stroke();
+
+        drawRoundedRect(ctx, (rootX + midX) / 2 - 36, (rootY + my) / 2 - 18, 72, 32, 10);
+        ctx.fillStyle = palette.cardBg;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = brCol;
+        ctx.stroke();
+        ctx.fillStyle = brCol;
+        ctx.font = `800 20px "IBM Plex Mono", monospace`;
+        ctx.fillText(br.prob, (rootX + midX) / 2, (rootY + my) / 2);
+
+        if (p1 > 0.65) {
+          drawRoundedRect(ctx, midX - 58, my - 26, 116, 52, 16);
+          ctx.fillStyle = palette.bgSecondary;
+          ctx.fill();
+          ctx.strokeStyle = brCol;
+          ctx.stroke();
+          ctx.fillStyle = palette.ink;
+          ctx.font = `800 22px ${fontPair.canvasSans}`;
+          ctx.fillText(br.label, midX, my);
+        }
+
+        (br.children || []).slice(0, 2).forEach((ch, cIdx) => {
+          const ly = my + (leafOffsets[cIdx] ?? 0);
+          const p2 = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.35) / 0.4)));
+          if (p2 <= 0.05) return;
+          ctx.save();
+          ctx.globalAlpha = enter * p2;
+          ctx.strokeStyle = palette.muted;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(midX + 58, my);
+          ctx.lineTo(midX + 58 + (leafX - (midX + 58)) * p2, my + (ly - my) * p2);
+          ctx.stroke();
+          ctx.fillStyle = palette.muted;
+          ctx.font = `700 19px "IBM Plex Mono", monospace`;
+          ctx.fillText(ch.prob, (midX + 58 + leafX) / 2, (my + ly) / 2 - 14);
+          if (p2 > 0.7) {
+            drawRoundedRect(ctx, leafX - 58, ly - 22, 128, 44, 14);
+            ctx.fillStyle = palette.accentSoft;
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = brCol;
+            ctx.stroke();
+            ctx.fillStyle = palette.ink;
+            ctx.font = `800 20px "IBM Plex Mono", monospace`;
+            ctx.fillText(ch.outcome || ch.label, leafX + 6, ly);
+          }
+          ctx.restore();
+        });
+      });
+    } else {
+      const m = chart.matrixA || [["3", "2"], ["1", "4"]];
+      const diag1P = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.18) / 0.28)));
+      const diag2P = easeOutCubic(Math.max(0, Math.min(1, (progress - 0.42) / 0.28)));
+      const cxM = board.x + board.w / 2;
+      const cyM = board.y + board.h * 0.44;
+      ctx.strokeStyle = palette.ink;
+      ctx.lineWidth = 7;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(cxM - 155, cyM - 135);
+      ctx.lineTo(cxM - 185, cyM - 135);
+      ctx.lineTo(cxM - 185, cyM + 135);
+      ctx.lineTo(cxM - 155, cyM + 135);
+      ctx.moveTo(cxM + 155, cyM - 135);
+      ctx.lineTo(cxM + 185, cyM - 135);
+      ctx.lineTo(cxM + 185, cyM + 135);
+      ctx.lineTo(cxM + 155, cyM + 135);
+      ctx.stroke();
+
+      if (diag1P > 0.05) {
+        ctx.save();
+        ctx.globalAlpha = enter * 0.28 * diag1P;
+        ctx.strokeStyle = palette.accent;
+        ctx.lineWidth = 24;
+        ctx.beginPath();
+        ctx.moveTo(cxM - 90, cyM - 65);
+        ctx.lineTo(cxM + 90, cyM + 65);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (diag2P > 0.05) {
+        ctx.save();
+        ctx.globalAlpha = enter * 0.28 * diag2P;
+        ctx.strokeStyle = palette.secondaryAccent;
+        ctx.lineWidth = 24;
+        ctx.beginPath();
+        ctx.moveTo(cxM + 90, cyM - 65);
+        ctx.lineTo(cxM - 90, cyM + 65);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.font = `800 68px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 2; c++) {
+          ctx.fillStyle = r === c ? palette.accent : palette.secondaryAccent;
+          ctx.fillText(m[r]?.[c] ?? "0", cxM + (c === 0 ? -90 : 90), cyM + (r === 0 ? -52 : 66));
+        }
+      }
+      if (chart.matrixOpLabel) {
+        drawPill(ctx, chart.matrixOpLabel, cxM - 120, board.y + board.h - 68, palette.bgSecondary, palette.ink, palette.cardBorder, 28, enter, notationMode, palette.accent, fontPair.canvasSans);
+      }
+      if (chart.matrixResult && progress > 0.65) {
+        drawPill(ctx, `= ${chart.matrixResult}`, cxM + 200, board.y + board.h - 68, palette.accent, "#FFFFFF", undefined, 32, enter, notationMode, "#FFFFFF", fontPair.canvasSans);
+      }
+    }
+    ctx.restore();
+
+    if (slide.mainExpression) {
+      drawRichMath(ctx, slide.mainExpression, {
+        cx: centerX,
+        cy: stageCenterY + 255,
+        baseSize: 52,
+        maxWidth: 860,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        alpha: enter,
+        notationMode,
+      });
+    }
+    if (chart.note) {
+      drawPill(ctx, chart.note, centerX, stageCenterY + 360, palette.accentSoft, palette.accent, palette.accent, 32, enter, notationMode, palette.accent, fontPair.canvasSans);
+    }
+  } else if (slide.layout === "viral_puzzle") {
+    const vp = resolveViralPuzzleData(slide);
+    const revealAns = progress >= 0.72;
+    const revealPop = easeOutBack(Math.max(0, Math.min(1, (progress - 0.72) / 0.2)));
+    const baseTop = stageCenterY - 350;
+
+    if (vp.mode === "pemdas_trap") {
+      drawRoundedRect(ctx, 96, baseTop, CANVAS_WIDTH - 192, 180, 34);
+      ctx.fillStyle = palette.cardBg;
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = palette.accent;
+      ctx.stroke();
+      drawRichMath(ctx, vp.rows?.[0]?.expr || slide.mainExpression || "6 \\div 2(1+2)", {
+        cx: centerX,
+        cy: baseTop + 90,
+        baseSize: 76,
+        maxWidth: 780,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        alpha: enter,
+        notationMode,
+      });
+
+      const trapP = easeOutCubic(Math.min(1, (progress - 0.25) / 0.22));
+      // Right card (Trap) & Left card (Correct)
+      ctx.save();
+      ctx.globalAlpha = enter * trapP;
+      drawRoundedRect(ctx, 560, baseTop + 215, 424, 195, 28);
+      ctx.fillStyle = "#FEF2F2";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#EF4444";
+      ctx.stroke();
+      ctx.fillStyle = "#DC2626";
+      ctx.font = `800 28px ${fontPair.canvasSans}`;
+      ctx.textAlign = "center";
+      ctx.fillText("الفخ الشائع ❌", 772, baseTop + 265);
+      ctx.fillStyle = "#991B1B";
+      ctx.font = `800 64px "IBM Plex Mono", monospace`;
+      ctx.fillText(vp.trapAnswer || "1", 772, baseTop + 345);
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = enter * (revealAns ? 1 : 0.45);
+      drawRoundedRect(ctx, 96, baseTop + 215, 424, 195, 28);
+      ctx.fillStyle = revealAns ? "#ECFDF5" : palette.cardBg;
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = revealAns ? "#10B981" : palette.cardBorder;
+      ctx.stroke();
+      ctx.fillStyle = revealAns ? "#059669" : palette.muted;
+      ctx.font = `800 28px ${fontPair.canvasSans}`;
+      ctx.textAlign = "center";
+      ctx.fillText("الحل الصحيح ✅", 308, baseTop + 265);
+      ctx.fillStyle = revealAns ? "#065F46" : palette.muted;
+      ctx.font = `800 64px "IBM Plex Mono", monospace`;
+      ctx.fillText(revealAns ? vp.correctAnswer : "?", 308, baseTop + 345);
+      ctx.restore();
+    } else if (vp.mode === "matchstick_riddle") {
+      drawRoundedRect(ctx, 96, baseTop, CANVAS_WIDTH - 192, 410, 34);
+      ctx.fillStyle = palette.cardBg;
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = palette.cardBorder;
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = palette.muted;
+      ctx.font = `700 26px ${fontPair.canvasSans}`;
+      ctx.fillText("قبل التحريك", centerX, baseTop + 56);
+      ctx.fillStyle = "#F59E0B";
+      ctx.font = `800 84px "IBM Plex Mono", monospace`;
+      ctx.fillText(vp.matchBefore || "6 + 4 = 4", centerX, baseTop + 135);
+
+      if (vp.matchMoveNote) {
+        drawPill(ctx, vp.matchMoveNote, centerX, baseTop + 220, palette.accentSoft, palette.accent, palette.accent, 28, enter, notationMode, palette.accent, fontPair.canvasSans);
+      }
+
+      ctx.save();
+      ctx.globalAlpha = enter * (revealAns ? 1 : 0.28);
+      ctx.fillStyle = "#10B981";
+      ctx.font = `700 26px ${fontPair.canvasSans}`;
+      ctx.fillText("الحل ✅", centerX, baseTop + 292);
+      ctx.font = `800 80px "IBM Plex Mono", monospace`;
+      ctx.fillText(revealAns ? (vp.matchAfter || vp.correctAnswer) : "? ? ?", centerX, baseTop + 362);
+      ctx.restore();
+    } else {
+      const rows = (vp.rows || []).slice(0, 4);
+      rows.forEach((row, rIdx) => {
+        const rowP = easeOutCubic(Math.max(0, Math.min(1, (progress - rIdx * 0.14) / 0.22)));
+        const ry = baseTop + rIdx * 116 + (1 - rowP) * 16;
+        const showRes = row.isQuestion && revealAns ? vp.correctAnswer : row.result;
+        ctx.save();
+        ctx.globalAlpha = enter * rowP;
+        drawRoundedRect(ctx, 96, ry, CANVAS_WIDTH - 192, 98, 26);
+        ctx.fillStyle = row.isQuestion ? palette.accentSoft : palette.cardBg;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = row.isQuestion ? palette.accent : palette.cardBorder;
+        ctx.stroke();
+
+        ctx.font = `800 50px "IBM Plex Mono", monospace`;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+        ctx.fillStyle = palette.ink;
+        ctx.fillText(row.expr, 134, ry + 49);
+        ctx.textAlign = "right";
+        ctx.fillStyle = palette.accent;
+        ctx.fillText(`= ${showRes}`, CANVAS_WIDTH - 134, ry + 49);
+        ctx.restore();
+      });
+    }
+
+    if (vp.debateHint) {
+      drawPill(ctx, vp.debateHint, centerX, baseTop + 495, palette.cardBg, palette.ink, palette.cardBorder, 30, enter * (0.9 + 0.1 * revealPop), notationMode, palette.accent, fontPair.canvasSans);
+    }
+  } else if (slide.layout === "pause_challenge") {
+    const pc = resolvePauseChallengeData(slide);
+    const ph = computePauseChallengePhase(progress);
+    const freezeScale = 1 + 0.045 * ph.freezePulse;
+    const baseTop = stageCenterY - 340;
+
+    ctx.save();
+    if (ph.phase === "pause_freeze") {
+      ctx.translate(centerX, baseTop + 36);
+      ctx.scale(freezeScale, freezeScale);
+      ctx.translate(-centerX, -(baseTop + 36));
+    }
+    drawPill(
+      ctx,
+      ph.phase === "reveal" ? "✅ الإجابة الصحيحة" : `⏸️ ${pc.pausePrompt || "أوقف الفيديو الآن واحسبها!"}`,
+      centerX,
+      baseTop + 36,
+      ph.phase === "pause_freeze" ? "#EF4444" : ph.phase === "reveal" ? "#10B981" : palette.accent,
+      "#FFFFFF",
+      undefined,
+      34,
+      enter,
+      notationMode,
+      "#FFFFFF",
+      fontPair.canvasDisplay
+    );
+    ctx.restore();
+
+    drawRoundedRect(ctx, 96, baseTop + 95, CANVAS_WIDTH - 192, 240, 34);
+    ctx.fillStyle = palette.cardBg;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = ph.phase === "pause_freeze" ? "#EF4444" : palette.cardBorder;
+    ctx.stroke();
+
+    drawRichMath(ctx, pc.questionExpr, {
+      cx: centerX,
+      cy: baseTop + (ph.phase === "pause_freeze" ? 180 : 215),
+      baseSize: 82,
+      maxWidth: 780,
+      inkColor: palette.ink,
+      accentColor: palette.accent,
+      accentPart: slide.accentPart,
+      alpha: enter,
+      notationMode,
+    });
+
+    if (ph.phase === "pause_freeze") {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(centerX, baseTop + 280, 48, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(239,68,68,0.12)";
+      ctx.fill();
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = "#EF4444";
+      ctx.stroke();
+      ctx.fillStyle = "#EF4444";
+      ctx.font = `800 52px "IBM Plex Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(ph.countdownDigit), centerX, baseTop + 282);
+      ctx.restore();
+    }
+
+    if (ph.phase === "reveal") {
+      ctx.save();
+      ctx.globalAlpha = ph.revealAlpha;
+      drawRoundedRect(ctx, 96, baseTop + 370, CANVAS_WIDTH - 192, 185, 28);
+      ctx.fillStyle = "#ECFDF5";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#10B981";
+      ctx.stroke();
+      drawRichMath(ctx, pc.revealAnswer, {
+        cx: centerX,
+        cy: baseTop + 435,
+        baseSize: 64,
+        maxWidth: 760,
+        inkColor: "#065F46",
+        accentColor: "#059669",
+        alpha: ph.revealAlpha,
+        notationMode,
+      });
+      if (pc.revealRule) {
+        ctx.fillStyle = "#047857";
+        ctx.font = `700 28px ${fontPair.canvasSans}`;
+        ctx.textAlign = "center";
+        ctx.fillText(pc.revealRule, centerX, baseTop + 515);
+      }
+      ctx.restore();
+    }
   }
 
   ctx.restore();
@@ -7075,9 +8016,26 @@ export function renderSlideFrame(
     });
   }
 
-  // 5. Overall Progress Bar: Continuous Bottom, Segmented Top Story Bars, or Top Thin Line
+  // 5. Overall Progress Bar: Continuous Bottom, Segmented Top Story Bars, or Top Thin Line + Chapter Ticks
   if (overlay.showProgressBar) {
     ctx.save();
+    const showChapterTicks = visualStyle?.showChapterBumpers !== false && totalSlides > 2;
+    const drawTicksOnLinearBar = (barX: number, barY: number, barW: number, barH: number) => {
+      if (!showChapterTicks) return;
+      const durations = (allSlides || []).map((s) =>
+        Math.max(0.5, getEffectiveSlideDuration(s, brand.audioSettings))
+      );
+      const totalD = durations.reduce((a, b) => a + b, 0) || totalSlides;
+      let acc = 0;
+      for (let i = 0; i < totalSlides - 1; i++) {
+        acc += durations[i] ?? 1;
+        const frac = allSlides?.length ? acc / totalD : (i + 1) / totalSlides;
+        const tx = barX + barW * frac;
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(tx - 2, barY - 2, 4, barH + 4);
+      }
+    };
+
     if (overlay.progressBarStyle === "segments") {
       const segCount = Math.max(1, totalSlides);
       const gap = segCount > 14 ? 5 : 9;
@@ -7108,19 +8066,111 @@ export function renderSlideFrame(
       drawRoundedRect(ctx, spec.progressMarginX, barY, fillW, 7, 3.5);
       ctx.fillStyle = palette.accent;
       ctx.fill();
+      drawTicksOnLinearBar(spec.progressMarginX, barY, trackW, 7);
     } else {
+      const trackW = spec.width - spec.progressMarginX * 2;
       ctx.fillStyle = palette.cardBorder;
-      ctx.fillRect(spec.progressMarginX, spec.progressY, spec.width - spec.progressMarginX * 2, 6);
+      ctx.fillRect(spec.progressMarginX, spec.progressY, trackW, 6);
       ctx.fillStyle = palette.accent;
       const overallProgress = (slideIndex + progress) / Math.max(1, totalSlides);
-      ctx.fillRect(
-        spec.progressMarginX,
-        spec.progressY,
-        (spec.width - spec.progressMarginX * 2) * overallProgress,
-        6
-      );
+      ctx.fillRect(spec.progressMarginX, spec.progressY, trackW * overallProgress, 6);
+      drawTicksOnLinearBar(spec.progressMarginX, spec.progressY, trackW, 6);
     }
     ctx.restore();
+  }
+
+  // 5B. Chapter Bumper Pill on New Section Entry (first ~1.2s)
+  if (visualStyle?.showChapterBumpers !== false && totalSlides >= 3) {
+    const prevKicker = slideIndex > 0 ? (allSlides?.[slideIndex - 1]?.kicker || "").trim() : "";
+    const curKicker = (slide.kicker || slide.title || "").trim();
+    const isChapterBoundary =
+      slideIndex === 0 ||
+      (curKicker && curKicker !== prevKicker) ||
+      slide.layout === "pause_challenge" ||
+      slide.layout === "find_mistake" ||
+      slide.layout === "challenge_outro";
+
+    if (isChapterBoundary && slideElapsedSec <= 1.25 && curKicker) {
+      const bumpIn = easeOutCubic(Math.min(1, slideElapsedSec / 0.28));
+      const bumpOut = slideElapsedSec > 0.92 ? 1 - easeOutCubic((slideElapsedSec - 0.92) / 0.33) : 1;
+      const bumpAlpha = Math.max(0, Math.min(1, bumpIn * bumpOut));
+      if (bumpAlpha > 0.02) {
+        const chapterLabel = `الفصل ${String(slideIndex + 1).padStart(2, "0")} • ${curKicker}`;
+        const bumpY = (spec.id === "9:16" ? 76 : 46) - (1 - bumpIn) * 18;
+        drawPill(
+          ctx,
+          chapterLabel,
+          spec.width / 2,
+          bumpY,
+          palette.cardBg,
+          palette.accent,
+          palette.accent,
+          spec.id === "16:9" ? 20 : 22,
+          bumpAlpha * 0.95,
+          notationMode,
+          palette.accent,
+          fontPair.canvasDisplay
+        );
+      }
+    }
+  }
+
+  // 5C. Pinned Core Rule / Given Equation Badge across middle solving slides
+  if (
+    visualStyle?.showPinnedFormula &&
+    allSlides &&
+    slideIndex >= 1 &&
+    slide.layout !== "hero_hook" &&
+    slide.layout !== "challenge_outro" &&
+    slide.layout !== "pause_challenge"
+  ) {
+    const refSlide =
+      allSlides
+        .slice(0, Math.min(2, slideIndex))
+        .find((s) => (s.mainExpression || "").trim().length > 0) || null;
+    const pinnedExpr = (refSlide?.mainExpression || "").trim();
+    if (pinnedExpr && pinnedExpr !== (slide.mainExpression || "").trim()) {
+      const logoPos = brand.logoSettings?.position || "top_left";
+      const badgeW = spec.id === "16:9" ? 370 : 320;
+      const badgeH = spec.id === "16:9" ? 96 : 92;
+      const pinX = spec.id === "16:9" ? 44 : 40;
+      const pinY =
+        spec.id === "16:9"
+          ? logoPos === "top_left"
+            ? 122
+            : 112
+          : logoPos === "top_left"
+            ? 248
+            : 132;
+
+      ctx.save();
+      ctx.globalAlpha = 0.92 * enter;
+      drawRoundedRect(ctx, pinX, pinY, badgeW, badgeH, 20);
+      ctx.fillStyle = palette.cardBg;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = palette.accent;
+      ctx.stroke();
+
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.direction = "rtl";
+      ctx.font = `700 17px ${fontPair.canvasSans}`;
+      ctx.fillStyle = palette.accent;
+      ctx.fillText("📌 القاعدة المرجعية", pinX + badgeW - 18, pinY + 24, badgeW - 36);
+
+      drawRichMath(ctx, pinnedExpr, {
+        cx: pinX + badgeW / 2,
+        cy: pinY + 62,
+        baseSize: 28,
+        maxWidth: badgeW - 32,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        alpha: 0.95 * enter,
+        notationMode,
+      });
+      ctx.restore();
+    }
   }
 
   // 6. Floating Callout / Pointer Annotation
@@ -7198,6 +8248,38 @@ export function renderSlideFrame(
     ctx.restore();
   }
 
+  // 6B. Teacher Freehand Pen / Laser Annotations Overlay
+  if (slide.freehandStrokes && slide.freehandStrokes.length > 0) {
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const st of slide.freehandStrokes) {
+      if (!st.points || st.points.length < 2) continue;
+      if (st.isLaser) {
+        ctx.save();
+        ctx.globalAlpha = 0.32;
+        ctx.strokeStyle = st.color;
+        ctx.lineWidth = (st.width || 8) + 12;
+        ctx.beginPath();
+        ctx.moveTo((st.points[0].xPct / 100) * spec.width, (st.points[0].yPct / 100) * spec.height);
+        for (let i = 1; i < st.points.length; i++) {
+          ctx.lineTo((st.points[i].xPct / 100) * spec.width, (st.points[i].yPct / 100) * spec.height);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.strokeStyle = st.color;
+      ctx.lineWidth = st.width || 8;
+      ctx.beginPath();
+      ctx.moveTo((st.points[0].xPct / 100) * spec.width, (st.points[0].yPct / 100) * spec.height);
+      for (let i = 1; i < st.points.length; i++) {
+        ctx.lineTo((st.points[i].xPct / 100) * spec.width, (st.points[i].yPct / 100) * spec.height);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // 7. Customizable Animated Brand Logo Overlay (on top of video)
   if (overlay.showHeader) {
     drawBrandLogoOverlay(
@@ -7209,4 +8291,253 @@ export function renderSlideFrame(
       avatarImage
     );
   }
+
+  // 8. Teacher PiP Corner Bubble Overlay
+  if (brand.visualStyle?.pipOverlay?.enabled && pipMediaElement) {
+    const pip = brand.visualStyle.pipOverlay;
+    const sizePx = Math.round(spec.width * (Math.max(14, Math.min(34, pip.sizePct || 22)) / 100));
+    const pad = 44;
+    const px =
+      pip.position === "top_left" || pip.position === "bottom_left"
+        ? pad
+        : spec.width - pad - sizePx;
+    const py =
+      pip.position === "top_left" || pip.position === "top_right"
+        ? pad + 70
+        : spec.height - pad - 120 - sizePx;
+
+    ctx.save();
+    if (pip.borderGlow !== false) {
+      ctx.shadowColor = palette.accent;
+      ctx.shadowBlur = 20;
+    }
+    drawRoundedRect(
+      ctx,
+      px,
+      py,
+      sizePx,
+      sizePx,
+      pip.shape === "rounded" ? 28 : sizePx / 2
+    );
+    ctx.save();
+    ctx.clip();
+    try {
+      ctx.drawImage(pipMediaElement, px, py, sizePx, sizePx);
+    } catch {
+      // Ignore unready video frame
+    }
+    ctx.restore();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = palette.accent;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 9. Seamless Loop End-of-Last-Slide Bridge (fallback vignette when no scratch canvas crossfade runs)
+  if (brand.visualStyle?.seamlessLoop && slideIndex === totalSlides - 1 && progress > 0.88) {
+    const bridgeAlpha = ((progress - 0.88) / 0.12) * 0.25;
+    ctx.save();
+    ctx.globalAlpha = bridgeAlpha;
+    const g = ctx.createRadialGradient(
+      spec.width / 2,
+      spec.height / 2,
+      spec.width * 0.28,
+      spec.width / 2,
+      spec.height / 2,
+      spec.width * 0.72
+    );
+    g.addColorStop(0, "transparent");
+    g.addColorStop(1, palette.bg);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, spec.width, spec.height);
+    ctx.restore();
+  }
 }
+
+export function renderYoutubeEndScreenFrame(
+  ctx: CanvasRenderingContext2D,
+  lastSlide: MathSlide | undefined,
+  brand: ChannelBrand,
+  elapsedSec: number,
+  totalEndDur: number,
+  avatarImage?: HTMLImageElement | null,
+  aspectRatio?: VideoAspectRatio
+) {
+  const spec = getAspectRatioSpec(aspectRatio || "16:9");
+  const palette = resolveSlidePalette(
+    lastSlide?.theme || "navy",
+    brand.customTheme,
+    brand.visualStyle
+  );
+  const fontPair = resolveFontFamilies(brand.visualStyle?.fontPreset);
+  const enter = easeOutCubic(Math.min(1, elapsedSec / 0.5));
+  const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 3.4);
+
+  // 1. Background
+  const grad = ctx.createLinearGradient(0, 0, spec.width, spec.height);
+  grad.addColorStop(0, palette.bg);
+  grad.addColorStop(1, palette.bgSecondary);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, spec.width, spec.height);
+
+  // Subtle ambient glow orbs
+  ctx.save();
+  const g1 = ctx.createRadialGradient(spec.width * 0.22, spec.height * 0.25, 20, spec.width * 0.22, spec.height * 0.25, 620);
+  g1.addColorStop(0, palette.accentSoft);
+  g1.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = g1;
+  ctx.fillRect(0, 0, spec.width, spec.height);
+
+  const g2 = ctx.createRadialGradient(spec.width * 0.78, spec.height * 0.75, 20, spec.width * 0.78, spec.height * 0.75, 620);
+  g2.addColorStop(0, palette.accentSoft);
+  g2.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = g2;
+  ctx.fillRect(0, 0, spec.width, spec.height);
+  ctx.restore();
+
+  // 2. Top Channel Header & Thank You
+  ctx.save();
+  ctx.globalAlpha = enter;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.direction = "rtl";
+  ctx.font = `800 54px ${fontPair.canvasDisplay}`;
+  ctx.fillStyle = palette.ink;
+  ctx.fillText("شكراً لمتابعتك • واصل رحلة الإتقان", spec.width / 2, 118);
+
+  ctx.font = `600 28px ${fontPair.canvasSans}`;
+  ctx.fillStyle = palette.muted;
+  ctx.fillText(
+    `${brand.channelName?.trim() || "استوديو الرياضيات"} — اختر خطوتك القادمة`,
+    spec.width / 2,
+    176
+  );
+  ctx.restore();
+
+  // 3. Two YouTube 16:9 End Screen Element Slots (safe coordinates matching YouTube Studio End Screen)
+  const cardW = 590;
+  const cardH = 332;
+  const cardY = 278;
+  const leftCardX = 110;
+  const rightCardX = spec.width - 110 - cardW;
+
+  const drawEndCard = (x: number, title: string, subtitle: string, badge: string) => {
+    ctx.save();
+    ctx.globalAlpha = enter;
+    ctx.shadowColor = "rgba(15, 23, 42, 0.25)";
+    ctx.shadowBlur = 28;
+    ctx.shadowOffsetY = 10;
+    drawRoundedRect(ctx, x, cardY, cardW, cardH, 28);
+    ctx.fillStyle = palette.cardBg;
+    ctx.fill();
+    ctx.shadowColor = "transparent";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = palette.accent;
+    ctx.stroke();
+
+    // Corner inner frame indicating drop zone for YouTube video element
+    ctx.save();
+    ctx.setLineDash([12, 10]);
+    drawRoundedRect(ctx, x + 18, cardY + 18, cardW - 36, cardH - 36, 20);
+    ctx.strokeStyle = palette.cardBorder;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    drawPill(
+      ctx,
+      badge,
+      x + cardW / 2,
+      cardY + 68,
+      palette.accentSoft,
+      palette.accent,
+      palette.accent,
+      20,
+      enter,
+      brand.notationMode || "latin",
+      palette.accent,
+      fontPair.canvasSans
+    );
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = "rtl";
+    ctx.font = `800 32px ${fontPair.canvasDisplay}`;
+    ctx.fillStyle = palette.ink;
+    ctx.fillText(title, x + cardW / 2, cardY + cardH / 2 + 12, cardW - 64);
+
+    ctx.font = `600 22px ${fontPair.canvasSans}`;
+    ctx.fillStyle = palette.muted;
+    ctx.fillText(subtitle, x + cardW / 2, cardY + cardH / 2 + 64, cardW - 64);
+    ctx.restore();
+  };
+
+  drawEndCard(leftCardX, "فيديو مقترح لك", "يُضاف تلقائياً من يوتيوب هنا", "▶ الدرس التالي");
+  drawEndCard(rightCardX, "قائمة الدروس الكاملة", "جميع شروحات الرياضيات بالترتيب", "📚 السلسلة");
+
+  // 4. Center Subscribe Circle Element Safe Zone
+  const subCx = spec.width / 2;
+  const subCy = 776;
+  const subR = 108 + pulse * 4;
+  ctx.save();
+  ctx.globalAlpha = enter;
+  ctx.beginPath();
+  ctx.arc(subCx, subCy, subR + 14, 0, Math.PI * 2);
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 4;
+  ctx.globalAlpha = (0.35 + 0.4 * pulse) * enter;
+  ctx.stroke();
+
+  ctx.globalAlpha = enter;
+  ctx.beginPath();
+  ctx.arc(subCx, subCy, 98, 0, Math.PI * 2);
+  ctx.fillStyle = palette.cardBg;
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = palette.accent;
+  ctx.stroke();
+
+  if (avatarImage && avatarImage.naturalWidth > 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(subCx, subCy, 90, 0, Math.PI * 2);
+    ctx.clip();
+    const fit = Math.max(180 / avatarImage.naturalWidth, 180 / avatarImage.naturalHeight);
+    const dw = avatarImage.naturalWidth * fit;
+    const dh = avatarImage.naturalHeight * fit;
+    ctx.drawImage(avatarImage, subCx - dw / 2, subCy - dh / 2, dw, dh);
+    ctx.restore();
+  } else {
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `800 54px "IBM Plex Mono", monospace`;
+    ctx.fillStyle = palette.accent;
+    ctx.fillText((brand.avatarText || "M").slice(0, 3).toUpperCase(), subCx, subCy + 2);
+  }
+
+  drawPill(
+    ctx,
+    "🔔 اشترك في القناة الآن",
+    subCx,
+    subCy + 142,
+    palette.accent,
+    "#FFFFFF",
+    undefined,
+    24,
+    enter,
+    brand.notationMode || "latin",
+    "#FFFFFF",
+    fontPair.canvasDisplay
+  );
+
+  // Subtle end-screen countdown bar
+  const remainFrac = Math.max(0, 1 - elapsedSec / Math.max(0.5, totalEndDur));
+  drawRoundedRect(ctx, spec.width / 2 - 220, spec.height - 52, 440, 8, 4);
+  ctx.fillStyle = palette.cardBorder;
+  ctx.fill();
+  drawRoundedRect(ctx, spec.width / 2 - 220, spec.height - 52, Math.max(8, 440 * remainFrac), 8, 4);
+  ctx.fillStyle = palette.accent;
+  ctx.fill();
+  ctx.restore();
+}
+

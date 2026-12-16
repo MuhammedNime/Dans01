@@ -142,7 +142,11 @@ function tokenizeMathExpr(input: string): Token[] {
   return out;
 }
 
-export function evaluateMathExpr(expr: string, xVal: number): number | null {
+export function evaluateMathExpr(
+  expr: string,
+  xVal: number,
+  params?: Record<string, number>
+): number | null {
   const cleaned = (expr || "")
     .replace(
       /^(?:dy\s*\/\s*dx|d\s*\/\s*dx\s*\([^)]*\)|[fghyFGH]'*\s*(?:\(\s*[xt]\s*\))?|[a-zA-Z]'+\s*\(\s*[xt]\s*\))\s*=\s*/i,
@@ -220,6 +224,7 @@ export function evaluateMathExpr(expr: string, xVal: number): number | null {
     if (tok.type === "ident") {
       consume();
       if (tok.value === "x" || tok.value === "t") return xVal;
+      if (params && tok.value in params) return params[tok.value];
       if (tok.value === "pi") return Math.PI;
       if (tok.value === "e") return Math.E;
 
@@ -379,6 +384,16 @@ export interface ComputedShapeFrame {
   scale: number;
 }
 
+export interface ComputedParameterFrame {
+  name: string;
+  label: string;
+  value: number;
+  from: number;
+  to: number;
+  progress: number;
+  unit: string;
+}
+
 export interface ComputedDiagramFrame {
   board: DiagramBoardBox;
   xMin: number;
@@ -392,6 +407,7 @@ export interface ComputedDiagramFrame {
   yTicks: { py: number; label: string }[];
   gridX: number[];
   gridY: number[];
+  parameters: ComputedParameterFrame[];
   curves: ComputedCurveFrame[];
   shapes: ComputedShapeFrame[];
 }
@@ -488,6 +504,30 @@ export function computeAnimatedDiagramFrame(
     y: Math.max(board.y, Math.min(board.y + board.h, toPy(0))),
   };
 
+  // Compute animated parameter sliders (Desmos/GeoGebra style live parameter morphing)
+  const paramMap: Record<string, number> = {};
+  const resolvedParameters: ComputedParameterFrame[] = (data.parameters || [])
+    .filter((p) => p && typeof p.name === "string" && p.name.trim())
+    .map((p) => {
+      const name = p.name.trim().toLowerCase();
+      const sAt = clamp01(p.startAt ?? 0.14);
+      const eAt = Math.max(sAt + 0.08, clamp01(p.endAt ?? 0.9));
+      const tp = easeInOutCubic((progress - sAt) / (eAt - sAt));
+      const fromV = Number.isFinite(Number(p.from)) ? Number(p.from) : 1;
+      const toV = Number.isFinite(Number(p.to)) ? Number(p.to) : 2;
+      const value = Math.round(lerp(fromV, toV, tp) * 100) / 100;
+      paramMap[name] = value;
+      return {
+        name: p.name.trim(),
+        label: p.label?.trim() || p.name.trim(),
+        value,
+        from: fromV,
+        to: toV,
+        progress: tp,
+        unit: p.unit?.trim() || "",
+      };
+    });
+
   // Compute function curves
   const curves: ComputedCurveFrame[] = (data.functions || []).map((fn) => {
     const dStart = clamp01(fn.drawStart ?? 0.04);
@@ -503,7 +543,7 @@ export function computeAnimatedDiagramFrame(
     for (let i = 0; i <= sampleCount; i++) {
       const mx = lerp(xMin, maxDrawX, i / sampleCount);
       if (drawP <= 0.005) break;
-      const my = evaluateMathExpr(fn.expr, mx);
+      const my = evaluateMathExpr(fn.expr, mx, paramMap);
       if (my === null || my < yMin - spanY * 0.6 || my > yMax + spanY * 0.6) {
         if (currentSeg.length >= 2) segments.push(currentSeg);
         currentSeg = [];
@@ -546,8 +586,8 @@ export function computeAnimatedDiagramFrame(
           const botPts: { x: number; y: number }[] = [];
           for (let i = 0; i <= areaSamples; i++) {
             const mx = lerp(aLeft, curRight, i / areaSamples);
-            const myTop = evaluateMathExpr(fn.expr, mx);
-            const myBot = evaluateMathExpr(lowerExpr, mx);
+            const myTop = evaluateMathExpr(fn.expr, mx, paramMap);
+            const myBot = evaluateMathExpr(lowerExpr, mx, paramMap);
             if (myTop !== null && myBot !== null) {
               topPts.push({
                 x: toPx(mx),
@@ -568,7 +608,7 @@ export function computeAnimatedDiagramFrame(
           const pts: { x: number; y: number }[] = [{ x: toPx(aLeft), y: baselineY }];
           for (let i = 0; i <= areaSamples; i++) {
             const mx = lerp(aLeft, curRight, i / areaSamples);
-            const my = evaluateMathExpr(fn.expr, mx);
+            const my = evaluateMathExpr(fn.expr, mx, paramMap);
             if (my !== null) {
               const clampedPy = Math.max(board.y, Math.min(board.y + board.h, toPy(my)));
               pts.push({ x: toPx(mx), y: clampedPy });
@@ -608,12 +648,12 @@ export function computeAnimatedDiagramFrame(
             if (barGrow <= 0.02) continue;
             const x0 = aLeft + k * dx;
             const xMid = x0 + dx * 0.5;
-            const yTopVal = evaluateMathExpr(fn.expr, xMid);
+            const yTopVal = evaluateMathExpr(fn.expr, xMid, paramMap);
             if (yTopVal === null) continue;
             const pyTop = Math.max(board.y, Math.min(board.y + board.h, toPy(yTopVal)));
             let pyBot = baseZeroY;
             if (lowerExpr) {
-              const yBotVal = evaluateMathExpr(lowerExpr, xMid);
+              const yBotVal = evaluateMathExpr(lowerExpr, xMid, paramMap);
               if (yBotVal !== null) {
                 pyBot = Math.max(board.y, Math.min(board.y + board.h, toPy(yBotVal)));
               }
@@ -658,7 +698,7 @@ export function computeAnimatedDiagramFrame(
       const fromX = sanitizeBound(fn.trackFromX, xMin + spanX * 0.18);
       const toX = sanitizeBound(fn.trackToX, xMax - spanX * 0.18);
       const mathX = lerp(fromX, toX, tp);
-      const mathY = evaluateMathExpr(fn.expr, mathX);
+      const mathY = evaluateMathExpr(fn.expr, mathX, paramMap);
       if (mathY !== null) {
         dot = {
           x: toPx(mathX),
@@ -670,8 +710,8 @@ export function computeAnimatedDiagramFrame(
         };
         if (fn.tangentDot) {
           const h = 0.002;
-          const yPlus = evaluateMathExpr(fn.expr, mathX + h);
-          const yMinus = evaluateMathExpr(fn.expr, mathX - h);
+          const yPlus = evaluateMathExpr(fn.expr, mathX + h, paramMap);
+          const yMinus = evaluateMathExpr(fn.expr, mathX - h, paramMap);
           if (yPlus !== null && yMinus !== null) {
             const slope = (yPlus - yMinus) / (2 * h);
             if (Number.isFinite(slope) && Math.abs(slope) <= 1000) {
@@ -799,6 +839,7 @@ export function computeAnimatedDiagramFrame(
     yTicks,
     gridX,
     gridY,
+    parameters: resolvedParameters,
     curves,
     shapes,
   };
@@ -1706,6 +1747,57 @@ export const ANIMATED_DIAGRAM_PRESETS: {
           appearAt: 0.35,
         },
       ],
+    },
+  },
+  {
+    id: "parabola_slider",
+    label: "متغير حي: تأثير المعامل a على القطع المكافئ",
+    data: {
+      showGrid: true,
+      showAxes: true,
+      xMin: -4,
+      xMax: 4,
+      yMin: -5,
+      yMax: 5,
+      parameters: [
+        { name: "a", label: "المعامل a", from: -2.2, to: 2.2, startAt: 0.14, endAt: 0.92 },
+      ],
+      functions: [
+        {
+          expr: "a * (x^2)",
+          label: "y = a·x²",
+          color: "accent",
+          drawStart: 0.02,
+          drawEnd: 0.22,
+        },
+      ],
+      elements: [],
+    },
+  },
+  {
+    id: "sine_wave_slider",
+    label: "متغير حي: السعة (a) والتردد (b) للموجة الجيبية",
+    data: {
+      showGrid: true,
+      showAxes: true,
+      xMin: -4,
+      xMax: 4,
+      yMin: -3.2,
+      yMax: 3.2,
+      parameters: [
+        { name: "a", label: "السعة a", from: 0.6, to: 2.4, startAt: 0.12, endAt: 0.72 },
+        { name: "b", label: "التردد b", from: 1.0, to: 2.6, startAt: 0.28, endAt: 0.94 },
+      ],
+      functions: [
+        {
+          expr: "a * sin(b * x)",
+          label: "y = a·sin(b·x)",
+          color: "accent",
+          drawStart: 0.02,
+          drawEnd: 0.22,
+        },
+      ],
+      elements: [],
     },
   },
 ];

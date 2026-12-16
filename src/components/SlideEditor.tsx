@@ -11,6 +11,7 @@ import {
   Mic,
   Plus,
   Redo2,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { ANIMATED_DIAGRAM_PRESETS, createDefaultAnimatedElement } from "../engine/animatedDiagram";
 import { blobToAudioPayload, pickSupportedAudioRecorderMime } from "../engine/audioFileUtils";
+import { analyzeAndPolishSlideAudio } from "../engine/audioPolish";
 import {
   HOOK_STYLE_OPTIONS,
   isOrbitalRingCompatible,
@@ -45,9 +47,17 @@ import {
   extractVerticalOperands,
   resolveVerticalArithmeticData,
 } from "../engine/verticalArithmeticTimeline";
+import {
+  resolvePauseChallengeData,
+  resolveStatsChartData,
+  resolveViralPuzzleData,
+  resolveVisual3DSolidData,
+  resolveVisualProofData,
+} from "../engine/visual3dAndProofs";
 import type {
   AnimatedDiagramData,
   AnimatedFunctionCurve,
+  AnimatedParameterSlider,
   AnimatedShapeElement,
   AnimatedShapeKind,
   CalloutStyle,
@@ -63,8 +73,13 @@ import type {
   SlideLayout,
   SlideTheme,
   SlideVisualData,
+  StatsChartMode,
   SticksMathMode,
   VerticalArithmeticOp,
+  ViralPuzzleMode,
+  Visual3DSolidKind,
+  VisualProofMode,
+  VoiceName,
 } from "../types";
 import { MathLiveInput } from "./MathLiveInput";
 
@@ -77,6 +92,10 @@ export type SlideImproveMode =
   | "sticks_math"
   | "term_breakdown"
   | "quadratic_cross"
+  | "visual_3d_solid"
+  | "visual_proof"
+  | "stats_chart"
+  | "pause_challenge"
   | "simplify"
   | "rewrite_narration";
 
@@ -109,6 +128,8 @@ interface SlideEditorProps {
   onBalancePacing?: () => void;
   onExtendLesson?: (extraCount: number) => void;
   isExtendingLesson?: boolean;
+  onVerifyLesson?: () => void;
+  isVerifyingLesson?: boolean;
   questionAnalysis?: QuestionAnalysisSummary;
 }
 
@@ -132,6 +153,11 @@ const LAYOUT_OPTIONS: { value: SlideLayout; label: string }[] = [
   { value: "sequence_pattern", label: "المتتاليات والأنماط العددية" },
   { value: "term_breakdown", label: "تفكيك الحدود والفرق بين مربعين" },
   { value: "quadratic_cross", label: "تحليل العبارة التربيعية (مقص / علّق·اضرب·حلّل·اقسم)" },
+  { value: "visual_3d_solid", label: "مجسم ثلاثي الأبعاد (3D)" },
+  { value: "visual_proof", label: "إثبات بصري متحرك (بدون كلام)" },
+  { value: "stats_chart", label: "إحصاء / شجرة احتمالات / مصفوفات" },
+  { value: "viral_puzzle", label: "ألغاز السوشيال وترتيب العمليات" },
+  { value: "pause_challenge", label: "تجميد وتحدي: أوقف الفيديو واحسبها!" },
   { value: "balance_scale", label: "ميزان المعادلات" },
   { value: "find_mistake", label: "أين الخطأ؟ (تفاعلي)" },
   { value: "split_compare", label: "مقارنة: التقليدي vs الذكي" },
@@ -191,6 +217,8 @@ export function SlideEditor({
   onBalancePacing,
   onExtendLesson,
   isExtendingLesson,
+  onVerifyLesson,
+  isVerifyingLesson,
   questionAnalysis,
 }: SlideEditorProps) {
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -299,11 +327,18 @@ export function SlideEditor({
         setIsProcessingAudio(true);
         try {
           const payload = await blobToAudioPayload(blob);
+          const analyzed = await analyzeAndPolishSlideAudio(
+            payload.base64,
+            payload.mimeType,
+            { trimSilence: false }
+          );
           onUpdateSlide(targetIdx, {
-            audioBase64: payload.base64,
-            audioMimeType: payload.mimeType,
+            audioBase64: analyzed.base64,
+            audioMimeType: analyzed.mimeType,
             audioSource: "custom",
-            audioDurationSec: Math.max(2.0, payload.durationSec + 0.35),
+            audioDurationSec: Math.max(2.0, analyzed.durationSec + 0.35),
+            audioEnergyProfile: analyzed.energyProfile,
+            audioSpeechRange: analyzed.speechRange,
           });
         } catch {
           setAudioInputError("تعذّر حفظ التسجيل الصوتي. جرّب التسجيل مرة أخرى.");
@@ -348,11 +383,17 @@ export function SlideEditor({
     setIsProcessingAudio(true);
     try {
       const payload = await blobToAudioPayload(file);
+      const rawMime = file.type || payload.mimeType;
+      const analyzed = await analyzeAndPolishSlideAudio(payload.base64, rawMime, {
+        trimSilence: false,
+      });
       onUpdateSlide(activeSlideIndex, {
-        audioBase64: payload.base64,
-        audioMimeType: file.type || payload.mimeType,
+        audioBase64: analyzed.base64,
+        audioMimeType: analyzed.mimeType,
         audioSource: "custom",
-        audioDurationSec: Math.max(2.0, payload.durationSec + 0.35),
+        audioDurationSec: Math.max(2.0, analyzed.durationSec + 0.35),
+        audioEnergyProfile: analyzed.energyProfile,
+        audioSpeechRange: analyzed.speechRange,
       });
     } catch {
       setAudioInputError("تعذّر قراءة الملف الصوتي. جرّب صيغة MP3 أو WAV أو M4A.");
@@ -368,6 +409,8 @@ export function SlideEditor({
       audioMimeType: undefined,
       audioSource: undefined,
       audioDurationSec: undefined,
+      audioEnergyProfile: undefined,
+      audioSpeechRange: undefined,
     });
   };
 
@@ -492,7 +535,7 @@ export function SlideEditor({
           <button
             type="button"
             onClick={() => onDeleteSlide(activeSlideIndex)}
-            disabled={slides.length <= 2}
+            disabled={slides.length <= 1}
             title="حذف المشهد"
             aria-label="حذف المشهد"
             className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 text-red-600 hover:bg-red-50 disabled:opacity-35"
@@ -508,76 +551,20 @@ export function SlideEditor({
           <Sparkles className="w-3.5 h-3.5 text-[#DC2626]" />
           <span>تحسين هذا المشهد بالذكاء:</span>
         </span>
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap no-scrollbar">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "expand_steps")}
-            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="min-h-[38px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
           >
             {isImprovingSlide ? "جارٍ التحسين..." : "تفصيل الحل خطوة بخطوة"}
           </button>
           <button
             type="button"
             disabled={isImprovingSlide}
-            onClick={() => onImproveSlide(activeSlideIndex, "live_solve")}
-            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#DC2626] hover:bg-red-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            تحويل لكتابة وحل مباشر
-          </button>
-          <button
-            type="button"
-            disabled={isImprovingSlide}
-            onClick={() => onImproveSlide(activeSlideIndex, "long_division")}
-            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            تحويل لقسمة طويلة بالكرسي
-          </button>
-          <button
-            type="button"
-            disabled={isImprovingSlide}
-            onClick={() => onImproveSlide(activeSlideIndex, "vertical_arithmetic")}
-            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            تحويل لحساب عمودي
-          </button>
-          <button
-            type="button"
-            disabled={isImprovingSlide}
-            onClick={() => onImproveSlide(activeSlideIndex, "sticks_math")}
-            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            تحويل لأسلوب العصي
-          </button>
-          <button
-            type="button"
-            disabled={isImprovingSlide}
-            onClick={() => onImproveSlide(activeSlideIndex, "term_breakdown")}
-            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-orange-700 hover:bg-orange-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            تحويل لتفكيك الحدود
-          </button>
-          <button
-            type="button"
-            disabled={isImprovingSlide}
-            onClick={() => onImproveSlide(activeSlideIndex, "quadratic_cross")}
-            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            تحويل لمقص/تحليل تربيعي
-          </button>
-          <button
-            type="button"
-            disabled={isImprovingSlide}
-            onClick={() => onImproveSlide(activeSlideIndex, "animate_diagram")}
-            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#0284C7] hover:bg-sky-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            تحويل لرسم متحرك
-          </button>
-          <button
-            type="button"
-            disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "simplify")}
-            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="min-h-[38px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
           >
             تبسيط الشرح
           </button>
@@ -585,30 +572,76 @@ export function SlideEditor({
             type="button"
             disabled={isImprovingSlide}
             onClick={() => onImproveSlide(activeSlideIndex, "rewrite_narration")}
-            className="min-h-[42px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="min-h-[38px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap"
           >
             تحسين النص الصوتي
           </button>
+          <button
+            type="button"
+            disabled={isImprovingSlide}
+            onClick={() => onImproveSlide(activeSlideIndex, "live_solve")}
+            className="min-h-[38px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-[#DC2626] hover:bg-red-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            كتابة وحل مباشر
+          </button>
+          <select
+            value=""
+            disabled={isImprovingSlide}
+            aria-label="تحويل التخطيط البصري للمشهد"
+            onChange={(e) => {
+              const mode = e.target.value as SlideImproveMode;
+              if (!mode) return;
+              onImproveSlide(activeSlideIndex, mode);
+            }}
+            className="min-h-[38px] sm:min-h-[34px] px-2.5 rounded-lg bg-white border border-slate-300 text-[11px] font-semibold text-[#0284C7] focus:outline-none focus:ring-2 focus:ring-sky-500/20 disabled:opacity-50 cursor-pointer"
+          >
+            <option value="" disabled>
+              تحويل التخطيط البصري ▾
+            </option>
+            <option value="animate_diagram">رسم هندسي/بياني متحرك</option>
+            <option value="visual_proof">إثبات بصري تفاعلي</option>
+            <option value="visual_3d_solid">مجسم ثلاثي الأبعاد 3D</option>
+            <option value="long_division">قسمة طويلة بالكرسي</option>
+            <option value="vertical_arithmetic">حساب عمودي (جمع/طرح/ضرب)</option>
+            <option value="sticks_math">حساب بأسلوب العصي</option>
+            <option value="term_breakdown">تفكيك الحدود والأقواس</option>
+            <option value="quadratic_cross">مقص / تحليل تربيعي</option>
+            <option value="stats_chart">شجرة احتمالات / مصفوفة / إحصاء</option>
+            <option value="pause_challenge">تحدي أوقف الفيديو الآن</option>
+          </select>
         </div>
       </div>
 
       {/* Collapsible Question Analysis & Math Verification Card */}
-      {questionAnalysis &&
-        (questionAnalysis.coreQuestion ||
-          questionAnalysis.exactFinalAnswer ||
-          questionAnalysis.solvedStepsCheck) && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
+      {(questionAnalysis || onVerifyLesson) && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950 flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => setShowQuestionAnalysis((v) => !v)}
-              className="w-full flex items-center justify-between gap-2 text-right font-bold min-h-[28px]"
+              className="flex-1 min-w-0 flex items-center justify-between gap-2 text-right font-bold min-h-[28px]"
             >
-              <span className="flex items-center gap-1.5 min-w-0">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                 <span className="truncate">تحليل المسألة والتحقق الرياضي</span>
-                {questionAnalysis.mathDomain && (
+                {questionAnalysis?.mathDomain && (
                   <span className="px-2 py-0.5 rounded-md bg-white border border-emerald-200 text-[10px] font-semibold text-emerald-800 shrink-0">
                     {questionAnalysis.mathDomain}
+                  </span>
+                )}
+                {questionAnalysis?.verificationBadges?.mathVerified && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-[10px] font-bold text-emerald-900">
+                    ✓ الرياضيات مدقّقة
+                  </span>
+                )}
+                {questionAnalysis?.verificationBadges?.fromZeroVerified && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-[10px] font-bold text-emerald-900">
+                    ✓ من الصفر
+                  </span>
+                )}
+                {questionAnalysis?.verificationBadges?.examplesVerified && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-[10px] font-bold text-emerald-900">
+                    ✓ الأمثلة محقّقة
                   </span>
                 )}
               </span>
@@ -618,40 +651,85 @@ export function SlideEditor({
                 }`}
               />
             </button>
-            {showQuestionAnalysis && (
-              <div className="mt-2 pt-2 border-t border-emerald-200/80 flex flex-col gap-1.5 text-[11px] leading-relaxed">
-                {questionAnalysis.coreQuestion && (
-                  <div>
-                    <span className="font-bold text-emerald-900">المسألة الجوهرية: </span>
-                    <span className="text-emerald-950">{questionAnalysis.coreQuestion}</span>
-                  </div>
-                )}
-                {questionAnalysis.exactFinalAnswer && (
-                  <div>
-                    <span className="font-bold text-emerald-900">الناتج النهائي المعتمد: </span>
-                    <span className="font-mono-num font-bold text-emerald-950" dir="auto">
-                      {questionAnalysis.exactFinalAnswer}
-                    </span>
-                  </div>
-                )}
-                {questionAnalysis.solvedStepsCheck && (
-                  <div>
-                    <span className="font-bold text-emerald-900">التحقق الرياضي: </span>
-                    <span className="text-emerald-900/90 whitespace-pre-line">
-                      {questionAnalysis.solvedStepsCheck}
-                    </span>
-                  </div>
-                )}
-                {questionAnalysis.strictScopeRule && (
-                  <div>
-                    <span className="font-bold text-emerald-900">نطاق الدرس: </span>
-                    <span className="text-emerald-900/90">{questionAnalysis.strictScopeRule}</span>
-                  </div>
-                )}
-              </div>
+
+            {onVerifyLesson && slides.length > 0 && (
+              <button
+                type="button"
+                disabled={Boolean(isVerifyingLesson)}
+                onClick={onVerifyLesson}
+                className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100/70 disabled:opacity-50 flex items-center gap-1 shrink-0"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                <span>{isVerifyingLesson ? "جارٍ التدقيق..." : "تدقيق المعلومات والأمثلة بالذكاء"}</span>
+              </button>
             )}
           </div>
-        )}
+
+          {showQuestionAnalysis && (
+            <div className="pt-2 border-t border-emerald-200/80 flex flex-col gap-1.5 text-[11px] leading-relaxed">
+              {questionAnalysis?.coreQuestion && (
+                <div>
+                  <span className="font-bold text-emerald-900">المسألة الجوهرية: </span>
+                  <span className="text-emerald-950">{questionAnalysis.coreQuestion}</span>
+                </div>
+              )}
+              {questionAnalysis?.foundationalRule && (
+                <div>
+                  <span className="font-bold text-emerald-900">القاعدة التأسيسية من الصفر: </span>
+                  <span className="text-emerald-950">{questionAnalysis.foundationalRule}</span>
+                </div>
+              )}
+              {questionAnalysis?.exactFinalAnswer && (
+                <div>
+                  <span className="font-bold text-emerald-900">الناتج النهائي المعتمد: </span>
+                  <span className="font-mono-num font-bold text-emerald-950" dir="auto">
+                    {questionAnalysis.exactFinalAnswer}
+                  </span>
+                </div>
+              )}
+              {questionAnalysis?.solvedStepsCheck && (
+                <div>
+                  <span className="font-bold text-emerald-900">التحقق الرياضي: </span>
+                  <span className="text-emerald-900/90 whitespace-pre-line">
+                    {questionAnalysis.solvedStepsCheck}
+                  </span>
+                </div>
+              )}
+              {questionAnalysis?.workedExamples && questionAnalysis.workedExamples.length > 0 && (
+                <div className="rounded-lg bg-white/80 border border-emerald-200 px-2.5 py-1.5 flex flex-col gap-0.5">
+                  <span className="font-bold text-emerald-900">الأمثلة التطبيقية المحلولة:</span>
+                  {questionAnalysis.workedExamples.map((ex, i) => (
+                    <span key={i} dir="auto" className="text-emerald-950">
+                      {i + 1}. {ex}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {questionAnalysis?.verificationNotes && questionAnalysis.verificationNotes.length > 0 && (
+                <div className="rounded-lg bg-white/80 border border-emerald-200 px-2.5 py-1.5 flex flex-col gap-0.5">
+                  <span className="font-bold text-emerald-900">ملاحظات الفحص الذكي:</span>
+                  {questionAnalysis.verificationNotes.map((note, i) => (
+                    <span key={i} className="text-emerald-900/90">
+                      • {note}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {questionAnalysis?.strictScopeRule && (
+                <div>
+                  <span className="font-bold text-emerald-900">نطاق الدرس: </span>
+                  <span className="text-emerald-900/90">{questionAnalysis.strictScopeRule}</span>
+                </div>
+              )}
+              {!questionAnalysis && (
+                <p className="text-emerald-900/80">
+                  اضغط «تدقيق المعلومات والأمثلة بالذكاء» لفحص جميع المعادلات والصوت والتسلسل من الصفر وإصلاح أي خطأ تلقائياً.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Auto Math & Layout Validation Banner */}
       {(slideIssues.length > 0 || (onAutoFixAllSlides && hasAnyLessonFixable)) && (
@@ -960,6 +1038,66 @@ export function SlideEditor({
                   visualData: {
                     ...(slide.visualData || {}),
                     animatedDiagram: JSON.parse(JSON.stringify(ANIMATED_DIAGRAM_PRESETS[0].data)),
+                  },
+                });
+              } else if (
+                nextLayout === "visual_3d_solid" &&
+                !slide.visualData?.visual3dSolid
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 5.5),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    visual3dSolid: resolveVisual3DSolidData(slide),
+                  },
+                });
+              } else if (
+                nextLayout === "visual_proof" &&
+                !slide.visualData?.visualProof
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 6.0),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    visualProof: resolveVisualProofData(slide),
+                  },
+                });
+              } else if (
+                nextLayout === "stats_chart" &&
+                !slide.visualData?.statsChart
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 5.5),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    statsChart: resolveStatsChartData(slide),
+                  },
+                });
+              } else if (
+                nextLayout === "viral_puzzle" &&
+                !slide.visualData?.viralPuzzle
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 6.0),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    viralPuzzle: resolveViralPuzzleData(slide),
+                  },
+                });
+              } else if (
+                nextLayout === "pause_challenge" &&
+                !slide.visualData?.pauseChallenge
+              ) {
+                onUpdateSlide(activeSlideIndex, {
+                  layout: nextLayout,
+                  durationSec: Math.max(slide.durationSec, 6.5),
+                  visualData: {
+                    ...(slide.visualData || {}),
+                    pauseChallenge: resolvePauseChallengeData(slide),
                   },
                 });
               } else {
@@ -2492,6 +2630,126 @@ export function SlideEditor({
               </div>
             </div>
 
+            {/* Animated Parameter Sliders (a, b, k) */}
+            <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-sky-50/70 border border-sky-200/80">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  المتغيرات الحية المتحركة (Sliders: a, k)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextParams: AnimatedParameterSlider[] = [
+                        ...(diag.parameters || []),
+                        {
+                          name: (diag.parameters || []).some((p) => p.name === "a") ? "k" : "a",
+                          label: "تأثير المعامل",
+                          from: -2,
+                          to: 2,
+                          startAt: 0.12,
+                          endAt: 0.88,
+                        },
+                      ];
+                      const nextCurves =
+                        curves.length > 0 && !/\ba\b/.test(curves[0].expr)
+                          ? [
+                              { ...curves[0], expr: "a*x^2", label: "y = a·x²" },
+                              ...curves.slice(1),
+                            ]
+                          : curves;
+                      setDiag({ parameters: nextParams.slice(0, 2), functions: nextCurves });
+                    }}
+                    disabled={(diag.parameters || []).length >= 2}
+                    className="min-h-[30px] px-2.5 rounded-lg bg-[#0284C7] text-white text-[11px] font-semibold hover:bg-sky-700 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    + إضافة متغير حي (a أو k)
+                  </button>
+                </div>
+              </div>
+              {(diag.parameters || []).length > 0 ? (
+                <div className="flex flex-col gap-1.5">
+                  {(diag.parameters || []).map((param, pIdx) => (
+                    <div
+                      key={pIdx}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center bg-white p-2 rounded-lg border border-sky-100 text-xs"
+                    >
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={param.name}
+                        onChange={(e) => {
+                          const next = [...(diag.parameters || [])];
+                          next[pIdx] = { ...next[pIdx], name: e.target.value.slice(0, 3) || "a" };
+                          setDiag({ parameters: next });
+                        }}
+                        placeholder="a"
+                        className="sm:col-span-2 min-h-[32px] px-2 rounded border border-slate-200 font-mono-num text-center"
+                      />
+                      <input
+                        type="text"
+                        value={param.label || ""}
+                        onChange={(e) => {
+                          const next = [...(diag.parameters || [])];
+                          next[pIdx] = { ...next[pIdx], label: e.target.value };
+                          setDiag({ parameters: next });
+                        }}
+                        placeholder="تسمية (تقعّر القطع)"
+                        className="sm:col-span-4 min-h-[32px] px-2 rounded border border-slate-200"
+                      />
+                      <label className="sm:col-span-2 flex items-center gap-1 font-mono-num" dir="ltr">
+                        <span className="text-[10px] text-slate-400">من</span>
+                        <input
+                          type="number"
+                          step={0.5}
+                          value={param.from}
+                          onChange={(e) => {
+                            const next = [...(diag.parameters || [])];
+                            next[pIdx] = { ...next[pIdx], from: Number(e.target.value) };
+                            setDiag({ parameters: next });
+                          }}
+                          className="w-full min-h-[32px] px-1.5 rounded border border-slate-200"
+                        />
+                      </label>
+                      <label className="sm:col-span-2 flex items-center gap-1 font-mono-num" dir="ltr">
+                        <span className="text-[10px] text-slate-400">إلى</span>
+                        <input
+                          type="number"
+                          step={0.5}
+                          value={param.to}
+                          onChange={(e) => {
+                            const next = [...(diag.parameters || [])];
+                            next[pIdx] = { ...next[pIdx], to: Number(e.target.value) };
+                            setDiag({ parameters: next });
+                          }}
+                          className="w-full min-h-[32px] px-1.5 rounded border border-slate-200"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDiag({
+                            parameters: (diag.parameters || []).filter((_, i) => i !== pIdx),
+                          })
+                        }
+                        title="حذف المتغير"
+                        className="sm:col-span-2 min-h-[32px] flex items-center justify-center text-red-600 hover:bg-red-50 rounded"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                  <span className="text-[10px] text-sky-900">
+                    استخدم اسم المتغير (مثل <code dir="ltr">a*x^2 + k</code>) داخل معادلة المنحنى بالأسفل ليتحرك مباشرة.
+                  </span>
+                </div>
+              ) : (
+                <span className="text-[11px] text-slate-500">
+                  أضف متغيراً مثل a أو k لرؤية المنحنى يتغير حياً أثناء الشرح (مثل استوديو GeoGebra / Desmos).
+                </span>
+              )}
+            </div>
+
             {/* Function Curves */}
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
@@ -3583,6 +3841,559 @@ export function SlideEditor({
         );
       })()}
 
+      {slide.layout === "visual_3d_solid" && (() => {
+        const s3d = resolveVisual3DSolidData(slide);
+        const setS3d = (patch: Partial<NonNullable<SlideVisualData["visual3dSolid"]>>) =>
+          updateVisual({ visual3dSolid: { ...s3d, ...patch } });
+        return (
+          <div className="p-3 bg-slate-50 rounded-xl flex flex-col gap-3 border border-slate-200/70">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">إعدادات المجسم ثلاثي الأبعاد (3D)</span>
+              <select
+                value={s3d.solid}
+                onChange={(e) => setS3d({ solid: e.target.value as Visual3DSolidKind })}
+                className="min-h-[36px] px-2.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white"
+              >
+                <option value="cone">مخروط (Cone)</option>
+                <option value="cylinder">أسطوانة (Cylinder)</option>
+                <option value="sphere">كرة (Sphere)</option>
+                <option value="cube_prism">مكعب / متوازي مستطيلات</option>
+                <option value="pyramid">هرم رباعي (Pyramid)</option>
+                <option value="vectors_3d">متجهات في الفضاء (x,y,z)</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600 font-mono-num">
+                  نصف القطر/الضلع: {s3d.radius ?? 3}
+                </span>
+                <input
+                  type="range"
+                  min={1}
+                  max={10}
+                  step={0.5}
+                  value={s3d.radius ?? 3}
+                  onChange={(e) => setS3d({ radius: Number(e.target.value) })}
+                  className="accent-[#0F172A]"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600 font-mono-num">
+                  الارتفاع (h): {s3d.height ?? 6}
+                </span>
+                <input
+                  type="range"
+                  min={1}
+                  max={12}
+                  step={0.5}
+                  value={s3d.height ?? 6}
+                  onChange={(e) => setS3d({ height: Number(e.target.value) })}
+                  className="accent-[#0F172A]"
+                />
+              </label>
+              <label className="flex items-center gap-2 min-h-[38px] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={s3d.showCrossSection !== false}
+                  onChange={(e) => setS3d({ showCrossSection: e.target.checked })}
+                  className="accent-[#0F172A] w-4 h-4"
+                />
+                <span className="font-semibold text-slate-700">مقطع عرضي متحرك</span>
+              </label>
+              <label className="flex items-center gap-2 min-h-[38px] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={s3d.showDimensions !== false}
+                  onChange={(e) => setS3d({ showDimensions: e.target.checked })}
+                  className="accent-[#0F172A] w-4 h-4"
+                />
+                <span className="font-semibold text-slate-700">إظهار الأبعاد</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">القانون العلوي</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={s3d.formulaTop || ""}
+                  onChange={(e) => setS3d({ formulaTop: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">التعويض / الناتج</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={s3d.formulaBottom || ""}
+                  onChange={(e) => setS3d({ formulaBottom: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">ملاحظة أسفل المجسم</span>
+                <input
+                  type="text"
+                  value={s3d.note || ""}
+                  onChange={(e) => setS3d({ note: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+            </div>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "visual_proof" && (() => {
+        const vp = resolveVisualProofData(slide);
+        const setVp = (patch: Partial<NonNullable<SlideVisualData["visualProof"]>>) =>
+          updateVisual({ visualProof: { ...vp, ...patch } });
+        return (
+          <div className="p-3 bg-slate-50 rounded-xl flex flex-col gap-3 border border-slate-200/70">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">إعدادات الإثبات البصري (Proof Without Words)</span>
+              <select
+                value={vp.mode}
+                onChange={(e) => setVp({ mode: e.target.value as VisualProofMode })}
+                className="min-h-[36px] px-2.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white"
+              >
+                <option value="pythagoras_squares">مربعات فيثاغورس (a² + b² = c²)</option>
+                <option value="circle_to_rect">تحويل شرائح الدائرة إلى مستطيل (πr²)</option>
+                <option value="algebra_square">مربع مجموع حدين (a + b)²</option>
+                <option value="triangle_area">مساحة المثلث = نصف المستطيل</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">القيمة a</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={vp.aVal || "a"}
+                  onChange={(e) => setVp({ aVal: e.target.value })}
+                  className="min-h-[36px] px-2 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">القيمة b</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={vp.bVal || "b"}
+                  onChange={(e) => setVp({ bVal: e.target.value })}
+                  className="min-h-[36px] px-2 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">القيمة c / r</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={vp.cVal || "c"}
+                  onChange={(e) => setVp({ cVal: e.target.value })}
+                  className="min-h-[36px] px-2 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">المعادلة المستنتجة</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={vp.formulaMain || ""}
+                  onChange={(e) => setVp({ formulaMain: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">توضيح الإثبات</span>
+                <input
+                  type="text"
+                  value={vp.note || ""}
+                  onChange={(e) => setVp({ note: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+            </div>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "stats_chart" && (() => {
+        const sc = resolveStatsChartData(slide);
+        const setSc = (patch: Partial<NonNullable<SlideVisualData["statsChart"]>>) =>
+          updateVisual({ statsChart: { ...sc, ...patch } });
+        const items = sc.items || [];
+        return (
+          <div className="p-3 bg-slate-50 rounded-xl flex flex-col gap-3 border border-slate-200/70">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">الإحصاء والاحتمالات والمصفوفات</span>
+              <select
+                value={sc.mode}
+                onChange={(e) => setSc({ mode: e.target.value as StatsChartMode })}
+                className="min-h-[36px] px-2.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white"
+              >
+                <option value="bar_chart">أعمدة بيانية + خط المتوسط</option>
+                <option value="pie_chart">قطاعات دائرية ونسب مئوية</option>
+                <option value="probability_tree">شجرة احتمالات متفرعة</option>
+                <option value="matrix_ops">المصفوفات والمحددات (2×2)</option>
+              </select>
+            </div>
+            {(sc.mode === "bar_chart" || sc.mode === "pie_chart") && (
+              <div className="flex flex-col gap-2 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {items.map((item, i) => (
+                    <div key={i} className="flex items-center gap-1.5 bg-white p-1.5 rounded-lg border border-slate-200">
+                      <input
+                        type="text"
+                        value={item.label}
+                        onChange={(e) => {
+                          const next = [...items];
+                          next[i] = { ...next[i], label: e.target.value };
+                          setSc({ items: next });
+                        }}
+                        className="flex-1 min-w-0 min-h-[32px] px-2 rounded border border-slate-200"
+                      />
+                      <input
+                        type="number"
+                        value={item.value}
+                        onChange={(e) => {
+                          const next = [...items];
+                          next[i] = { ...next[i], value: Number(e.target.value) };
+                          setSc({ items: next });
+                        }}
+                        className="w-16 min-h-[32px] px-1.5 rounded border border-slate-200 font-mono-num text-center"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSc({ items: items.filter((_, k) => k !== i) })}
+                        className="p-1 text-red-600 hover:bg-red-50 rounded"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSc({ items: [...items, { label: `عنصر ${items.length + 1}`, value: 25 }] })}
+                    className="text-xs font-semibold text-[#0284C7] hover:underline"
+                  >
+                    + إضافة قيمة
+                  </button>
+                  {sc.mode === "bar_chart" && (
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(sc.showMeanLine)}
+                        onChange={(e) => setSc({ showMeanLine: e.target.checked })}
+                        className="accent-[#0F172A] w-3.5 h-3.5"
+                      />
+                      <span>إظهار خط المتوسط الحسابي</span>
+                    </label>
+                  )}
+                </div>
+              </div>
+            )}
+            {sc.mode === "matrix_ops" && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <div className="grid grid-cols-2 gap-1.5" dir="ltr">
+                  {[0, 1].flatMap((r) =>
+                    [0, 1].map((c) => (
+                      <input
+                        key={`${r}-${c}`}
+                        type="text"
+                        value={(sc.matrixA?.[r]?.[c]) ?? ""}
+                        onChange={(e) => {
+                          const m = [
+                            [...(sc.matrixA?.[0] || ["2", "3"])],
+                            [...(sc.matrixA?.[1] || ["1", "4"])],
+                          ];
+                          m[r][c] = e.target.value;
+                          setSc({ matrixA: m });
+                        }}
+                        className="min-h-[34px] px-2 rounded-lg border border-slate-200 bg-white font-mono-num text-center"
+                      />
+                    ))
+                  )}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <input
+                    type="text"
+                    value={sc.matrixOpLabel || ""}
+                    onChange={(e) => setSc({ matrixOpLabel: e.target.value })}
+                    placeholder="المطلوب (det A)"
+                    className="min-h-[34px] px-2 rounded-lg border border-slate-200 bg-white"
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={sc.matrixResult || ""}
+                    onChange={(e) => setSc({ matrixResult: e.target.value })}
+                    placeholder="الناتج النهائي"
+                    className="min-h-[34px] px-2 rounded-lg border border-slate-200 bg-white font-mono-num"
+                  />
+                </div>
+              </div>
+            )}
+            {sc.mode === "probability_tree" && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-slate-600">جذر الشجرة (البداية)</span>
+                  <input
+                    type="text"
+                    value={sc.treeRootLabel || ""}
+                    onChange={(e) => setSc({ treeRootLabel: e.target.value })}
+                    className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-slate-600">تعديل الفروع السريع</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextBranches = (sc.treeBranches || []).length >= 2
+                        ? sc.treeBranches
+                        : [
+                            { label: "نجاح", prob: "3/5", children: [{ label: "نهائي", prob: "2/4", outcome: "6/20" }] },
+                            { label: "فشل", prob: "2/5", children: [{ label: "نهائي", prob: "1/4", outcome: "2/20" }] },
+                          ];
+                      setSc({ treeBranches: nextBranches });
+                    }}
+                    className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    تهيئة فرعين افتراضيين
+                  </button>
+                </label>
+              </div>
+            )}
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="font-semibold text-slate-600">ملاحظة أسفل الرسم</span>
+              <input
+                type="text"
+                value={sc.note || ""}
+                onChange={(e) => setSc({ note: e.target.value })}
+                className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white"
+              />
+            </label>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "viral_puzzle" && (() => {
+        const vpz = resolveViralPuzzleData(slide);
+        const setVpz = (patch: Partial<NonNullable<SlideVisualData["viralPuzzle"]>>) =>
+          updateVisual({ viralPuzzle: { ...vpz, ...patch } });
+        const rows = vpz.rows || [];
+        return (
+          <div className="p-3 bg-slate-50 rounded-xl flex flex-col gap-3 border border-slate-200/70">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">لغز السوشيال ميديا وترتيب العمليات</span>
+              <select
+                value={vpz.mode}
+                onChange={(e) => setVpz({ mode: e.target.value as ViralPuzzleMode })}
+                className="min-h-[36px] px-2.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white"
+              >
+                <option value="emoji_algebra">معادلات الفواكه / الأيقونات (Viral)</option>
+                <option value="pemdas_trap">فخ ترتيب العمليات (PEMDAS Trap)</option>
+                <option value="matchstick_riddle">لغز أعواد الثقاب (حرّك عوداً واحداً)</option>
+              </select>
+            </div>
+            {vpz.mode === "matchstick_riddle" ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-slate-600">قبل التحريك</span>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={vpz.matchBefore || "6 + 4 = 4"}
+                    onChange={(e) => setVpz({ matchBefore: e.target.value })}
+                    className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-slate-600">بعد تحريك العود</span>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={vpz.matchAfter || "8 - 4 = 4"}
+                    onChange={(e) => setVpz({ matchAfter: e.target.value })}
+                    className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-slate-600">وصف حركة العود</span>
+                  <input
+                    type="text"
+                    value={vpz.matchMoveNote || ""}
+                    onChange={(e) => setVpz({ matchMoveNote: e.target.value })}
+                    className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                  />
+                </label>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1.5 text-xs">
+                {rows.map((r, rIdx) => (
+                  <div key={rIdx} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={r.expr}
+                      onChange={(e) => {
+                        const next = [...rows];
+                        next[rIdx] = { ...next[rIdx], expr: e.target.value };
+                        setVpz({ rows: next });
+                      }}
+                      className="flex-1 min-h-[34px] px-2 rounded-lg border border-slate-200 bg-white"
+                    />
+                    <span className="font-bold text-slate-500">=</span>
+                    <input
+                      type="text"
+                      value={r.result}
+                      onChange={(e) => {
+                        const next = [...rows];
+                        next[rIdx] = { ...next[rIdx], result: e.target.value };
+                        setVpz({ rows: next });
+                      }}
+                      className="w-20 min-h-[34px] px-2 rounded-lg border border-slate-200 bg-white font-mono-num text-center"
+                    />
+                    <label className="flex items-center gap-1 text-[11px] whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(r.isQuestion)}
+                        onChange={(e) => {
+                          const next = [...rows];
+                          next[rIdx] = { ...next[rIdx], isQuestion: e.target.checked };
+                          setVpz({ rows: next });
+                        }}
+                      />
+                      <span>سؤال؟</span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-rose-700">الإجابة الفخ (الشائعة خطأً)</span>
+                <input
+                  type="text"
+                  value={vpz.trapAnswer || ""}
+                  onChange={(e) => setVpz({ trapAnswer: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-emerald-700">الإجابة الصحيحة</span>
+                <input
+                  type="text"
+                  value={vpz.correctAnswer}
+                  onChange={(e) => setVpz({ correctAnswer: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">تلميح النقاش</span>
+                <input
+                  type="text"
+                  value={vpz.debateHint || ""}
+                  onChange={(e) => setVpz({ debateHint: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+            </div>
+          </div>
+        );
+      })()}
+
+      {slide.layout === "pause_challenge" && (() => {
+        const pc = resolvePauseChallengeData(slide);
+        const setPc = (patch: Partial<NonNullable<SlideVisualData["pauseChallenge"]>>) =>
+          updateVisual({ pauseChallenge: { ...pc, ...patch } });
+        return (
+          <div className="p-3 bg-slate-50 rounded-xl flex flex-col gap-3 border border-slate-200/70">
+            <span className="text-xs font-bold text-slate-800">
+              تحدي التجميد وكشف الحل (⏸️ أوقف الفيديو واحسبها!)
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">مسألة التحدي</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={pc.questionExpr}
+                  onChange={(e) => setPc({ questionExpr: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">جملة التحدي العلوية</span>
+                <input
+                  type="text"
+                  value={pc.pausePrompt || "⏸️ أوقف الفيديو الآن واحسبها!"}
+                  onChange={(e) => setPc({ pausePrompt: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-emerald-700">الإجابة المكشوفة</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={pc.revealAnswer}
+                  onChange={(e) => setPc({ revealAnswer: e.target.value })}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600 font-mono-num">
+                  عداد الثواني قبل الكشف ({pc.waitSeconds ?? 3}ث)
+                </span>
+                <input
+                  type="range"
+                  min={2}
+                  max={6}
+                  step={1}
+                  value={pc.waitSeconds ?? 3}
+                  onChange={(e) => setPc({ waitSeconds: Number(e.target.value) })}
+                  className="accent-[#0F172A] mt-2"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-slate-600">خيارات سريعة (بفاصلة)</span>
+                <input
+                  type="text"
+                  value={(pc.options || []).join(", ")}
+                  onChange={(e) =>
+                    setPc({
+                      options: e.target.value
+                        .split(/[،,]/)
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                        .slice(0, 4),
+                    })
+                  }
+                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white font-mono-num"
+                />
+              </label>
+            </div>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="font-semibold text-slate-600">توضيح القاعدة بعد الكشف</span>
+              <input
+                type="text"
+                value={pc.revealRule || ""}
+                onChange={(e) => setPc({ revealRule: e.target.value })}
+                className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white"
+              />
+            </label>
+          </div>
+        );
+      })()}
+
       {/* Duration + Narration & TTS / Custom Audio */}
       <div className="border-t border-slate-100 pt-3 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3756,6 +4567,8 @@ export function SlideEditor({
                       audioMimeType: undefined,
                       audioSource: undefined,
                       audioDurationSec: undefined,
+                      audioEnergyProfile: undefined,
+                      audioSpeechRange: undefined,
                     }),
               })
             }
@@ -3790,6 +4603,36 @@ export function SlideEditor({
               />
               <span>إخفاء الكلام في هذا المشهد فقط</span>
             </label>
+          )}
+
+          <label className="min-h-[34px] flex items-center gap-2 text-slate-700">
+            <span className="font-semibold">صوت هذا المشهد:</span>
+            <select
+              value={slide.voiceOverride || ""}
+              onChange={(e) =>
+                onUpdateSlide(activeSlideIndex, {
+                  voiceOverride: (e.target.value || undefined) as VoiceName | undefined,
+                })
+              }
+              className="min-h-[32px] px-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+            >
+              <option value="">افتراضي القناة</option>
+              <option value="Kore">Kore — متوازن</option>
+              <option value="Puck">Puck — حماسي</option>
+              <option value="Charon">Charon — رخيم</option>
+              <option value="Fenrir">Fenrir — حازم</option>
+              <option value="Zephyr">Zephyr — هادئ</option>
+            </select>
+          </label>
+
+          {slide.freehandStrokes && slide.freehandStrokes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onUpdateSlide(activeSlideIndex, { freehandStrokes: [] })}
+              className="min-h-[32px] px-2.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 font-semibold hover:bg-rose-100 whitespace-nowrap"
+            >
+              مسح رسومات القلم ({slide.freehandStrokes.length})
+            </button>
           )}
         </div>
 
