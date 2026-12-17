@@ -1,4 +1,4 @@
-package com.mathreels.pro;
+package com.mathcraft.studio;
 
 import android.content.Intent;
 import com.getcapacitor.BridgeActivity;
