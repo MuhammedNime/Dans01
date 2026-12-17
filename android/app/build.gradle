@@ -9,7 +9,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         def rawVersionCode = System.getenv("APP_VERSION_CODE")?.trim()
         def rawVersionName = System.getenv("APP_VERSION_NAME")?.trim()
-        versionCode (rawVersionCode ? rawVersionCode.toInteger() + 300 : 300)
+        versionCode (rawVersionCode?.isInteger() ? rawVersionCode.toInteger() + 300 : 300)
         versionName (rawVersionName ?: "3.0.0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -25,7 +25,10 @@ android {
                 storeFile file(ksPath)
                 storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
                 keyAlias System.getenv("ANDROID_KEY_ALIAS")
-                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                keyPassword (System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
             }
         }
     }
