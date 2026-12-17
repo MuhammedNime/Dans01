@@ -4295,55 +4295,130 @@ export function KatexStage({
 
           {slide.layout === "area_model" && (() => {
             const vd = slide.visualData || {};
-            const gridW = 540;
-            const gridH = 440;
+            const hasTopB = Boolean(vd.topLabelB && vd.topLabelB.trim());
+            const hasSideB = Boolean(vd.sideLabelB && vd.sideLabelB.trim());
+            const isSingleRect = !hasTopB && !hasSideB;
+            const isSameSquare =
+              isSingleRect &&
+              Boolean(vd.topLabelA?.trim()) &&
+              (vd.topLabelA?.trim() === vd.sideLabelA?.trim() || !vd.sideLabelA?.trim());
+            const gridW = isSameSquare ? 420 : 540;
+            const gridH = isSameSquare ? 420 : isSingleRect ? 340 : 440;
             const gx = 540 - gridW / 2 + 28;
-            const gy = stageCenterY - 210;
-            const splitX = gridW * 0.56;
-            const splitY = gridH * 0.56;
+            const gy = stageCenterY - gridH / 2 + 10;
+            const splitX = hasTopB ? gridW * 0.56 : gridW;
+            const splitY = hasSideB ? gridH * 0.56 : gridH;
 
-            const boxes = [
-              {
-                x: gx,
-                y: gy,
-                w: splitX - 6,
-                h: splitY - 6,
-                label: vd.topLeft || "a^2",
-                fill: palette.cardBg,
-                color: palette.ink,
-                delay: 0.05,
-              },
-              {
-                x: gx + splitX + 6,
-                y: gy,
-                w: gridW - splitX - 6,
-                h: splitY - 6,
-                label: vd.topRight || "ab",
-                fill: palette.accentSoft,
-                color: palette.accent,
-                delay: 0.35,
-              },
-              {
-                x: gx,
-                y: gy + splitY + 6,
-                w: splitX - 6,
-                h: gridH - splitY - 6,
-                label: vd.bottomLeft || "ab",
-                fill: palette.accentSoft,
-                color: palette.accent,
-                delay: 0.65,
-              },
-              {
-                x: gx + splitX + 6,
-                y: gy + splitY + 6,
-                w: gridW - splitX - 6,
-                h: gridH - splitY - 6,
-                label: vd.bottomRight || "b^2",
-                fill: palette.badgeBg,
-                color: palette.badgeText,
-                delay: 0.95,
-              },
-            ];
+            const boxes = isSingleRect
+              ? [
+                  {
+                    x: gx,
+                    y: gy,
+                    w: gridW,
+                    h: gridH,
+                    label: vd.topLeft || slide.mainExpression || `${vd.topLabelA || "a"}^2`,
+                    fill: palette.accentSoft,
+                    color: palette.accent,
+                    delay: 0.05,
+                    isHighlight: false,
+                  },
+                ]
+              : hasTopB && !hasSideB
+                ? [
+                    {
+                      x: gx,
+                      y: gy,
+                      w: splitX - 6,
+                      h: gridH,
+                      label: vd.topLeft || "ab",
+                      fill: palette.cardBg,
+                      color: palette.ink,
+                      delay: 0.05,
+                      isHighlight: false,
+                    },
+                    {
+                      x: gx + splitX + 6,
+                      y: gy,
+                      w: gridW - splitX - 6,
+                      h: gridH,
+                      label: vd.topRight || "ac",
+                      fill: palette.accentSoft,
+                      color: palette.accent,
+                      delay: 0.35,
+                      isHighlight: false,
+                    },
+                  ]
+                : !hasTopB && hasSideB
+                  ? [
+                      {
+                        x: gx,
+                        y: gy,
+                        w: gridW,
+                        h: splitY - 6,
+                        label: vd.topLeft || "ab",
+                        fill: palette.cardBg,
+                        color: palette.ink,
+                        delay: 0.05,
+                        isHighlight: false,
+                      },
+                      {
+                        x: gx,
+                        y: gy + splitY + 6,
+                        w: gridW,
+                        h: gridH - splitY - 6,
+                        label: vd.bottomLeft || "cb",
+                        fill: palette.accentSoft,
+                        color: palette.accent,
+                        delay: 0.35,
+                        isHighlight: false,
+                      },
+                    ]
+                  : [
+                      {
+                        x: gx,
+                        y: gy,
+                        w: splitX - 6,
+                        h: splitY - 6,
+                        label: vd.topLeft || "a^2",
+                        fill: palette.cardBg,
+                        color: palette.ink,
+                        delay: 0.05,
+                        isHighlight: false,
+                      },
+                      {
+                        x: gx + splitX + 6,
+                        y: gy,
+                        w: gridW - splitX - 6,
+                        h: splitY - 6,
+                        label: vd.topRight || "ab",
+                        fill: palette.accentSoft,
+                        color: palette.accent,
+                        delay: 0.35,
+                        isHighlight: false,
+                      },
+                      {
+                        x: gx,
+                        y: gy + splitY + 6,
+                        w: splitX - 6,
+                        h: gridH - splitY - 6,
+                        label: vd.bottomLeft || "ab",
+                        fill: palette.accentSoft,
+                        color: palette.accent,
+                        delay: 0.65,
+                        isHighlight: false,
+                      },
+                      {
+                        x: gx + splitX + 6,
+                        y: gy + splitY + 6,
+                        w: gridW - splitX - 6,
+                        h: gridH - splitY - 6,
+                        label: vd.bottomRight || "b^2",
+                        fill: palette.badgeBg,
+                        color: palette.badgeText,
+                        delay: 0.95,
+                        isHighlight: true,
+                      },
+                    ];
 
             return (
               <>
@@ -4360,72 +4435,80 @@ export function KatexStage({
                 >
                   <KatexMath expr={vd.topLabelA || "a"} notationMode={notationMode} fontSizePx={42} color={palette.ink} />
                 </div>
-                <div
-                  style={{
-                    position: "absolute",
-                    left: `${gx + splitX - 24}px`,
-                    top: `${gy - 74}px`,
-                    width: "48px",
-                    height: "60px",
-                    fontSize: "34px",
-                    color: palette.muted,
-                  }}
-                  className="flex items-center justify-center font-extrabold"
-                >
-                  +
-                </div>
-                <div
-                  style={{
-                    position: "absolute",
-                    left: `${gx + splitX}px`,
-                    top: `${gy - 74}px`,
-                    width: `${gridW - splitX}px`,
-                    height: "60px",
-                  }}
-                  className="flex items-center justify-center"
-                >
-                  <KatexMath expr={vd.topLabelB || "b"} notationMode={notationMode} fontSizePx={42} color={palette.accent} />
-                </div>
+                {hasTopB && (
+                  <>
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: `${gx + splitX - 24}px`,
+                        top: `${gy - 74}px`,
+                        width: "48px",
+                        height: "60px",
+                        fontSize: "34px",
+                        color: palette.muted,
+                      }}
+                      className="flex items-center justify-center font-extrabold"
+                    >
+                      +
+                    </div>
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: `${gx + splitX}px`,
+                        top: `${gy - 74}px`,
+                        width: `${gridW - splitX}px`,
+                        height: "60px",
+                      }}
+                      className="flex items-center justify-center"
+                    >
+                      <KatexMath expr={vd.topLabelB || "b"} notationMode={notationMode} fontSizePx={42} color={palette.accent} />
+                    </div>
+                  </>
+                )}
 
                 {/* Side Labels */}
                 <div
                   style={{
                     position: "absolute",
-                    left: `${gx - 95}px`,
+                    left: `${gx - 105}px`,
                     top: `${gy}px`,
-                    width: "80px",
+                    width: "88px",
                     height: `${splitY}px`,
                   }}
                   className="flex items-center justify-center"
                 >
-                  <KatexMath expr={vd.sideLabelA || "a"} notationMode={notationMode} fontSizePx={42} color={palette.ink} />
+                  <KatexMath expr={vd.sideLabelA || vd.topLabelA || "a"} notationMode={notationMode} fontSizePx={42} color={palette.ink} />
                 </div>
-                <div
-                  style={{
-                    position: "absolute",
-                    left: `${gx - 95}px`,
-                    top: `${gy + splitY - 24}px`,
-                    width: "80px",
-                    height: "48px",
-                    fontSize: "34px",
-                    color: palette.muted,
-                  }}
-                  className="flex items-center justify-center font-extrabold"
-                >
-                  +
-                </div>
-                <div
-                  style={{
-                    position: "absolute",
-                    left: `${gx - 95}px`,
-                    top: `${gy + splitY}px`,
-                    width: "80px",
-                    height: `${gridH - splitY}px`,
-                  }}
-                  className="flex items-center justify-center"
-                >
-                  <KatexMath expr={vd.sideLabelB || "b"} notationMode={notationMode} fontSizePx={42} color={palette.accent} />
-                </div>
+                {hasSideB && (
+                  <>
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: `${gx - 105}px`,
+                        top: `${gy + splitY - 24}px`,
+                        width: "88px",
+                        height: "48px",
+                        fontSize: "34px",
+                        color: palette.muted,
+                      }}
+                      className="flex items-center justify-center font-extrabold"
+                    >
+                      +
+                    </div>
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: `${gx - 105}px`,
+                        top: `${gy + splitY}px`,
+                        width: "88px",
+                        height: `${gridH - splitY}px`,
+                      }}
+                      className="flex items-center justify-center"
+                    >
+                      <KatexMath expr={vd.sideLabelB || "b"} notationMode={notationMode} fontSizePx={42} color={palette.accent} />
+                    </div>
+                  </>
+                )}
 
                 {/* Construction Ruler Dimension Brackets along Top & Side */}
                 <svg width="1080" height="1920" className="absolute inset-0">
@@ -4435,28 +4518,28 @@ export function KatexStage({
                       <g stroke={palette.muted} strokeWidth={2.5} opacity={0.62 * rulerP} fill="none">
                         <line x1={gx} y1={gy - 16} x2={gx + gridW * rulerP} y2={gy - 16} />
                         <line x1={gx} y1={gy - 24} x2={gx} y2={gy - 8} />
-                        {rulerP > 0.5 && <line x1={gx + splitX} y1={gy - 24} x2={gx + splitX} y2={gy - 8} />}
+                        {hasTopB && rulerP > 0.5 && <line x1={gx + splitX} y1={gy - 24} x2={gx + splitX} y2={gy - 8} />}
                         {rulerP > 0.92 && <line x1={gx + gridW} y1={gy - 24} x2={gx + gridW} y2={gy - 8} />}
                         <line x1={gx - 18} y1={gy} x2={gx - 18} y2={gy + gridH * rulerP} />
                         <line x1={gx - 26} y1={gy} x2={gx - 10} y2={gy} />
-                        {rulerP > 0.5 && <line x1={gx - 26} y1={gy + splitY} x2={gx - 10} y2={gy + splitY} />}
+                        {hasSideB && rulerP > 0.5 && <line x1={gx - 26} y1={gy + splitY} x2={gx - 10} y2={gy + splitY} />}
                         {rulerP > 0.92 && <line x1={gx - 26} y1={gy + gridH} x2={gx - 10} y2={gy + gridH} />}
                       </g>
                     );
                   })()}
                 </svg>
 
-                {/* 4 Area Quadrants with Cut-and-Snap Slide + Algebra Tiles + Shimmer Sweep */}
+                {/* Area Quadrants / Rectangle with Cut-and-Snap Slide + Algebra Tiles + Shimmer Sweep */}
                 {boxes.map((b, idx) => {
                   const boxEnter = easeOutBack(Math.max(0, Math.min(1, (slideElapsedSec - b.delay) / 0.45)));
-                  const slideDx = idx % 2 === 0 ? -28 : 28;
-                  const slideDy = idx < 2 ? -24 : 24;
+                  const slideDx = boxes.length === 1 ? 0 : idx % 2 === 0 ? -28 : 28;
+                  const slideDy = boxes.length === 1 ? 18 : idx < 2 ? -24 : 24;
                   const clampedEnter = Math.min(1, boxEnter);
                   const sweepX = ((slideElapsedSec - b.delay) / 0.72) * 140 - 20;
                   const showSweep = slideElapsedSec > b.delay && slideElapsedSec < b.delay + 0.85;
                   const tileProg = easeOutCubic(Math.max(0, Math.min(1, (slideElapsedSec - (b.delay + 0.12)) / 0.55)));
-                  const tileCols = idx === 0 ? 3 : idx === 1 ? 3 : idx === 2 ? 2 : 3;
-                  const tileRows = idx === 0 ? 3 : idx === 1 ? 1 : idx === 2 ? 3 : 2;
+                  const tileCols = isSingleRect ? 4 : idx === 0 ? 3 : idx === 1 ? 3 : idx === 2 ? 2 : 3;
+                  const tileRows = isSingleRect ? (isSameSquare ? 4 : 3) : idx === 0 ? 3 : idx === 1 ? 1 : idx === 2 ? 3 : 2;
                   const totalSubTiles = tileCols * tileRows;
                   return (
                     <div
@@ -4468,7 +4551,7 @@ export function KatexStage({
                         width: `${b.w}px`,
                         height: `${b.h}px`,
                         backgroundColor: b.fill,
-                        border: `3px solid ${palette.cardBorder}`,
+                        border: `3px solid ${isSingleRect ? palette.accent : palette.cardBorder}`,
                         borderRadius: "20px",
                         opacity: clampedEnter,
                         transform: `translate(${(1 - clampedEnter) * slideDx}px, ${(1 - clampedEnter) * slideDy}px) scale(${0.86 + 0.14 * boxEnter})`,
@@ -4498,8 +4581,8 @@ export function KatexStage({
                               key={ti}
                               style={{
                                 borderRadius: "8px",
-                                border: `1.5px solid ${idx === 3 ? "#FFFFFF" : palette.accent}`,
-                                backgroundColor: idx === 3 ? "#FFFFFF" : palette.accent,
+                                border: `1.5px solid ${b.isHighlight ? "#FFFFFF" : palette.accent}`,
+                                backgroundColor: b.isHighlight ? "#FFFFFF" : palette.accent,
                                 opacity: 0.12 * subP,
                                 transform: `scale(${0.7 + 0.3 * subP})`,
                               }}
@@ -4527,13 +4610,13 @@ export function KatexStage({
                           zIndex: 2,
                           padding: "6px 14px",
                           borderRadius: "14px",
-                          backgroundColor: idx === 3 ? "rgba(0,0,0,0.14)" : "transparent",
+                          backgroundColor: b.isHighlight ? "rgba(0,0,0,0.14)" : "transparent",
                         }}
                       >
                         <KatexMath
                           expr={b.label}
                           notationMode={notationMode}
-                          fontSizePx={48}
+                          fontSizePx={isSingleRect ? 54 : 48}
                           maxWidthPx={b.w - 32}
                           color={b.color}
                           displayMode={false}
@@ -6570,7 +6653,12 @@ export function KatexStage({
                           const ay1 = ey - headLen * Math.sin(angle - Math.PI / 6);
                           const ax2 = ex - headLen * Math.cos(angle + Math.PI / 6);
                           const ay2 = ey - headLen * Math.sin(angle + Math.PI / 6);
-                          labelPos = { x: (sxExt + ex) / 2, y: (syExt + ey) / 2 - 18 };
+                          const midX = (sxExt + ex) / 2;
+                          const midY = (syExt + ey) / 2;
+                          const isMostlyVertical = Math.abs(ex - sxExt) < Math.abs(ey - syExt) * 0.45;
+                          labelPos = isMostlyVertical
+                            ? { x: midX >= board.x + board.w / 2 ? midX + 38 : midX - 38, y: midY }
+                            : { x: midX, y: midY > board.y + board.h * 0.62 ? midY + 26 : midY - 24 };
                           shapeEl = (
                             <g>
                               {shapePulse > 0.05 && (
@@ -7201,10 +7289,18 @@ export function KatexStage({
                   const P2 = { x: 835, y: boardCy + 145 };
                   const P3 = { x: 475, y: boardCy - 175 };
                   const verts = [P1, P2, P3];
+                  const formatTriLabel = (lbl?: string, val?: string, fallback?: string) => {
+                    const l = (lbl || "").trim();
+                    const v = (val || "").trim();
+                    if (v && l && l !== v && v.length <= 8 && l.length <= 4) {
+                      return `${l} = ${v}`;
+                    }
+                    return v || l || fallback || "?";
+                  };
                   const anglesData = [
-                    { val: ga.angleA || "65°", next: P2, prev: P3 },
-                    { val: ga.angleB || "45°", next: P3, prev: P1 },
-                    { val: ga.angleC || "?", next: P1, prev: P2 },
+                    { val: formatTriLabel(ga.labelA, ga.angleA, "α"), next: P2, prev: P3 },
+                    { val: formatTriLabel(ga.labelB, ga.angleB, "β"), next: P3, prev: P1 },
+                    { val: formatTriLabel(ga.labelC, ga.angleC, "γ"), next: P1, prev: P2 },
                   ];
                   return verts.map((v, idx) => {
                     const item = anglesData[idx];
@@ -7215,7 +7311,7 @@ export function KatexStage({
                     while (diff < -Math.PI) diff += Math.PI * 2;
                     while (diff > Math.PI) diff -= Math.PI * 2;
                     const midA = a1 + diff * 0.5;
-                    const dist = isHi ? 112 : 95;
+                    const dist = isHi ? 106 : 92;
                     const col = isHi ? palette.accent : palette.secondaryAccent;
                     return (
                       <div
@@ -7233,7 +7329,7 @@ export function KatexStage({
                           bgColor={isHi ? palette.accent : palette.cardBg}
                           textColor={isHi ? "#FFFFFF" : palette.ink}
                           borderColor={isHi ? undefined : col}
-                          fontSize={isHi ? 30 : 26}
+                          fontSize={isHi ? 28 : 25}
                           notationMode={notationMode}
                           accentColor={palette.accent}
                         />
@@ -8452,13 +8548,134 @@ export function KatexStage({
                     <polygon
                       points={proofFrame.trianglePoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")}
                       fill={palette.accent}
-                      fillOpacity={0.14}
+                      fillOpacity={0.12}
                       stroke={palette.ink}
-                      strokeWidth={4}
+                      strokeWidth={4.5}
                       strokeLinejoin="round"
                     />
                   )}
+                  {proofFrame.parallelLine && proofFrame.parallelLine.opacity > 0.02 && (
+                    <g opacity={proofFrame.parallelLine.opacity}>
+                      <line
+                        x1={proofFrame.parallelLine.x1}
+                        y1={proofFrame.parallelLine.y1}
+                        x2={proofFrame.parallelLine.x2}
+                        y2={proofFrame.parallelLine.y2}
+                        stroke={palette.secondaryAccent}
+                        strokeWidth={4}
+                        strokeDasharray="12 8"
+                      />
+                    </g>
+                  )}
+                  {proofFrame.angleArcs &&
+                    proofFrame.angleArcs.map((arc, aIdx) => {
+                      const col = arc.customColor || resolveCol(arc.color);
+                      const x1 = arc.cx + arc.r * Math.cos(arc.startAngleRad);
+                      const y1 = arc.cy + arc.r * Math.sin(arc.startAngleRad);
+                      const x2 = arc.cx + arc.r * Math.cos(arc.endAngleRad);
+                      const y2 = arc.cy + arc.r * Math.sin(arc.endAngleRad);
+                      const largeArc = Math.abs(arc.endAngleRad - arc.startAngleRad) > Math.PI ? 1 : 0;
+                      const d = `M ${arc.cx.toFixed(1)} ${arc.cy.toFixed(1)} L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${arc.r.toFixed(1)} ${arc.r.toFixed(1)} 0 ${largeArc} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`;
+                      return (
+                        <g key={`vp-arc-${aIdx}`}>
+                          <path
+                            d={d}
+                            fill={col}
+                            fillOpacity={arc.fillOpacity}
+                            stroke={col}
+                            strokeWidth={3.5}
+                            strokeOpacity={arc.strokeOpacity ?? 1}
+                          />
+                          {arc.label && arc.labelX !== undefined && arc.labelY !== undefined && (
+                            <text
+                              x={arc.labelX}
+                              y={arc.labelY + 9}
+                              textAnchor="middle"
+                              fill={col}
+                              fillOpacity={arc.strokeOpacity ?? 1}
+                              fontSize="28"
+                              fontFamily="var(--font-sans)"
+                              fontWeight="800"
+                            >
+                              {localizeMathString(arc.label, notationMode)}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                  {proofFrame.semicircleHighlight && proofFrame.semicircleHighlight.opacity > 0.04 && (() => {
+                    const sh = proofFrame.semicircleHighlight;
+                    const sx = sh.cx + sh.r;
+                    const ex = sh.cx - sh.r;
+                    return (
+                      <path
+                        d={`M ${sx.toFixed(1)} ${sh.cy.toFixed(1)} A ${sh.r.toFixed(1)} ${sh.r.toFixed(1)} 0 0 1 ${ex.toFixed(1)} ${sh.cy.toFixed(1)}`}
+                        fill="none"
+                        stroke={palette.accent}
+                        strokeWidth={5}
+                        opacity={sh.opacity}
+                      />
+                    );
+                  })()}
+                  {proofFrame.vertexLabels &&
+                    proofFrame.vertexLabels.map((vl, vIdx) => (
+                      <text
+                        key={`vp-vl-${vIdx}`}
+                        x={vl.x}
+                        y={vl.y + 8}
+                        textAnchor="middle"
+                        fill={palette.ink}
+                        fontSize="24"
+                        fontFamily="var(--font-mono)"
+                        fontWeight="800"
+                      >
+                        {vl.text}
+                      </text>
+                    ))}
                 </svg>
+                {proofFrame.parallelLine && proofFrame.parallelLine.label && proofFrame.parallelLine.opacity > 0.6 && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: `${proofFrame.parallelLine.x2 - 115}px`,
+                      top: `${proofFrame.parallelLine.y1 - 30}px`,
+                      transform: "translate(-50%, -50%)",
+                      opacity: proofFrame.parallelLine.opacity,
+                    }}
+                  >
+                    <StagePill
+                      text={proofFrame.parallelLine.label}
+                      bgColor={palette.cardBg}
+                      textColor={palette.secondaryAccent}
+                      borderColor={palette.secondaryAccent}
+                      fontSize={20}
+                      notationMode={notationMode}
+                      accentColor={palette.secondaryAccent}
+                    />
+                  </div>
+                )}
+                {proofFrame.semicircleHighlight &&
+                  proofFrame.semicircleHighlight.label &&
+                  proofFrame.semicircleHighlight.opacity > 0.04 && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: `${proofFrame.semicircleHighlight.cx}px`,
+                        top: `${proofFrame.semicircleHighlight.cy - 68}px`,
+                        transform: "translate(-50%, -50%)",
+                        opacity: proofFrame.semicircleHighlight.opacity,
+                      }}
+                    >
+                      <StagePill
+                        text={proofFrame.semicircleHighlight.label}
+                        bgColor={palette.accent}
+                        textColor="#FFFFFF"
+                        fontSize={24}
+                        notationMode={notationMode}
+                        accentColor="#FFFFFF"
+                      />
+                    </div>
+                  )}
 
                 {proofFrame.formulaMain && (
                   <div

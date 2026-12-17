@@ -668,7 +668,11 @@ async function startServer() {
                 : { coreQuestion: topic };
 
             // Stage 1.5: Audit the architect outline (deep mode or deterministic flags)
-            const deterministicFlags = runDeterministicOutlineChecks(planned, startFromZero);
+            const deterministicFlags = runDeterministicOutlineChecks(
+              planned,
+              startFromZero,
+              topic || String(rawQuestionAnalysis.coreQuestion || "")
+            );
             if ((isDeep || deterministicFlags.length > 0) && !reqAbortController.signal.aborted) {
               emitProgress(20, "تدقيق الخطة الرياضية والتأكد من البدء من الصفر والأمثلة...");
               try {

@@ -2,6 +2,7 @@ import {
   calibrateAnimatedDiagramBounds,
   detectAnimatedDiagramContextMismatch,
   evaluateMathExpr,
+  synthesizeFallbackGeometryDiagram,
 } from "./animatedDiagram.ts";
 import { sanitizeDisplayNarration } from "./lessonSchema.ts";
 import {
@@ -17,6 +18,7 @@ import {
   extractVerticalOperands,
 } from "./verticalArithmeticTimeline.ts";
 import {
+  inferVisualProofModeFromContext,
   resolvePauseChallengeData,
   resolveStatsChartData,
   resolveViralPuzzleData,
@@ -538,42 +540,41 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
   }
 
   if (slide.layout === "area_model") {
-    const required = [
-      vd.topLabelA,
-      vd.topLabelB,
-      vd.sideLabelA,
-      vd.sideLabelB,
-      vd.topLeft,
-      vd.topRight,
-      vd.bottomLeft,
-      vd.bottomRight,
-    ];
-    if (required.some((v) => !v || !v.trim())) {
+    const tA = vd.topLabelA?.trim() || "";
+    const tB = vd.topLabelB?.trim() || "";
+    const sA = vd.sideLabelA?.trim() || tA;
+    const sB = vd.sideLabelB?.trim() || "";
+    if (!tA || !sA) {
       issues.push({
         severity: "warn",
-        message: "إحدى خانات نموذج المساحة فارغة.",
+        message: "أبعاد نموذج المساحة الأساسية (الطول والعرض) غير مكتملة.",
         fixable: true,
       });
     } else {
-      const nTA = parsePlainNumber(vd.topLabelA);
-      const nTB = parsePlainNumber(vd.topLabelB);
-      const nSA = parsePlainNumber(vd.sideLabelA);
-      const nSB = parsePlainNumber(vd.sideLabelB);
-      if (nTA !== null && nTB !== null && nSA !== null && nSB !== null) {
-        const expected = [
-          { cur: parsePlainNumber(vd.topLeft), want: roundShort(nSA * nTA), name: "أعلى اليسار" },
-          { cur: parsePlainNumber(vd.topRight), want: roundShort(nSA * nTB), name: "أعلى اليمين" },
-          { cur: parsePlainNumber(vd.bottomLeft), want: roundShort(nSB * nTA), name: "أسفل اليسار" },
-          { cur: parsePlainNumber(vd.bottomRight), want: roundShort(nSB * nTB), name: "أسفل اليمين" },
-        ];
-        const bad = expected.find((cell) => cell.cur === null || Math.abs(cell.cur - cell.want) > 0.05);
-        if (bad) {
-          issues.push({
-            severity: "error",
-            message: `ناتج خانة (${bad.name}) في نموذج المساحة لا يطابق حاصل الضرب (${bad.want}).`,
-            fixable: true,
-          });
-        }
+      const nTA = parsePlainNumber(tA);
+      const nTB = tB ? parsePlainNumber(tB) : null;
+      const nSA = parsePlainNumber(sA);
+      const nSB = sB ? parsePlainNumber(sB) : null;
+      const checks: { cur: number | null; want: number; name: string }[] = [];
+      if (nTA !== null && nSA !== null) {
+        checks.push({ cur: parsePlainNumber(vd.topLeft), want: roundShort(nSA * nTA), name: "المساحة الأولى" });
+      }
+      if (tB && nTB !== null && nSA !== null) {
+        checks.push({ cur: parsePlainNumber(vd.topRight), want: roundShort(nSA * nTB), name: "أعلى اليمين" });
+      }
+      if (sB && nTA !== null && nSB !== null) {
+        checks.push({ cur: parsePlainNumber(vd.bottomLeft), want: roundShort(nSB * nTA), name: "أسفل اليسار" });
+      }
+      if (tB && sB && nTB !== null && nSB !== null) {
+        checks.push({ cur: parsePlainNumber(vd.bottomRight), want: roundShort(nSB * nTB), name: "أسفل اليمين" });
+      }
+      const bad = checks.find((cell) => cell.cur === null || Math.abs(cell.cur - cell.want) > 0.05);
+      if (bad) {
+        issues.push({
+          severity: "error",
+          message: `ناتج خانة (${bad.name}) في نموذج المساحة لا يطابق حاصل الضرب (${bad.want}).`,
+          fixable: true,
+        });
       }
     }
   }
@@ -705,7 +706,19 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
 
   if (slide.layout === "geometry_angles") {
     const ga = vd.geometryAngles;
-    if (!ga) {
+    const gaCtx = `${slide.title || ""} ${slide.mainExpression || ""} ${slide.narration || ""}`;
+    const isQuadOrPolygonSlide =
+      /(?:ال)?مربع(?!\s*كامل|\s*مجموع)|(?:ال)?مستطيل|(?:ال)?معيّ?ن|شبه\s*(?:ال)?منحرف|متوازي\s*(?:ال)?أضلاع|مضلع|square|rectangle|rhombus|trapezoid|parallelogram|polygon/i.test(
+        gaCtx
+      ) && !/مثلث|توازي\s*وقاطع|دائر[هة]/i.test(gaCtx);
+
+    if (isQuadOrPolygonSlide) {
+      issues.push({
+        severity: "error",
+        message: "تخطيط geometry_angles مخصص للمثلث والدائرة والقاطع فقط — استخدم animated_diagram لرسم المربع أو المستطيل أو المضلع.",
+        fixable: true,
+      });
+    } else if (!ga) {
       issues.push({
         severity: "error",
         message: "بيانات الهندسة والزوايا مفقودة.",
@@ -723,6 +736,23 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
           fixable: true,
         });
       }
+    }
+  }
+
+  if (slide.layout === "visual_proof") {
+    const vpMode = vd.visualProof?.mode;
+    const vpCtx = `${slide.title || ""} ${slide.mainExpression || ""} ${slide.narration || ""}`;
+    const inferredProof = inferVisualProofModeFromContext(vpCtx);
+    const isNonProof2DShape =
+      /(?:ال)?مربع(?!\s*كامل|\s*مجموع)|(?:ال)?مستطيل|(?:ال)?معيّ?ن|شبه\s*(?:ال)?منحرف|متوازي\s*(?:ال)?أضلاع|square|rectangle|rhombus|trapezoid|parallelogram/i.test(
+        vpCtx
+      ) && !inferredProof;
+    if (isNonProof2DShape || (vpMode === "pythagoras_squares" && inferredProof && inferredProof !== "pythagoras_squares")) {
+      issues.push({
+        severity: "error",
+        message: "وضع البرهان البصري (visual_proof) لا يطابق موضوع الشكل الهندسي في هذا المشهد.",
+        fixable: true,
+      });
     }
   }
 
@@ -966,7 +996,7 @@ export function autoFixSlide(rawSlide: MathSlide): MathSlide {
     const tB = vd.topLabelB?.trim() || "";
     const sA = vd.sideLabelA?.trim() || tA;
     const sB = vd.sideLabelB?.trim() || "";
-    if (!tA || !tB || !sA || !sB) {
+    if (!tA || !sA) {
       delete vd.topLabelA;
       delete vd.topLabelB;
       delete vd.sideLabelA;
@@ -982,9 +1012,9 @@ export function autoFixSlide(rawSlide: MathSlide): MathSlide {
       };
     }
     const nTA = parsePlainNumber(tA);
-    const nTB = parsePlainNumber(tB);
+    const nTB = tB ? parsePlainNumber(tB) : null;
     const nSA = parsePlainNumber(sA);
-    const nSB = parsePlainNumber(sB);
+    const nSB = sB ? parsePlainNumber(sB) : null;
     vd.topLabelA = tA;
     vd.topLabelB = tB;
     vd.sideLabelA = sA;
@@ -993,18 +1023,22 @@ export function autoFixSlide(rawSlide: MathSlide): MathSlide {
       nTA !== null && nSA !== null
         ? String(roundShort(nTA * nSA))
         : vd.topLeft?.trim() || `${sA}×${tA}`;
-    vd.topRight =
-      nTB !== null && nSA !== null
+    vd.topRight = tB
+      ? nTB !== null && nSA !== null
         ? String(roundShort(nTB * nSA))
-        : vd.topRight?.trim() || `${sA}×${tB}`;
-    vd.bottomLeft =
-      nTA !== null && nSB !== null
+        : vd.topRight?.trim() || `${sA}×${tB}`
+      : "";
+    vd.bottomLeft = sB
+      ? nTA !== null && nSB !== null
         ? String(roundShort(nTA * nSB))
-        : vd.bottomLeft?.trim() || `${sB}×${tA}`;
+        : vd.bottomLeft?.trim() || `${sB}×${tA}`
+      : "";
     vd.bottomRight =
-      nTB !== null && nSB !== null
-        ? String(roundShort(nTB * nSB))
-        : vd.bottomRight?.trim() || `${sB}×${tB}`;
+      tB && sB
+        ? nTB !== null && nSB !== null
+          ? String(roundShort(nTB * nSB))
+          : vd.bottomRight?.trim() || `${sB}×${tB}`
+        : "";
   }
 
   if (slide.layout === "number_line") {
@@ -1137,6 +1171,17 @@ export function autoFixSlide(rawSlide: MathSlide): MathSlide {
               ];
         return { ...slide, layout: "steps_list", steps: nextSteps, visualData: vd };
       }
+      if (mismatch.recovery === "triangle_angles_180") {
+        vd.visualProof = {
+          mode: "triangle_angles_180",
+          aVal: "α",
+          bVal: "β",
+          cVal: "γ",
+          formulaMain: slide.mainExpression || "\\alpha + \\beta + \\gamma = 180^\\circ",
+          note: slide.secondaryExpression || "بالتبادل الداخلي مع المستقيم الموازي تتكوّن زاوية مستقيمة (180°)",
+        };
+        return { ...slide, layout: "visual_proof", visualData: vd };
+      }
       if (mismatch.recovery === "steps_list") {
         return { ...slide, layout: "steps_list", visualData: vd };
       }
@@ -1147,6 +1192,16 @@ export function autoFixSlide(rawSlide: MathSlide): MathSlide {
     const hasFunctions = Boolean(base?.functions && base.functions.length > 0);
     const hasElements = Boolean(base?.elements && base.elements.length > 0);
     if (!base || (!hasFunctions && !hasElements)) {
+      const synthesized = synthesizeFallbackGeometryDiagram({
+        title: slide.title,
+        mainExpression: slide.mainExpression,
+        secondaryExpression: slide.secondaryExpression,
+        narration: slide.narration,
+      });
+      if (synthesized) {
+        vd.animatedDiagram = synthesized;
+        return { ...slide, visualData: vd };
+      }
       delete vd.animatedDiagram;
       return {
         ...slide,
@@ -1159,16 +1214,55 @@ export function autoFixSlide(rawSlide: MathSlide): MathSlide {
       base.xMax = 4;
     }
     if (!isValidBoundPair(base.yMin, base.yMax)) {
-      base.yMin = -2;
-      base.yMax = 8;
+      base.yMin = -4;
+      base.yMax = 4;
     }
     vd.animatedDiagram = calibrateAnimatedDiagramBounds(base);
   }
 
   if (slide.layout === "geometry_angles") {
+    const gaCtx = `${slide.title || ""} ${slide.mainExpression || ""} ${slide.narration || ""}`;
+    const isQuadOrPolygon =
+      /(?:ال)?مربع(?!\s*كامل|\s*مجموع)|(?:ال)?مستطيل|(?:ال)?معيّ?ن|شبه\s*(?:ال)?منحرف|متوازي\s*(?:ال)?أضلاع|مضلع|square|rectangle|rhombus|trapezoid|parallelogram|polygon/i.test(
+        gaCtx
+      ) && !/مثلث|توازي\s*وقاطع|دائر[هة]/i.test(gaCtx);
+
+    if (isQuadOrPolygon) {
+      const synth = synthesizeFallbackGeometryDiagram({
+        title: slide.title,
+        mainExpression: slide.mainExpression,
+        secondaryExpression: slide.secondaryExpression,
+        narration: slide.narration,
+      });
+      if (synth) {
+        delete vd.geometryAngles;
+        vd.animatedDiagram = synth;
+        return { ...slide, layout: "animated_diagram", visualData: vd };
+      }
+    }
+
     const ga = vd.geometryAngles ? { ...vd.geometryAngles } : null;
-    if (!ga || (!ga.angleA?.trim() && !ga.angleB?.trim() && !ga.angleC?.trim() && !ga.radiusLabel?.trim())) {
+    if (
+      !ga ||
+      (!ga.angleA?.trim() &&
+        !ga.angleB?.trim() &&
+        !ga.angleC?.trim() &&
+        !ga.labelA?.trim() &&
+        !ga.labelB?.trim() &&
+        !ga.labelC?.trim() &&
+        !ga.radiusLabel?.trim())
+    ) {
+      const synth = synthesizeFallbackGeometryDiagram({
+        title: slide.title,
+        mainExpression: slide.mainExpression,
+        secondaryExpression: slide.secondaryExpression,
+        narration: slide.narration,
+      });
       delete vd.geometryAngles;
+      if (synth) {
+        vd.animatedDiagram = synth;
+        return { ...slide, layout: "animated_diagram", visualData: vd };
+      }
       return {
         ...slide,
         layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
@@ -1318,6 +1412,30 @@ export function autoFixSlide(rawSlide: MathSlide): MathSlide {
   }
 
   if (slide.layout === "visual_proof") {
+    const vpCtx = `${slide.title || ""} ${slide.kicker || ""} ${slide.mainExpression || ""} ${slide.secondaryExpression || ""} ${slide.narration || ""}`;
+    const inferredProof = inferVisualProofModeFromContext(vpCtx);
+    const isNonProof2DShape =
+      /(?:ال)?مربع(?!\s*كامل|\s*مجموع)|(?:ال)?مستطيل|(?:ال)?معيّ?ن|شبه\s*(?:ال)?منحرف|متوازي\s*(?:ال)?أضلاع|square|rectangle|rhombus|trapezoid|parallelogram/i.test(
+        vpCtx
+      ) && !inferredProof;
+    if (isNonProof2DShape) {
+      const synth = synthesizeFallbackGeometryDiagram({
+        title: slide.title,
+        mainExpression: slide.mainExpression,
+        secondaryExpression: slide.secondaryExpression,
+        narration: slide.narration,
+      });
+      delete vd.visualProof;
+      if (synth) {
+        vd.animatedDiagram = synth;
+        return { ...slide, layout: "animated_diagram", visualData: vd };
+      }
+      return {
+        ...slide,
+        layout: slide.steps && slide.steps.length >= 2 ? "steps_list" : "step_equation",
+        visualData: vd,
+      };
+    }
     vd.visualProof = resolveVisualProofData({ ...slide, visualData: vd });
   }
 

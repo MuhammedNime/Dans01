@@ -441,12 +441,38 @@ async function isAacSupported(sampleRate: number): Promise<boolean> {
 
 const YOUTUBE_END_SCREEN_SEC = 5.5;
 
+function isNativeCapacitorRuntime(): boolean {
+  try {
+    const cap = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    return Boolean(cap?.isNativePlatform?.());
+  } catch {
+    return false;
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, errMsg: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(errMsg)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function exportWithWebCodecsMp4(
   project: MathProject,
   avatarImage: HTMLImageElement | null,
   pipMediaElement: HTMLImageElement | HTMLVideoElement | null,
   onProgress: (percent: number, statusText: string) => void
 ): Promise<ExportResult> {
+  const isNative = isNativeCapacitorRuntime();
   const sampleRate = 48000;
   const fps = project.brand.visualStyle?.exportFps === 60 ? 60 : 30;
   const dims = getExportDimensions(
@@ -606,51 +632,13 @@ async function exportWithWebCodecsMp4(
       encoderError = err instanceof Error ? err : new Error(String(err));
     },
   });
-  videoEncoder.configure({
-    codec: videoCodec,
-    width: dims.width,
-    height: dims.height,
-    bitrate: dims.bitrate,
-    framerate: fps,
-  });
-
   const audioEncoder = new AudioEncoder({
     output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
     error: (err) => {
       encoderError = err instanceof Error ? err : new Error(String(err));
     },
   });
-  audioEncoder.configure({
-    codec: "mp4a.40.2",
-    sampleRate,
-    numberOfChannels: 2,
-    bitrate: 128_000,
-  });
 
-  // Encode stereo PCM audio in 1024-sample chunks
-  const ch0 = renderedAudio.getChannelData(0);
-  const ch1 = renderedAudio.numberOfChannels > 1 ? renderedAudio.getChannelData(1) : ch0;
-  const chunkFrames = 1024;
-  for (let offset = 0; offset < renderedAudio.length; offset += chunkFrames) {
-    if (encoderError) throw encoderError;
-    const count = Math.min(chunkFrames, renderedAudio.length - offset);
-    const planar = new Float32Array(count * 2);
-    planar.set(ch0.subarray(offset, offset + count), 0);
-    planar.set(ch1.subarray(offset, offset + count), count);
-
-    const audioData = new AudioData({
-      format: "f32-planar",
-      sampleRate,
-      numberOfFrames: count,
-      numberOfChannels: 2,
-      timestamp: Math.round((offset / sampleRate) * 1_000_000),
-      data: planar,
-    });
-    audioEncoder.encode(audioData);
-    audioData.close();
-  }
-
-  // Render and encode video frames offline (faster than real-time, zero frame drops)
   const canvas = document.createElement("canvas");
   canvas.width = dims.width;
   canvas.height = dims.height;
@@ -668,27 +656,108 @@ async function exportWithWebCodecsMp4(
     fadeScratchCanvas.height = dims.height;
   }
 
-  const totalFrames = Math.max(1, Math.ceil(totalDuration * fps));
-  const frameDurationUs = Math.round(1_000_000 / fps);
+  try {
+    videoEncoder.configure({
+      codec: videoCodec,
+      width: dims.width,
+      height: dims.height,
+      bitrate: dims.bitrate,
+      framerate: fps,
+    });
+    audioEncoder.configure({
+      codec: "mp4a.40.2",
+      sampleRate,
+      numberOfChannels: 2,
+      bitrate: 128_000,
+    });
 
-  for (let f = 0; f < totalFrames; f++) {
-    if (encoderError) throw encoderError;
-    const t = f / fps;
+    // Encode stereo PCM audio in 1024-sample chunks
+    const ch0 = renderedAudio.getChannelData(0);
+    const ch1 = renderedAudio.numberOfChannels > 1 ? renderedAudio.getChannelData(1) : ch0;
+    const chunkFrames = 1024;
+    for (let offset = 0; offset < renderedAudio.length; offset += chunkFrames) {
+      if (encoderError) throw encoderError;
+      const count = Math.min(chunkFrames, renderedAudio.length - offset);
+      const planar = new Float32Array(count * 2);
+      planar.set(ch0.subarray(offset, offset + count), 0);
+      planar.set(ch1.subarray(offset, offset + count), count);
 
-    if (hasEndScreen && t >= contentDuration) {
-      const endElapsed = t - contentDuration;
-      ctx.save();
-      ctx.scale(dims.scaleX, dims.scaleY);
-      renderYoutubeEndScreenFrame(
+      const audioData = new AudioData({
+        format: "f32-planar",
+        sampleRate,
+        numberOfFrames: count,
+        numberOfChannels: 2,
+        timestamp: Math.round((offset / sampleRate) * 1_000_000),
+        data: planar,
+      });
+      audioEncoder.encode(audioData);
+      audioData.close();
+    }
+
+    const totalFrames = Math.max(1, Math.ceil(totalDuration * fps));
+    const frameDurationUs = Math.round(1_000_000 / fps);
+    const maxEncodeQueue = isNative ? 3 : 8;
+    const yieldStep = isNative ? 3 : 6;
+
+    for (let f = 0; f < totalFrames; f++) {
+      if (encoderError) throw encoderError;
+      const t = f / fps;
+
+      if (hasEndScreen && t >= contentDuration) {
+        const endElapsed = t - contentDuration;
+        ctx.save();
+        ctx.scale(dims.scaleX, dims.scaleY);
+        renderYoutubeEndScreenFrame(
+          ctx,
+          project.slides[project.slides.length - 1],
+          project.brand,
+          endElapsed,
+          endScreenDur,
+          avatarImage,
+          project.aspectRatio
+        );
+        ctx.restore();
+
+        const videoFrame = new VideoFrame(canvas, {
+          timestamp: Math.round(t * 1_000_000),
+          duration: frameDurationUs,
+        });
+        videoEncoder.encode(videoFrame, { keyFrame: f % (fps * 2) === 0 });
+        videoFrame.close();
+
+        while (videoEncoder.encodeQueueSize > maxEncodeQueue) {
+          if (encoderError) throw encoderError;
+          await new Promise((r) => setTimeout(r, 8));
+        }
+        if (f % yieldStep === 0 || f === totalFrames - 1) {
+          const pct = Math.min(96, Math.max(15, Math.round(15 + (f / totalFrames) * 81)));
+          onProgress(pct, "تصيير شاشة النهاية التفاعلية ليوتيوب...");
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        continue;
+      }
+
+      let activeIdx = 0;
+      for (let i = 0; i < slideTimings.length; i++) {
+        if (t >= slideTimings[i].start) activeIdx = i;
+      }
+      const localElapsed = t - slideTimings[activeIdx].start;
+      if (pipMediaElement instanceof HTMLVideoElement) {
+        await seekVideoIfNeeded(pipMediaElement, t);
+      }
+
+      renderFrameWithTransition(
         ctx,
-        project.slides[project.slides.length - 1],
-        project.brand,
-        endElapsed,
-        endScreenDur,
+        fadeScratchCanvas,
+        dims,
+        project,
+        slideTimings,
+        activeIdx,
+        localElapsed,
+        t,
         avatarImage,
-        project.aspectRatio
+        pipMediaElement
       );
-      ctx.restore();
 
       const videoFrame = new VideoFrame(canvas, {
         timestamp: Math.round(t * 1_000_000),
@@ -697,72 +766,59 @@ async function exportWithWebCodecsMp4(
       videoEncoder.encode(videoFrame, { keyFrame: f % (fps * 2) === 0 });
       videoFrame.close();
 
-      while (videoEncoder.encodeQueueSize > 8) {
+      // Yield occasionally for UI progress updates & encoder backpressure
+      while (videoEncoder.encodeQueueSize > maxEncodeQueue) {
+        if (encoderError) throw encoderError;
         await new Promise((r) => setTimeout(r, 8));
       }
-      if (f % 6 === 0 || f === totalFrames - 1) {
+      if (f % yieldStep === 0 || f === totalFrames - 1) {
         const pct = Math.min(96, Math.max(15, Math.round(15 + (f / totalFrames) * 81)));
-        onProgress(pct, "تصيير شاشة النهاية التفاعلية ليوتيوب...");
+        onProgress(pct, `تصيير سريع MP4 (${fps}fps): المشهد ${activeIdx + 1} من ${project.slides.length}`);
         await new Promise((r) => setTimeout(r, 0));
       }
-      continue;
     }
 
-    let activeIdx = 0;
-    for (let i = 0; i < slideTimings.length; i++) {
-      if (t >= slideTimings[i].start) activeIdx = i;
-    }
-    const localElapsed = t - slideTimings[activeIdx].start;
-    if (pipMediaElement instanceof HTMLVideoElement) {
-      await seekVideoIfNeeded(pipMediaElement, t);
+    // Release GPU canvas surfaces BEFORE flush/finalize to keep peak Android WebView RAM low
+    canvas.width = 0;
+    canvas.height = 0;
+    if (fadeScratchCanvas) {
+      fadeScratchCanvas.width = 0;
+      fadeScratchCanvas.height = 0;
     }
 
-    renderFrameWithTransition(
-      ctx,
-      fadeScratchCanvas,
-      dims,
-      project,
-      slideTimings,
-      activeIdx,
-      localElapsed,
-      t,
-      avatarImage,
-      pipMediaElement
-    );
+    onProgress(97, "إنهاء ترميز الفيديو والصوت...");
+    await withTimeout(videoEncoder.flush(), 25_000, "WEBCODECS_VIDEO_FLUSH_TIMEOUT");
+    await withTimeout(audioEncoder.flush(), 15_000, "WEBCODECS_AUDIO_FLUSH_TIMEOUT");
 
-    const videoFrame = new VideoFrame(canvas, {
-      timestamp: Math.round(t * 1_000_000),
-      duration: frameDurationUs,
-    });
-    videoEncoder.encode(videoFrame, { keyFrame: f % (fps * 2) === 0 });
-    videoFrame.close();
+    if (encoderError) throw encoderError;
 
-    // Yield occasionally for UI progress updates & encoder backpressure
-    while (videoEncoder.encodeQueueSize > 8) {
-      await new Promise((r) => setTimeout(r, 8));
+    onProgress(98, "تجميع ملف MP4 النهائي...");
+    await new Promise((r) => setTimeout(r, 0));
+    muxer.finalize();
+    const mp4Blob = new Blob([target.buffer], { type: "video/mp4" });
+    return {
+      blob: mp4Blob,
+      mimeType: "video/mp4",
+      extension: "mp4",
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    if (fadeScratchCanvas) {
+      fadeScratchCanvas.width = 0;
+      fadeScratchCanvas.height = 0;
     }
-    if (f % 6 === 0 || f === totalFrames - 1) {
-      const pct = Math.min(96, Math.max(15, Math.round(15 + (f / totalFrames) * 81)));
-      onProgress(pct, `تصيير سريع MP4 (${fps}fps): المشهد ${activeIdx + 1} من ${project.slides.length}`);
-      await new Promise((r) => setTimeout(r, 0));
+    try {
+      if (videoEncoder.state !== "closed") videoEncoder.close();
+    } catch {
+      // ignore
+    }
+    try {
+      if (audioEncoder.state !== "closed") audioEncoder.close();
+    } catch {
+      // ignore
     }
   }
-
-  onProgress(98, "تجميع ملف MP4 النهائي...");
-  await videoEncoder.flush();
-  await audioEncoder.flush();
-  videoEncoder.close();
-  audioEncoder.close();
-
-  if (encoderError) throw encoderError;
-
-  muxer.finalize();
-  onProgress(100, "اكتمل تصدير MP4 بنجاح!");
-  return {
-    blob: new Blob([target.buffer], { type: "video/mp4" }),
-    mimeType: "video/mp4",
-    extension: "mp4",
-  };
 }
 
 async function exportWithMediaRecorder(
@@ -808,6 +864,7 @@ async function exportWithMediaRecorder(
 
   let stopMusic = () => {};
   let canvasStream: MediaStream | null = null;
+  let fadeScratchCanvas: HTMLCanvasElement | null = null;
 
   try {
     const audioSettings = project.brand.audioSettings || {
@@ -962,7 +1019,7 @@ async function exportWithMediaRecorder(
     const needsScratchRec =
       (project.brand.overlaySettings?.transition || "none") !== "none" ||
       Boolean(project.brand.visualStyle?.seamlessLoop);
-    const fadeScratchCanvas = needsScratchRec ? document.createElement("canvas") : null;
+    fadeScratchCanvas = needsScratchRec ? document.createElement("canvas") : null;
     if (fadeScratchCanvas) {
       fadeScratchCanvas.width = dims.width;
       fadeScratchCanvas.height = dims.height;
@@ -1063,9 +1120,15 @@ async function exportWithMediaRecorder(
       recorder.stop();
     }
     const result = await recordingFinished;
-    onProgress(100, "اكتمل التصدير بنجاح!");
+    onProgress(98, "تجهيز ملف الفيديو للحفظ...");
     return result;
   } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    if (fadeScratchCanvas) {
+      fadeScratchCanvas.width = 0;
+      fadeScratchCanvas.height = 0;
+    }
     if (pipMediaElement instanceof HTMLVideoElement) {
       try {
         pipMediaElement.pause();

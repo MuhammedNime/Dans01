@@ -3958,6 +3958,7 @@ export function SlideEditor({
                 onChange={(e) => setVp({ mode: e.target.value as VisualProofMode })}
                 className="min-h-[36px] px-2.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white"
               >
+                <option value="triangle_angles_180">مجموع زوايا المثلث = 180° (المستقيم الموازي)</option>
                 <option value="pythagoras_squares">مربعات فيثاغورس (a² + b² = c²)</option>
                 <option value="circle_to_rect">تحويل شرائح الدائرة إلى مستطيل (πr²)</option>
                 <option value="algebra_square">مربع مجموع حدين (a + b)²</option>

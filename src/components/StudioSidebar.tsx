@@ -4,6 +4,7 @@ import {
   Cloud,
   Copy,
   Download,
+  Loader2,
   LogIn,
   LogOut,
   Mic,
@@ -77,8 +78,10 @@ interface StudioSidebarProps {
   onCopyPublishingPack?: () => void;
   cloudUser?: { email: string | null; displayName: string | null; photoURL: string | null } | null;
   authReady?: boolean;
+  isSigningInGoogle?: boolean;
   isSyncingCloud?: boolean;
   lastSyncedAt?: string | null;
+  authFeedback?: { kind: "success" | "error" | "info"; text: string } | null;
   onSignInGoogle?: () => void;
   onSignOutGoogle?: () => void;
   onSyncAllToCloud?: () => void;
@@ -156,8 +159,10 @@ export function StudioSidebar({
   onCopyPublishingPack,
   cloudUser,
   authReady,
+  isSigningInGoogle = false,
   isSyncingCloud,
   lastSyncedAt,
+  authFeedback,
   onSignInGoogle,
   onSignOutGoogle,
   onSyncAllToCloud,
@@ -308,13 +313,31 @@ export function StudioSidebar({
                 {onSignInGoogle && (
                   <button
                     type="button"
+                    disabled={isSigningInGoogle}
                     onClick={onSignInGoogle}
-                    className="w-full min-h-[44px] sm:min-h-[36px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0284C7] text-white text-xs font-bold hover:bg-sky-700 transition-colors"
+                    className="w-full min-h-[44px] sm:min-h-[36px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0284C7] text-white text-xs font-bold hover:bg-sky-700 disabled:opacity-60 transition-colors"
                   >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>تسجيل الدخول بحساب Google</span>
+                    {isSigningInGoogle ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <LogIn className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isSigningInGoogle ? "جارٍ تسجيل الدخول..." : "تسجيل الدخول بحساب Google"}</span>
                   </button>
                 )}
+              </div>
+            )}
+            {authFeedback && (
+              <div
+                className={`mt-1 px-2.5 py-2 rounded-lg text-[11px] font-medium leading-relaxed border ${
+                  authFeedback.kind === "error"
+                    ? "bg-red-50 border-red-200 text-red-800"
+                    : authFeedback.kind === "success"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                      : "bg-amber-50 border-amber-200 text-amber-900"
+                }`}
+              >
+                {authFeedback.text}
               </div>
             )}
           </div>

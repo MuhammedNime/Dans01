@@ -126,7 +126,7 @@ service cloud.firestore {
     // --- Collection Rules ---
 
     match /users/{userId} {
-      allow get: if isVerifiedOwner(userId) && existing().uid == request.auth.uid;
+      allow get: if isVerifiedOwner(userId) && (resource == null || existing().uid == request.auth.uid);
       allow list: if false;
       allow create: if isVerifiedOwner(userId) &&
                        isValidUserAccount(incoming()) &&
@@ -144,7 +144,7 @@ service cloud.firestore {
       allow delete: if false;
 
       match /projects/{projectId} {
-        allow get: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow get: if isVerifiedOwner(userId) && isValidId(projectId) && (resource == null || existing().ownerId == request.auth.uid);
         allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedOwner(userId) &&
                          isValidId(projectId) &&
@@ -161,12 +161,13 @@ service cloud.firestore {
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt == request.time;
-        allow delete: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow delete: if isVerifiedOwner(userId) && isValidId(projectId) && existing().ownerId == request.auth.uid;
 
         match /media/{mediaId} {
           allow get: if isVerifiedOwner(userId) &&
-                        existing().ownerId == request.auth.uid &&
-                        existing().projectId == projectId;
+                        isValidId(projectId) &&
+                        isValidId(mediaId) &&
+                        (resource == null || (existing().ownerId == request.auth.uid && existing().projectId == projectId));
           allow list: if isVerifiedOwner(userId) &&
                          existing().ownerId == request.auth.uid &&
                          existing().projectId == projectId;
@@ -191,12 +192,12 @@ service cloud.firestore {
                            incoming().projectId == existing().projectId &&
                            incoming().createdAt == existing().createdAt &&
                            incoming().updatedAt == request.time;
-          allow delete: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+          allow delete: if isVerifiedOwner(userId) && isValidId(projectId) && isValidId(mediaId) && existing().ownerId == request.auth.uid;
         }
       }
 
       match /settings/{settingId} {
-        allow get: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow get: if isVerifiedOwner(userId) && isValidId(settingId) && (resource == null || existing().ownerId == request.auth.uid);
         allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedOwner(userId) &&
                          isValidId(settingId) &&

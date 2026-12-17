@@ -737,7 +737,11 @@ export async function generateLessonDirect(params: {
               : { coreQuestion: params.topic };
 
           // Stage 1.5: Audit architect outline (deep mode or deterministic flags)
-          const deterministicFlags = runDeterministicOutlineChecks(planned, startFromZero);
+          const deterministicFlags = runDeterministicOutlineChecks(
+            planned,
+            startFromZero,
+            params.topic || String(rawQuestionAnalysis.coreQuestion || "")
+          );
           if ((isDeep || deterministicFlags.length > 0) && !params.signal?.aborted) {
             setStageProgress(20, "تدقيق الخطة الرياضية والتأكد من البدء من الصفر والأمثلة...");
             try {

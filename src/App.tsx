@@ -18,6 +18,7 @@ import {
   Images,
   Layers,
   Lightbulb,
+  Loader2,
   LogIn,
   Menu,
   MessageSquare,
@@ -197,8 +198,13 @@ export default function App() {
 
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [isSigningInGoogle, setIsSigningInGoogle] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [authToast, setAuthToast] = useState<{
+    kind: "success" | "error" | "info";
+    text: string;
+  } | null>(null);
   const [isExtendingLesson, setIsExtendingLesson] = useState(false);
 
   const cloudBootstrapUidRef = useRef<string | null>(null);
@@ -671,7 +677,14 @@ export default function App() {
         cloudBootstrapUidRef.current = null;
         return;
       }
-      if (!user.emailVerified || cloudBootstrapUidRef.current === user.uid) return;
+      if (!user.emailVerified) {
+        setAuthToast({
+          kind: "info",
+          text: `تم تسجيل الدخول (${user.email || user.displayName || "Google"})، لكن البريد غير موثّق في الحساب لتفعيل المزامنة السحابية.`,
+        });
+        return;
+      }
+      if (cloudBootstrapUidRef.current === user.uid) return;
       cloudBootstrapUidRef.current = user.uid;
       setIsSyncingCloud(true);
 
@@ -828,10 +841,14 @@ export default function App() {
         }
 
         setLastSyncedAt(new Date().toISOString());
-        setNoticeMsg(`تم ربط حسابك (${user.email}) ومزامنة مشاريعك وإعداداتك بنجاح.`);
+        const syncedMsg = `تم ربط حسابك (${user.email}) ومزامنة مشاريعك وإعداداتك بنجاح.`;
+        setNoticeMsg(syncedMsg);
+        setAuthToast({ kind: "success", text: syncedMsg });
       } catch (err) {
         console.error("Cloud bootstrap sync error:", err);
-        setErrorMsg("تعذّرت مزامنة السحابة بالكامل. سيتم الحفظ محلياً وإعادة المحاولة.");
+        const syncErrMsg = `تم تسجيل الدخول بحسابك (${user.email || ""})، لكن تعذّرت المزامنة السحابية الآن. سيتم الحفظ محلياً وإعادة المحاولة.`;
+        setErrorMsg(syncErrMsg);
+        setAuthToast({ kind: "error", text: syncErrMsg });
       } finally {
         setIsSyncingCloud(false);
       }
@@ -840,9 +857,24 @@ export default function App() {
   }, []);
 
   const handleSignInGoogle = async () => {
+    if (isSigningInGoogle) return;
     setErrorMsg(null);
+    setAuthToast(null);
+    setIsSigningInGoogle(true);
     try {
-      await signInWithGoogleUnified();
+      const cred = await signInWithGoogleUnified();
+      if (cred?.user) {
+        setCloudUser(cred.user);
+        setAuthReady(true);
+        const okMsg = cred.user.emailVerified
+          ? `تم تسجيل الدخول بنجاح (${cred.user.email || cred.user.displayName || "Google"})، جارٍ مزامنة بياناتك...`
+          : `تم تسجيل الدخول (${cred.user.email || cred.user.displayName || "Google"})، يرجى توثيق البريد لتفعيل المزامنة السحابية.`;
+        setNoticeMsg(okMsg);
+        setAuthToast({
+          kind: cred.user.emailVerified ? "success" : "info",
+          text: okMsg,
+        });
+      }
     } catch (err) {
       const code =
         err && typeof err === "object" && "code" in err
@@ -850,16 +882,24 @@ export default function App() {
           : "";
       const msg = err instanceof Error ? err.message : String(err || "");
       const lower = msg.toLowerCase();
-      if (
-        code === "auth/popup-closed-by-user" ||
-        lower.includes("popup-closed-by-user") ||
-        lower.includes("cancel") ||
-        lower.includes("12501") ||
-        lower.includes("user denied")
-      ) {
+
+      if (code === "auth/popup-closed-by-user" || lower.includes("popup-closed-by-user") || code === "auth/cancelled-popup-request") {
+        const msgText =
+          "لم تكتمل عملية تسجيل الدخول عبر النافذة المنبثقة (أُغلقت النافذة قبل تأكيد الجلسة). إذا اخترت بريدك وعادت النافذة دون دخول، افتح التطبيق مباشرة في متصفح Chrome/Safari واسمح بالنوافذ المنبثقة وملفات الارتباط.";
+        setErrorMsg(msgText);
+        setAuthToast({ kind: "info", text: msgText });
         return;
       }
-      setIsSidebarOpen(false);
+
+      if (lower.includes("cancel") || lower.includes("12501") || lower.includes("user denied")) {
+        const msgText = Capacitor.isNativePlatform()
+          ? "لم يكتمل تسجيل الدخول عبر Google بعد اختيار الحساب. إذا نقرت على بريدك الإلكتروني وعاد التطبيق دون دخول، فسبب ذلك غالباً عدم تطابق بصمة SHA-1 أو ملف google-services.json لنسخة الـ APK مع مشروع Firebase."
+          : "تم إلغاء نافذة تسجيل الدخول بحساب Google قبل إتمام التحقق.";
+        setErrorMsg(msgText);
+        setAuthToast({ kind: "info", text: msgText });
+        return;
+      }
+
       if (Capacitor.isNativePlatform()) {
         if (
           lower.includes("10") ||
@@ -869,42 +909,54 @@ export default function App() {
           lower.includes("google_services") ||
           lower.includes("missing") ||
           lower.includes("16") ||
-          lower.includes("28444")
+          lower.includes("28444") ||
+          lower.includes("failed to authorize")
         ) {
-          setErrorMsg(
-            "تسجيل دخول Google الأصلي مفعّل بالكود، لكن نسخة الـ APK هذه غير مربوطة ببصمة SHA-1 وملف google-services.json في مشروع Firebase أو لا يوجد حساب Google مسجّل على الهاتف."
-          );
+          const nativeErr =
+            "فشل التحقق من حساب Google في نسخة الأندرويد: يجب ربط بصمة SHA-1 لهذه النسخة وملف google-services.json في مشروع Firebase وتفعيل Google Sign-In.";
+          setErrorMsg(nativeErr);
+          setAuthToast({ kind: "error", text: nativeErr });
           return;
         }
-        setErrorMsg(`تعذّر تسجيل الدخول الأصلي بحساب Google${msg ? `: ${msg}` : ""}.`);
+        const nativeGeneric = `تعذّر تسجيل الدخول الأصلي بحساب Google${msg ? `: ${msg}` : ""}.`;
+        setErrorMsg(nativeGeneric);
+        setAuthToast({ kind: "error", text: nativeGeneric });
         return;
       }
       if (code === "auth/unauthorized-domain" || msg.includes("unauthorized-domain")) {
-        setErrorMsg(
-          `نطاق التطبيق الحالي (${window.location.hostname}) غير مضاف في النطاقات المصرح بها (Authorized Domains) بمشروع Firebase.`
-        );
+        const domErr = `نطاق التطبيق الحالي (${window.location.hostname}) غير مضاف في النطاقات المصرح بها (Authorized Domains) بمشروع Firebase.`;
+        setErrorMsg(domErr);
+        setAuthToast({ kind: "error", text: domErr });
         return;
       }
       if (
         code === "auth/operation-not-supported-in-this-environment" ||
         msg.includes("operation-not-supported-in-this-environment")
       ) {
-        setErrorMsg(
-          "تسجيل الدخول المنبثق عبر Google غير مدعوم داخل هذه البيئة (WebView). افتح التطبيق من متصفح عادي للمزامنة السحابية."
-        );
+        const envErr =
+          "تسجيل الدخول المنبثق عبر Google غير مدعوم داخل هذه البيئة (WebView). افتح التطبيق من متصفح عادي للمزامنة السحابية.";
+        setErrorMsg(envErr);
+        setAuthToast({ kind: "error", text: envErr });
         return;
       }
       if (code === "auth/popup-blocked" || msg.includes("popup-blocked")) {
-        setErrorMsg("المتصفح حظر نافذة تسجيل الدخول المنبثقة. اسمح بالنوافذ المنبثقة لهذا الموقع وحاول مجدداً.");
+        const popErr =
+          "المتصفح حظر نافذة تسجيل الدخول المنبثقة. اسمح بالنوافذ المنبثقة لهذا الموقع وحاول مجدداً.";
+        setErrorMsg(popErr);
+        setAuthToast({ kind: "error", text: popErr });
         return;
       }
       if (code === "auth/operation-not-allowed" || msg.includes("operation-not-allowed")) {
-        setErrorMsg("تسجيل الدخول بحساب Google غير مفعّل في إعدادات Firebase Authentication.");
+        const allowErr = "تسجيل الدخول بحساب Google غير مفعّل في إعدادات Firebase Authentication.";
+        setErrorMsg(allowErr);
+        setAuthToast({ kind: "error", text: allowErr });
         return;
       }
-      setErrorMsg(
-        `تعذّر تسجيل الدخول بحساب Google${code ? ` (${code})` : ""}. تأكد من السماح بالنوافذ المنبثقة وحاول مجدداً.`
-      );
+      const fallbackErr = `تعذّر تسجيل الدخول بحساب Google${code ? ` (${code})` : msg ? ` (${msg})` : ""}. تأكد من السماح بالنوافذ المنبثقة وحاول مجدداً.`;
+      setErrorMsg(fallbackErr);
+      setAuthToast({ kind: "error", text: fallbackErr });
+    } finally {
+      setIsSigningInGoogle(false);
     }
   };
 
@@ -914,8 +966,10 @@ export default function App() {
       cloudBootstrapUidRef.current = null;
       setLastSyncedAt(null);
       setNoticeMsg("تم تسجيل الخروج من الحساب السحابي.");
+      setAuthToast({ kind: "info", text: "تم تسجيل الخروج من الحساب السحابي." });
     } catch {
       setErrorMsg("تعذّر تسجيل الخروج.");
+      setAuthToast({ kind: "error", text: "تعذّر تسجيل الخروج." });
     }
   };
 
@@ -2513,14 +2567,27 @@ export default function App() {
         setExportProgress(pct);
         setExportStatus(msg);
       });
-      if (exportedUrl) URL.revokeObjectURL(exportedUrl);
-      const url = URL.createObjectURL(result.blob);
       const safeName = (project.title || "math-short").replace(/[^\w\u0600-\u06FF-]+/g, "_").slice(0, 40);
       const filename = `${safeName}.${result.extension}`;
+
+      setExportProgress(98);
+      setExportStatus("جارٍ حفظ الفيديو على الجهاز...");
+      const mode = await saveOrDownloadBlob(
+        result.blob,
+        filename,
+        project.title || "فيديو رياضيات",
+        (frac) => {
+          setExportProgress(Math.min(99, 98 + Math.round(frac)));
+          setExportStatus(`جارٍ حفظ الملف على الجهاز (${Math.round(frac * 100)}%)...`);
+        }
+      );
+
+      if (exportedUrl) URL.revokeObjectURL(exportedUrl);
+      const url = URL.createObjectURL(result.blob);
       setExportedUrl(url);
       setExportedFilename(filename);
-
-      const mode = await saveOrDownloadBlob(result.blob, filename, project.title || "فيديو رياضيات");
+      setExportProgress(100);
+      setExportStatus("اكتمل التصدير بنجاح!");
       setNoticeMsg(
         mode === "native"
           ? "تم تجهيز الفيديو — اختر حفظ في الملفات أو المشاركة من القائمة."
@@ -2566,18 +2633,27 @@ export default function App() {
         setExportProgress(pct);
         setExportStatus(msg);
       });
-      if (exportedUrl) URL.revokeObjectURL(exportedUrl);
-      const url = URL.createObjectURL(result.blob);
       const safeName = (projectToExport.title || "math-short").replace(/[^\w\u0600-\u06FF-]+/g, "_").slice(0, 40);
       const filename = `${safeName}.${result.extension}`;
-      setExportedUrl(url);
-      setExportedFilename(filename);
 
+      setExportProgress(98);
+      setExportStatus("جارٍ حفظ الفيديو على الجهاز...");
       const mode = await saveOrDownloadBlob(
         result.blob,
         filename,
-        projectToExport.title || "فيديو رياضيات"
+        projectToExport.title || "فيديو رياضيات",
+        (frac) => {
+          setExportProgress(Math.min(99, 98 + Math.round(frac)));
+          setExportStatus(`جارٍ حفظ الملف على الجهاز (${Math.round(frac * 100)}%)...`);
+        }
       );
+
+      if (exportedUrl) URL.revokeObjectURL(exportedUrl);
+      const url = URL.createObjectURL(result.blob);
+      setExportedUrl(url);
+      setExportedFilename(filename);
+      setExportProgress(100);
+      setExportStatus("اكتمل التصدير بنجاح!");
       setNoticeMsg(
         mode === "native"
           ? "تم توليد الأصوات الناقصة وتجهيز الفيديو — اختر حفظ في الملفات أو المشاركة."
@@ -3261,22 +3337,27 @@ export default function App() {
                   type="button"
                   onClick={() => setIsSidebarOpen(true)}
                   title={`مسجل بحساب ${cloudUser.email || ""}`}
-                  className="min-h-[40px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 max-w-[104px] sm:max-w-[165px]"
+                  className="min-h-[40px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 max-w-[125px] sm:max-w-[180px]"
                 >
-                  <Cloud className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                   <span dir="ltr" className="truncate">
-                    {isSyncingCloud ? "مزامنة..." : (cloudUser.email || "محفوظ")}
+                    {isSyncingCloud ? "مزامنة..." : (cloudUser.email || "متصل")}
                   </span>
                 </button>
               ) : (
                 <button
                   type="button"
+                  disabled={isSigningInGoogle}
                   onClick={handleSignInGoogle}
-                  className="min-h-[40px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border border-sky-200 bg-sky-50 text-[#0284C7] text-xs font-bold hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
+                  className="min-h-[40px] lg:min-h-[40px] flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl border border-sky-200 bg-sky-50 text-[#0284C7] text-xs font-bold hover:bg-sky-100 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <LogIn className="w-3.5 h-3.5 shrink-0" />
-                  <span className="sm:hidden">حفظ</span>
-                  <span className="hidden sm:inline">حفظ بالإيميل</span>
+                  {isSigningInGoogle ? (
+                    <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                  ) : (
+                    <LogIn className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="sm:hidden">{isSigningInGoogle ? "دخول..." : "دخول"}</span>
+                  <span className="hidden sm:inline">{isSigningInGoogle ? "جارٍ الدخول..." : "تسجيل الدخول"}</span>
                 </button>
               )
             )}
@@ -3513,12 +3594,38 @@ export default function App() {
             : null
         }
         authReady={authReady}
+        isSigningInGoogle={isSigningInGoogle}
         isSyncingCloud={isSyncingCloud}
         lastSyncedAt={lastSyncedAt}
+        authFeedback={authToast}
         onSignInGoogle={handleSignInGoogle}
         onSignOutGoogle={handleSignOutGoogle}
         onSyncAllToCloud={handleSyncAllToCloud}
       />
+
+      {authToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed top-16 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-24px)] max-w-lg shadow-lg rounded-xl border px-3.5 py-2.5 flex items-start justify-between gap-3 text-xs font-semibold backdrop-blur ${
+            authToast.kind === "error"
+              ? "border-red-200 bg-red-50/95 text-red-900"
+              : authToast.kind === "success"
+                ? "border-emerald-200 bg-emerald-50/95 text-emerald-900"
+                : "border-amber-200 bg-amber-50/95 text-amber-900"
+          }`}
+        >
+          <span className="leading-relaxed">{authToast.text}</span>
+          <button
+            type="button"
+            onClick={() => setAuthToast(null)}
+            aria-label="إغلاق التنبيه"
+            className="p-1 rounded-md opacity-70 hover:opacity-100 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Main Content Area */}
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-6 pt-4 pb-20 lg:py-6 flex flex-col gap-4 min-w-0">

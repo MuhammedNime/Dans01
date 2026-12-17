@@ -80,7 +80,7 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     label: "الجبر والمعادلات والمتباينات",
     badge: "قسم الجبر",
     shortDesc: "معادلات خطية وتربيعية، جذور، أسس، تناسب، متباينات، ونموذج المساحة.",
-    preferredLayouts: ["live_solve", "equation_morph", "term_breakdown", "quadratic_cross", "balance_scale", "area_model", "number_line"],
+    preferredLayouts: ["live_solve", "equation_morph", "term_breakdown", "quadratic_cross", "balance_scale", "area_model", "number_line", "animated_diagram"],
     allowedLayouts: [
       ...UNIVERSAL_STRUCTURAL_LAYOUTS,
       "live_solve",
@@ -91,14 +91,15 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
       "area_model",
       "number_line",
       "number_strip",
+      "animated_diagram",
       "visual_proof",
       "viral_puzzle",
       "pause_challenge",
     ],
-    forbiddenLayouts: ["animated_diagram", "long_division", "vertical_arithmetic", "sticks_math", "geometry_angles", "right_triangle", "venn_sets"],
+    forbiddenLayouts: ["long_division", "vertical_arithmetic", "sticks_math", "geometry_angles", "right_triangle", "venn_sets"],
     promptDirective: `🔒 قسم مقفول: [الجبر والمعادلات والمتباينات]
-- ركّز حصراً على الحل الجبري المتسلسل باستخدام: "live_solve" (كتابة وحل مباشر بالخواص)، "equation_morph" (انتقال الحدود وعكس الإشارة والاختصار)، "term_breakdown" (تحليل الفرق بين مربعين وتفكيك الحدود)، "quadratic_cross" (تحليل العبارة التربيعية بالمقص أو الطريقة الذكية علّق·اضرب·حلّل·اقسم)، "balance_scale" (ميزان المعادلات)، "area_model" (فك الأقواس مثل (x+3)²)، "visual_proof" (لإثبات المتطابقات بصرياً)، "pause_challenge" و "viral_puzzle"، و "number_line" (تمثيل حل المتباينات والفترات).
-- يُمنع منعاً باتاً إدراج تخطيطات الرسم البياني الديكارتي (animated_diagram) أو القسمة الطويلة (long_division) أو العصي (sticks_math) أو الهندسة (geometry_angles / right_triangle) داخل هذا القسم.`,
+- ركّز على الحل الجبري المتسلسل باستخدام: "live_solve" (كتابة وحل مباشر بالخواص)، "equation_morph" (انتقال الحدود وعكس الإشارة والاختصار)، "term_breakdown" (تحليل الفرق بين مربعين وتفكيك الحدود)، "quadratic_cross" (تحليل العبارة التربيعية بالمقص أو الطريقة الذكية)، "balance_scale" (ميزان المعادلات)، "area_model" (فك الأقواس أو نموذج 1×1/1×2/2×2)، "number_line" (تمثيل حل المتباينات والفترات)، و"animated_diagram" فقط عند تمثيل دالة/معادلة خطية أو تربيعية أو رسم شكل هندسي لمسألة لفظية (مثل مستطيل طوله 2x وعرضه x).
+- يُمنع استخدام القسمة الطويلة (long_division) أو الحساب العمودي (vertical_arithmetic) أو العصي (sticks_math) داخل هذا القسم.`,
     starterIdeas: [
       "تحليل العبارة التربيعية 2x² + 7x + 3 بالمقص وبأسهل طريقة ذكية (علّق·اضرب·حلّل·اقسم)",
       "تحليل الفرق بين مربعين 9x² − 25 وتوظيفه في الحساب الذهني 102² − 98²",
@@ -111,15 +112,15 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     value: "geometry_trig",
     label: "الهندسة والزوايا وحساب المثلثات",
     badge: "قسم الهندسة والمثلثات",
-    shortDesc: "فيثاغورس، زوايا المثلث، التوازي والقاطع، الدائرة، والمثلث القائم.",
-    preferredLayouts: ["geometry_angles", "right_triangle", "visual_3d_solid", "visual_proof", "animated_diagram", "live_solve"],
+    shortDesc: "المربع والمستطيل والأشكال الهندسية، فيثاغورس، الزوايا، الدائرة، والمثلثات.",
+    preferredLayouts: ["animated_diagram", "geometry_angles", "right_triangle", "visual_3d_solid", "visual_proof", "live_solve", "area_model"],
     allowedLayouts: [
       ...UNIVERSAL_STRUCTURAL_LAYOUTS,
+      "animated_diagram",
       "geometry_angles",
       "right_triangle",
       "visual_3d_solid",
       "visual_proof",
-      "animated_diagram",
       "live_solve",
       "equation_morph",
       "area_model",
@@ -127,8 +128,9 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     ],
     forbiddenLayouts: ["long_division", "vertical_arithmetic", "sticks_math", "fraction_circle", "venn_sets", "sequence_pattern"],
     promptDirective: `🔒 قسم مقفول: [الهندسة والزوايا وحساب المثلثات]
-- ركّز حصراً على الرسوم الهندسية الدقيقة والتطبيقية: "geometry_angles" (زوايا المثلث 180°، المستقيمات المتوازية والقاطع، الدائرة)، "right_triangle" (مثلث فيثاغورس القائم بأضلاع حقيقية)، "visual_3d_solid" (المجسمات ثلاثية الأبعاد دوّارة: مخروط، أسطوانة، كرة، مكعب، هرم)، "visual_proof" (إثبات فيثاغورس أو مساحة الدائرة والمثلث)، أو "animated_diagram" لعناصر هندسية متحركة/مثلث/دائرة وحدة بدون محاور دالة عشوائية.
-- يُمنع منعاً باتاً استخدام تخطيطات الحساب العمودي أو القسمة الطويلة أو العصي أو أشكال فن داخل هذا القسم.`,
+- للأشكال الهندسية المستوية (مربع، مستطيل، متوازي أضلاع، معين، شبه منحرف، مضلع، قياس المحيط والمساحة): استخدم "animated_diagram" مع showAxes: false و showGrid: false لرسم الشكل نفسه بأبعاده وزواياه القائمة باستخدام elements (rect / polygon / line / right_angle) مع تفعيل "live_solve" لحساب المحيط أو المساحة خطوة بخطوة و"area_model" (1×1) عند الحاجة.
+- للمثلثات والزوايا والتوازي والدائرة: "visual_proof" (حصراً لـ: triangle_angles_180 لإثبات زوايا المثلث 180°، أو pythagoras_squares لفيثاغورس، أو circle_to_rect لمساحة الدائرة، أو triangle_area لمساحة المثلث)، و"geometry_angles" (لمسائل زوايا المثلث أو المستقيمات المتوازية والقاطع أو مقاييس الدائرة فقط — ولا تستخدمه للمربع أو المستطيل!), و"right_triangle" (لفيثاغورس والمثلث القائم فقط)، و"visual_3d_solid" (للمجسمات ثلاثية الأبعاد).
+- يُمنع استخدام تخطيطات الحساب العمودي أو القسمة الطويلة أو العصي أو أشكال فن داخل هذا القسم.`,
     starterIdeas: [
       "شرح نظرية فيثاغورس من الصفر بمثلث 3-4-5 ثم إيجاد ضلع مجهول",
       "حساب الزاوية المجهولة في المثلث والمستقيمات المتوازية والقاطع",
@@ -508,9 +510,13 @@ export function inferMathDomainFromTopic(topicRaw: string): MathDomain {
     return "sets_sequences";
   }
 
-  // 6. Geometry & Trigonometry
+  // 6. Geometry, Mensuration (2D/3D shapes) & Trigonometry
+  const isAlgebraicSquarePattern = /فرق\s*بين\s*مربعين|مربع\s*كامل|مربع\s*مجموع|تحليل\s*(?:ال)?مربع/i.test(
+    topic
+  );
   if (
-    /فيثاغورس|مثلث|زوايا|زاوي[هة]|توازي|متوازي|قاطع|دائر[هة]|محيط|نصف\s*قطر|وتر|مقابل|مجاور|دائر[هة]\s*الوحدة|مضلع|هندس|sin|cos|tan|°/i.test(
+    !isAlgebraicSquarePattern &&
+    /فيثاغورس|مثلث|زوايا|زاوي[هة]|توازي|متوازي|قاطع|دائر[هة]|محيط|مساح[هة]|حجم|مكعب|أسطوان|اسطوان|مخروط|هرم|كر[هة]|نصف\s*قطر|وتر|مقابل|مجاور|دائر[هة]\s*الوحدة|مضلع|هندس|مستطيل|معيّ?ن|شبه\s*منحرف|(?:ال)?مربع(?!\s*كامل|\s*مجموع)|square|rectangle|rhombus|trapezoid|parallelogram|polygon|perimeter|volume|geometry|triangle|circle|sin|cos|tan|°/i.test(
       topic
     )
   ) {

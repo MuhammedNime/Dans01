@@ -461,11 +461,29 @@ export function computeAnimatedDiagramFrame(
 
   const spanX = xMax - xMin;
   const spanY = yMax - yMin;
+  const isPureGeometry =
+    (data.functions || []).length === 0 && (data.elements || []).length > 0;
 
-  const toPx = (mx: number) => board.x + ((mx - xMin) / spanX) * board.w;
-  const toPy = (my: number) => board.y + ((yMax - my) / spanY) * board.h;
-  const scaleX = board.w / spanX;
-  const scaleY = board.h / spanY;
+  let toPx: (mx: number) => number;
+  let toPy: (my: number) => number;
+  let scaleX: number;
+  let scaleY: number;
+  if (isPureGeometry) {
+    const pxPerUnit = Math.min(board.w / spanX, board.h / spanY);
+    const usedW = pxPerUnit * spanX;
+    const usedH = pxPerUnit * spanY;
+    const offsetX = board.x + (board.w - usedW) / 2;
+    const offsetY = board.y + (board.h - usedH) / 2;
+    toPx = (mx: number) => offsetX + (mx - xMin) * pxPerUnit;
+    toPy = (my: number) => offsetY + (yMax - my) * pxPerUnit;
+    scaleX = pxPerUnit;
+    scaleY = pxPerUnit;
+  } else {
+    toPx = (mx: number) => board.x + ((mx - xMin) / spanX) * board.w;
+    toPy = (my: number) => board.y + ((yMax - my) / spanY) * board.h;
+    scaleX = board.w / spanX;
+    scaleY = board.h / spanY;
+  }
 
   const stepX = pickTickStep(spanX);
   const stepY = pickTickStep(spanY);
@@ -818,13 +836,16 @@ export function computeAnimatedDiagramFrame(
       ry: Math.abs(curR * scaleY),
       startAngleRad: (-startDeg * Math.PI) / 180,
       endAngleRad: (-curEndDeg * Math.PI) / 180,
-      widthPx: (el.width ?? 2) * curScale * scaleX,
-      heightPx: (el.height ?? 1.5) * curScale * scaleY,
+      widthPx: (el.width ?? (el.kind === "right_angle" ? 0.38 : 2)) * curScale * scaleX,
+      heightPx: (el.height ?? (el.kind === "right_angle" ? 0.38 : 1.5)) * curScale * scaleY,
       pointsPx,
       rotationRad: -rad,
       scale: curScale,
     };
   });
+
+  const resolvedShowAxes = isPureGeometry ? data.showAxes === true : data.showAxes !== false;
+  const resolvedShowGrid = isPureGeometry ? data.showGrid === true : data.showGrid !== false;
 
   return {
     board,
@@ -832,8 +853,8 @@ export function computeAnimatedDiagramFrame(
     xMax,
     yMin,
     yMax,
-    showGrid: data.showGrid !== false,
-    showAxes: data.showAxes !== false,
+    showGrid: resolvedShowGrid,
+    showAxes: resolvedShowAxes,
     originPx,
     xTicks,
     yTicks,
@@ -1806,6 +1827,7 @@ export type MismatchedDiagramRecovery =
   | "division_four_steps"
   | "long_division"
   | "vertical_arithmetic"
+  | "triangle_angles_180"
   | "steps_list"
   | "step_equation";
 
@@ -1838,8 +1860,13 @@ export function detectAnimatedDiagramContextMismatch(input: {
 
   const hasContent = rawFns.length > 0 || rawEls.length > 0;
 
+  const isTriangleAnglesProof =
+    /مجموع\s*زوايا|180\s*(?:°|درج)|زوايا\s*(?:ال)?مثلث|تبادل\s*داخل|triangle.*(?:180|sum|angles?)/i.test(
+      ctx
+    );
+
   const hasGraphingIntent =
-    /y\s*=|y'|f'?\s*\(\s*x\s*\)|g'?\s*\(\s*x\s*\)|d\s*\/\s*dx|dy\s*\/\s*dx|\b(?:sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|exp|lim)\b|∫|\\int|\\lim|منحن[ىي]|تمثيل\s*بيان|رسم\s*بيان|دال[هة]|مستو[ىي]\s*إحداث|إحداثي|ميل\s*(?:ال)?مستقيم|تقاطع\s*مع\s*المحور|مساح[هة]\s*تحت|نهاي[هة]|تفاضل|اشتقاق|قواعد\s*الاشتقاق|تقارب|مماس|مشتق|تكامل|متجه|دوران|انعكاس|انتقال|مثلث|دائر[هة]|زاوي[هة]|وتر|مقابل|مجاور|فيثاغورس|θ/i.test(
+    /y\s*=|y'|f'?\s*\(\s*x\s*\)|g'?\s*\(\s*x\s*\)|d\s*\/\s*dx|dy\s*\/\s*dx|\b(?:sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|exp|lim)\b|∫|\\int|\\lim|منحن[ىي]|تمثيل\s*بيان|رسم\s*بيان|دال[هة]|مستو[ىي]\s*إحداث|إحداثي|ميل\s*(?:ال)?مستقيم|تقاطع\s*مع\s*المحور|مساح[هة]\s*تحت|نهاي[هة]|تفاضل|اشتقاق|قواعد\s*الاشتقاق|تقارب|مماس|مشتق|تكامل|متجه|دوران|انعكاس|انتقال|وتر|مقابل|مجاور|فيثاغورس|دائر[هة]\s*الوحدة|θ|مربع|مستطيل|معين|شبه\s*منحرف|متوازي\s*أضلاع|مضلع|شكل\s*هندسي|قطر|ضلع|أضلاع|قاعد[هة]|ارتفاع|مساح[هة]|محيط|زاوي[هة]|زوايا|مثلث|دائر[هة]|نصف\s*قطر|square|rectangle|rhombus|trapezoid|parallelogram|polygon|diagonal|perimeter|area|geometry|triangle|circle/i.test(
       ctx
     ) ||
     /(?:x\^2|x²|x\^3|x³|1\/x|e\^x)/.test(exprCombined);
@@ -1852,7 +1879,9 @@ export function detectAnimatedDiagramContextMismatch(input: {
     ((mainExpr.includes("->") || mainExpr.includes("→")) && /[÷×−\-↓]/.test(mainExpr));
 
   const isArithmeticOnly =
-    !/y\s*=|f\s*\(\s*x\s*\)/i.test(ctx) &&
+    !/y\s*=|f\s*\(\s*x\s*\)|مربع|مستطيل|معين|شبه\s*منحرف|متوازي|مثلث|دائر[هة]|مضلع|مساح[هة]|محيط|هندس/i.test(
+      ctx
+    ) &&
     /جمع|طرح|ضرب|حمل|استلاف|إعاد[هة]\s*التجميع|عصي|كسر|بسط|مقام|نسب[هة]\s*مئوي[هة]/i.test(ctx);
 
   const isGenericCurveOnly =
@@ -1869,6 +1898,7 @@ export function detectAnimatedDiagramContextMismatch(input: {
     });
 
   const decideRecovery = (): MismatchedDiagramRecovery => {
+    if (isTriangleAnglesProof) return "triangle_angles_180";
     if (isFourMagicSteps) return "division_four_steps";
     if (isDivisionSlide && /(\d{2,5})\s*(?:÷|\/|\\div)\s*(\d{1,3})/.test(exprCombined)) {
       return "long_division";
@@ -1884,6 +1914,19 @@ export function detectAnimatedDiagramContextMismatch(input: {
     }
     return isDivisionSlide ? "division_four_steps" : "step_equation";
   };
+
+  if (isTriangleAnglesProof && (!hasContent || isGenericCurveOnly)) {
+    return {
+      mismatch: true,
+      reason: "إثبات مجموع زوايا المثلث (180°) يحتاج برهان المثلث البصري أو رسم الزوايا الهندسي.",
+      recovery: "triangle_angles_180",
+    };
+  }
+
+  // If the AI drew real geometric elements and this is not a division/arithmetic slide, preserve the diagram!
+  if (rawEls.length > 0 && !isDivisionSlide && !isArithmeticOnly) {
+    return { mismatch: false, recovery: "step_equation" };
+  }
 
   if (!hasContent && !hasGraphingIntent) {
     return {
@@ -1915,18 +1958,20 @@ export function detectAnimatedDiagramContextMismatch(input: {
 /**
  * Auto-calibrates xMin/xMax/yMin/yMax of an AnimatedDiagramData board so curves,
  * tangent tracks, shaded areas, and geometric elements remain nicely framed without clipping
- * or blowing up on asymptotic spikes (e.g. 1/x, tan(x)).
+ * or blowing up on asymptotic spikes (e.g. 1/x, tan(x)), and preserves crisp aspect for 2D shapes.
  */
 export function calibrateAnimatedDiagramBounds(rawData: AnimatedDiagramData): AnimatedDiagramData {
-  const xMinRaw = sanitizeBound(rawData.xMin, -5);
-  let xMaxRaw = sanitizeBound(rawData.xMax, xMinRaw + 10);
-  if (xMaxRaw - xMinRaw < 0.5 || xMaxRaw - xMinRaw > 200) {
-    xMaxRaw = xMinRaw + 10;
-  }
-  const xMin = xMinRaw;
-  const xMax = xMaxRaw;
+  const elements = rawData.elements || [];
+  const functions = rawData.functions || [];
+  const isPureGeometry = functions.length === 0 && elements.length > 0;
 
-  const functions = (rawData.functions || []).map((fn) => {
+  let xMin = sanitizeBound(rawData.xMin, -5);
+  let xMax = sanitizeBound(rawData.xMax, xMin + 10);
+  if (xMax - xMin < 0.5 || xMax - xMin > 1000) {
+    xMax = xMin + 10;
+  }
+
+  const calibratedFunctions = functions.map((fn) => {
     const outFn = { ...fn };
     if (outFn.trackFromX !== undefined) {
       outFn.trackFromX = Math.max(xMin, Math.min(xMax, sanitizeBound(outFn.trackFromX, xMin + (xMax - xMin) * 0.18)));
@@ -1943,11 +1988,100 @@ export function calibrateAnimatedDiagramBounds(rawData: AnimatedDiagramData): An
     return outFn;
   });
 
-  const elements = rawData.elements || [];
+  const elemXs: number[] = [];
+  const elemYs: number[] = [];
+  for (const el of elements) {
+    const sc = Number.isFinite(el.scale) ? Math.abs(Number(el.scale)) : 1;
+    const r = Number.isFinite(el.radius) ? Math.abs(Number(el.radius)) : 0;
+    const toR = el.toRadius !== undefined && Number.isFinite(el.toRadius) ? Math.abs(Number(el.toRadius)) : r;
+    const maxR = Math.max(r, toR);
+
+    if (el.kind === "rect") {
+      const halfW = ((Number.isFinite(el.width) ? Math.abs(Number(el.width)) : 2) * sc) / 2;
+      const halfH = ((Number.isFinite(el.height) ? Math.abs(Number(el.height)) : 1.5) * sc) / 2;
+      if (Number.isFinite(el.x)) elemXs.push(el.x - halfW, el.x + halfW);
+      if (Number.isFinite(el.y)) elemYs.push(el.y - halfH, el.y + halfH);
+      if (el.toX !== undefined && Number.isFinite(el.toX)) elemXs.push(el.toX - halfW, el.toX + halfW);
+      if (el.toY !== undefined && Number.isFinite(el.toY)) elemYs.push(el.toY - halfH, el.toY + halfH);
+    } else if (el.kind === "circle" || el.kind === "arc") {
+      if (Number.isFinite(el.x)) elemXs.push(el.x - maxR, el.x + maxR);
+      if (Number.isFinite(el.y)) elemYs.push(el.y - maxR, el.y + maxR);
+      if (el.toX !== undefined && Number.isFinite(el.toX)) elemXs.push(el.toX - maxR, el.toX + maxR);
+      if (el.toY !== undefined && Number.isFinite(el.toY)) elemYs.push(el.toY - maxR, el.toY + maxR);
+    } else if (el.kind === "polygon" && Array.isArray(el.points) && el.points.length > 0) {
+      const baseX = Number.isFinite(el.x) ? el.x : 0;
+      const baseY = Number.isFinite(el.y) ? el.y : 0;
+      for (const p of el.points) {
+        if (Number.isFinite(p?.x)) {
+          elemXs.push(baseX + p.x * sc);
+          if (el.toX !== undefined && Number.isFinite(el.toX)) elemXs.push(el.toX + p.x * sc);
+        }
+        if (Number.isFinite(p?.y)) {
+          elemYs.push(baseY + p.y * sc);
+          if (el.toY !== undefined && Number.isFinite(el.toY)) elemYs.push(el.toY + p.y * sc);
+        }
+      }
+    } else {
+      if (Number.isFinite(el.x)) elemXs.push(el.x);
+      if (Number.isFinite(el.y)) elemYs.push(el.y);
+      if (el.x2 !== undefined && Number.isFinite(el.x2)) elemXs.push(el.x2);
+      if (el.y2 !== undefined && Number.isFinite(el.y2)) elemYs.push(el.y2);
+      if (el.toX !== undefined && Number.isFinite(el.toX)) elemXs.push(el.toX);
+      if (el.toY !== undefined && Number.isFinite(el.toY)) elemYs.push(el.toY);
+      if (el.toX2 !== undefined && Number.isFinite(el.toX2)) elemXs.push(el.toX2);
+      if (el.toY2 !== undefined && Number.isFinite(el.toY2)) elemYs.push(el.toY2);
+    }
+  }
+
+  // For pure 2D geometry shapes, fit both X and Y bounds around the shape with comfortable label margin
+  if (isPureGeometry && elemXs.length > 0 && elemYs.length > 0) {
+    const minElX = Math.min(...elemXs);
+    const maxElX = Math.max(...elemXs);
+    const minElY = Math.min(...elemYs);
+    const maxElY = Math.max(...elemYs);
+    const elSpanX = Math.max(0.5, maxElX - minElX);
+    const elSpanY = Math.max(0.5, maxElY - minElY);
+    const curYMin = sanitizeBound(rawData.yMin, -4);
+    const curYMax = sanitizeBound(rawData.yMax, 4);
+    const curSpanX = Math.max(0.5, xMax - xMin);
+    const curSpanY = Math.max(0.5, curYMax - curYMin);
+
+    const outOfBounds =
+      minElX < xMin + curSpanX * 0.03 ||
+      maxElX > xMax - curSpanX * 0.03 ||
+      minElY < curYMin + curSpanY * 0.03 ||
+      maxElY > curYMax - curSpanY * 0.03;
+    const tooTiny = elSpanX / curSpanX < 0.25 && elSpanY / curSpanY < 0.25;
+
+    let finalXMin = xMin;
+    let finalXMax = xMax;
+    let finalYMin = curYMin;
+    let finalYMax = curYMax;
+
+    if (outOfBounds || tooTiny || !Number.isFinite(rawData.xMin) || !Number.isFinite(rawData.yMin)) {
+      const padX = Math.max(0.8, elSpanX * 0.28);
+      const padY = Math.max(0.8, elSpanY * 0.28);
+      finalXMin = minElX - padX;
+      finalXMax = maxElX + padX;
+      finalYMin = minElY - padY;
+      finalYMax = maxElY + padY;
+    }
+
+    return {
+      ...rawData,
+      showAxes: rawData.showAxes === true,
+      showGrid: rawData.showGrid === true,
+      xMin: finalXMin,
+      xMax: finalXMax,
+      yMin: finalYMin,
+      yMax: finalYMax,
+      functions: calibratedFunctions,
+    };
+  }
 
   const fnSamples: number[] = [];
   const stepCount = 44;
-  for (const fn of functions) {
+  for (const fn of calibratedFunctions) {
     for (let i = 0; i <= stepCount; i++) {
       const mx = xMin + ((xMax - xMin) * i) / stepCount;
       const val = evaluateMathExpr(fn.expr, mx);
@@ -1959,22 +2093,6 @@ export function calibrateAnimatedDiagramBounds(rawData: AnimatedDiagramData): An
         if (lowVal !== null && Number.isFinite(lowVal) && Math.abs(lowVal) <= 200) {
           fnSamples.push(lowVal);
         }
-      }
-    }
-  }
-
-  const elemYs: number[] = [];
-  for (const el of elements) {
-    const r = Number.isFinite(el.radius) ? Math.abs(Number(el.radius)) : 0;
-    if (Number.isFinite(el.y)) {
-      elemYs.push(el.y - r, el.y + r);
-    }
-    if (el.y2 !== undefined && Number.isFinite(el.y2)) elemYs.push(el.y2);
-    if (el.toY !== undefined && Number.isFinite(el.toY)) elemYs.push(el.toY);
-    if (el.toY2 !== undefined && Number.isFinite(el.toY2)) elemYs.push(el.toY2);
-    if (Array.isArray(el.points)) {
-      for (const p of el.points) {
-        if (Number.isFinite(p?.y)) elemYs.push(p.y);
       }
     }
   }
@@ -2046,8 +2164,270 @@ export function calibrateAnimatedDiagramBounds(rawData: AnimatedDiagramData): An
     xMax,
     yMin,
     yMax,
-    functions,
+    functions: calibratedFunctions,
   };
 }
+
+/**
+ * Universal fallback diagram builder for 2D shapes, mensuration, and equations
+ * when AI leaves animated_diagram empty or selects an incompatible legacy layout
+ * (such as geometry_angles or visual_proof for squares/rectangles/quadrilaterals).
+ */
+export function synthesizeFallbackGeometryDiagram(input: {
+  title?: string;
+  mainExpression?: string;
+  secondaryExpression?: string;
+  narration?: string;
+}): AnimatedDiagramData | null {
+  const ctx = `${input.title || ""} ${input.mainExpression || ""} ${input.secondaryExpression || ""} ${input.narration || ""}`;
+
+  // 1. Trapezoid (شبه منحرف)
+  if (/شبه\s*(?:ال)?منحرف|trapezoid|trapezium/i.test(ctx)) {
+    return calibrateAnimatedDiagramBounds({
+      showGrid: false,
+      showAxes: false,
+      xMin: -4.2,
+      xMax: 4.2,
+      yMin: -3,
+      yMax: 3,
+      functions: [],
+      elements: [
+        {
+          kind: "polygon",
+          x: 0,
+          y: 0,
+          points: [
+            { x: -2.6, y: -1.4 },
+            { x: 2.6, y: -1.4 },
+            { x: 1.5, y: 1.4 },
+            { x: -1.5, y: 1.4 },
+          ],
+          color: "accent",
+          fill: true,
+          fillOpacity: 0.18,
+          appearAt: 0,
+        },
+        { kind: "line", x: -1.5, y: 1.4, x2: 1.5, y2: 1.4, color: "ink", label: "b₁", drawProgress: true, appearAt: 0.1, animEnd: 0.45 },
+        { kind: "line", x: -2.6, y: -1.4, x2: 2.6, y2: -1.4, color: "ink", label: "b₂", drawProgress: true, appearAt: 0.18, animEnd: 0.52 },
+        { kind: "line", x: -1.5, y: -1.4, x2: -1.5, y2: 1.4, color: "secondary", dashed: true, label: "h", drawProgress: true, appearAt: 0.28, animEnd: 0.68 },
+        { kind: "right_angle", x: -1.5, y: -1.4, width: 0.36, color: "secondary", fill: true, appearAt: 0.35 },
+      ],
+    });
+  }
+
+  // 2. Rhombus (معين)
+  if (/(?:ال)?معيّ?ن|rhombus|diamond/i.test(ctx)) {
+    return calibrateAnimatedDiagramBounds({
+      showGrid: false,
+      showAxes: false,
+      xMin: -4,
+      xMax: 4,
+      yMin: -3.2,
+      yMax: 3.2,
+      functions: [],
+      elements: [
+        {
+          kind: "polygon",
+          x: 0,
+          y: 0,
+          points: [
+            { x: 0, y: 2.1 },
+            { x: 2.7, y: 0 },
+            { x: 0, y: -2.1 },
+            { x: -2.7, y: 0 },
+          ],
+          color: "accent",
+          fill: true,
+          fillOpacity: 0.18,
+          appearAt: 0,
+        },
+        { kind: "line", x: -2.7, y: 0, x2: 2.7, y2: 0, color: "secondary", dashed: true, label: "d₁", drawProgress: true, appearAt: 0.15, animEnd: 0.55 },
+        { kind: "line", x: 0, y: -2.1, x2: 0, y2: 2.1, color: "ink", dashed: true, label: "d₂", drawProgress: true, appearAt: 0.28, animEnd: 0.68 },
+        { kind: "right_angle", x: 0, y: 0, width: 0.35, color: "secondary", fill: true, appearAt: 0.4 },
+      ],
+    });
+  }
+
+  // 3. Parallelogram (متوازي أضلاع)
+  if (/متوازي\s*(?:ال)?أضلاع|parallelogram/i.test(ctx)) {
+    return calibrateAnimatedDiagramBounds({
+      showGrid: false,
+      showAxes: false,
+      xMin: -4.2,
+      xMax: 4.2,
+      yMin: -3,
+      yMax: 3,
+      functions: [],
+      elements: [
+        {
+          kind: "polygon",
+          x: 0,
+          y: 0,
+          points: [
+            { x: -2.6, y: -1.4 },
+            { x: 1.8, y: -1.4 },
+            { x: 2.8, y: 1.4 },
+            { x: -1.6, y: 1.4 },
+          ],
+          color: "accent",
+          fill: true,
+          fillOpacity: 0.18,
+          appearAt: 0,
+        },
+        { kind: "line", x: -2.6, y: -1.4, x2: 1.8, y2: -1.4, color: "ink", label: "القاعدة b", drawProgress: true, appearAt: 0.12, animEnd: 0.45 },
+        { kind: "line", x: -1.6, y: -1.4, x2: -1.6, y2: 1.4, color: "secondary", dashed: true, label: "الارتفاع h", drawProgress: true, appearAt: 0.25, animEnd: 0.65 },
+        { kind: "right_angle", x: -1.6, y: -1.4, width: 0.36, color: "secondary", fill: true, appearAt: 0.35 },
+      ],
+    });
+  }
+
+  // 4. Square (مربع)
+  if (/(?:ال)?مربع(?!\s*كامل|\s*مجموع)|square/i.test(ctx)) {
+    const sideMatch =
+      ctx.match(/(?:طول\s*(?:ال)?ضلع|ضلع[ه]?\s*=?\s*|s\s*=)\s*(\d+(?:\.\d+)?)/i) ||
+      ctx.match(/(\d+(?:\.\d+)?)\s*(?:سم|متر|وحدة|cm|m)\b/i);
+    const sideLbl = sideMatch ? `s = ${sideMatch[1]}` : "s";
+    return calibrateAnimatedDiagramBounds({
+      showGrid: false,
+      showAxes: false,
+      xMin: -3.8,
+      xMax: 3.8,
+      yMin: -3.2,
+      yMax: 3.2,
+      functions: [],
+      elements: [
+        {
+          kind: "rect",
+          x: 0,
+          y: 0,
+          width: 3.4,
+          height: 3.4,
+          color: "accent",
+          fill: true,
+          fillOpacity: 0.16,
+          appearAt: 0,
+        },
+        { kind: "line", x: -1.7, y: 1.7, x2: 1.7, y2: 1.7, color: "ink", label: sideLbl, drawProgress: true, appearAt: 0.1, animEnd: 0.45 },
+        { kind: "line", x: 1.7, y: -1.7, x2: 1.7, y2: 1.7, color: "secondary", label: sideLbl, drawProgress: true, appearAt: 0.2, animEnd: 0.55 },
+        { kind: "right_angle", x: -1.7, y: -1.7, width: 0.38, color: "secondary", fill: true, appearAt: 0.3 },
+      ],
+    });
+  }
+
+  // 5. Rectangle (مستطيل)
+  if (/(?:ال)?مستطيل|rectangle/i.test(ctx)) {
+    const lenMatch = ctx.match(/(?:طول[ه]?\s*=?\s*|L\s*=)\s*(\d+(?:\.\d+)?|[a-zA-Z0-9]+)/i);
+    const widMatch = ctx.match(/(?:عرض[ه]?\s*=?\s*|W\s*=)\s*(\d+(?:\.\d+)?|[a-zA-Z0-9]+)/i);
+    const lenLbl = lenMatch ? `L = ${lenMatch[1]}` : "الطول L";
+    const widLbl = widMatch ? `W = ${widMatch[1]}` : "العرض W";
+    return calibrateAnimatedDiagramBounds({
+      showGrid: false,
+      showAxes: false,
+      xMin: -4.2,
+      xMax: 4.2,
+      yMin: -3,
+      yMax: 3,
+      functions: [],
+      elements: [
+        {
+          kind: "rect",
+          x: 0,
+          y: 0,
+          width: 4.8,
+          height: 2.8,
+          color: "accent",
+          fill: true,
+          fillOpacity: 0.16,
+          appearAt: 0,
+        },
+        { kind: "line", x: -2.4, y: 1.4, x2: 2.4, y2: 1.4, color: "ink", label: lenLbl, drawProgress: true, appearAt: 0.1, animEnd: 0.45 },
+        { kind: "line", x: 2.4, y: -1.4, x2: 2.4, y2: 1.4, color: "secondary", label: widLbl, drawProgress: true, appearAt: 0.2, animEnd: 0.55 },
+        { kind: "right_angle", x: -2.4, y: -1.4, width: 0.38, color: "secondary", fill: true, appearAt: 0.3 },
+      ],
+    });
+  }
+
+  // 6. Circle (دائرة)
+  if (/(?:ال)?دائر[هة]|circle/i.test(ctx)) {
+    const rMatch = ctx.match(/(?:نصف\s*قطر[هـ]?\s*=?\s*|r\s*=)\s*(\d+(?:\.\d+)?)/i);
+    const rLbl = rMatch ? `r = ${rMatch[1]}` : "r";
+    return calibrateAnimatedDiagramBounds({
+      showGrid: false,
+      showAxes: false,
+      xMin: -3.6,
+      xMax: 3.6,
+      yMin: -3.2,
+      yMax: 3.2,
+      functions: [],
+      elements: [
+        { kind: "circle", x: 0, y: 0, radius: 2.2, color: "accent", fill: true, fillOpacity: 0.15, drawProgress: true, appearAt: 0, animEnd: 0.45 },
+        { kind: "line", x: 0, y: 0, x2: 2.2, y2: 0, color: "secondary", label: rLbl, drawProgress: true, appearAt: 0.25, animEnd: 0.65 },
+        { kind: "point", x: 0, y: 0, color: "ink", label: "O", appearAt: 0.1 },
+      ],
+    });
+  }
+
+  // 7. Triangle (مثلث)
+  if (/مثلث|triangle/i.test(ctx)) {
+    return calibrateAnimatedDiagramBounds({
+      showGrid: false,
+      showAxes: false,
+      xMin: -4,
+      xMax: 4,
+      yMin: -3,
+      yMax: 3,
+      functions: [],
+      elements: [
+        {
+          kind: "polygon",
+          x: 0,
+          y: 0,
+          points: [
+            { x: -2.4, y: -1.5 },
+            { x: 2.4, y: -1.5 },
+            { x: 0.2, y: 1.8 },
+          ],
+          color: "accent",
+          fill: true,
+          fillOpacity: 0.16,
+          appearAt: 0,
+        },
+        { kind: "line", x: -2.4, y: -1.5, x2: 2.4, y2: -1.5, color: "ink", label: "القاعدة b", appearAt: 0.15 },
+        { kind: "line", x: 0.2, y: -1.5, x2: 0.2, y2: 1.8, color: "secondary", dashed: true, label: "h", drawProgress: true, appearAt: 0.25, animEnd: 0.6 },
+        { kind: "right_angle", x: 0.2, y: -1.5, width: 0.34, color: "secondary", fill: true, appearAt: 0.32 },
+      ],
+    });
+  }
+
+  // 8. Function expression y = ... or f(x) = ...
+  const fnMatch = ctx.match(/(?:y|f\s*\(\s*x\s*\))\s*=\s*([0-9a-zA-Z.+\-*/^()\s]{1,32})/i);
+  if (fnMatch && fnMatch[1]) {
+    const candidateExpr = fnMatch[1].trim().replace(/²/g, "^2").replace(/³/g, "^3");
+    if (evaluateMathExpr(candidateExpr, 1) !== null) {
+      return calibrateAnimatedDiagramBounds({
+        showGrid: true,
+        showAxes: true,
+        xMin: -5,
+        xMax: 5,
+        yMin: -5,
+        yMax: 5,
+        functions: [
+          {
+            expr: candidateExpr,
+            label: `y = ${candidateExpr}`,
+            color: "accent",
+            drawStart: 0.05,
+            drawEnd: 0.6,
+            trackDot: true,
+          },
+        ],
+        elements: [],
+      });
+    }
+  }
+
+  return null;
+}
+
 
 

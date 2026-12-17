@@ -44,7 +44,19 @@ async function ensureNativeGoogleLoginInitialized(): Promise<void> {
 
 export async function signInWithGoogleUnified(): Promise<UserCredential> {
   if (!Capacitor.isNativePlatform()) {
-    return signInWithPopup(auth, googleProvider);
+    try {
+      return await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      await auth.authStateReady().catch(() => {});
+      if (auth.currentUser) {
+        return {
+          user: auth.currentUser,
+          providerId: "google.com",
+          operationType: "signIn",
+        } as UserCredential;
+      }
+      throw err;
+    }
   }
 
   await ensureNativeGoogleLoginInitialized();
@@ -64,7 +76,18 @@ export async function signInWithGoogleUnified(): Promise<UserCredential> {
     response.result.idToken,
     response.result.accessToken?.token || undefined
   );
-  return signInWithCredential(auth, credential);
+  try {
+    return await signInWithCredential(auth, credential);
+  } catch (credErr) {
+    const errCode =
+      credErr && typeof credErr === "object" && "code" in credErr
+        ? String((credErr as { code?: unknown }).code || "")
+        : "";
+    if (errCode === "auth/invalid-credential" && response.result.accessToken?.token) {
+      return signInWithCredential(auth, GoogleAuthProvider.credential(response.result.idToken));
+    }
+    throw credErr;
+  }
 }
 
 export async function signOutUnified(): Promise<void> {

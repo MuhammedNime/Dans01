@@ -420,40 +420,119 @@ export interface ProofWedgeFrame {
   fillOpacity: number;
 }
 
+export interface ProofAngleArcFrame {
+  cx: number;
+  cy: number;
+  r: number;
+  startAngleRad: number;
+  endAngleRad: number;
+  color: DiagramColorRole;
+  customColor?: string;
+  fillOpacity: number;
+  strokeOpacity?: number;
+  label?: string;
+  labelX?: number;
+  labelY?: number;
+}
+
 export interface ComputedVisualProofFrame {
   mode: VisualProofMode;
   blocks: ProofBlockFrame[];
   wedges: ProofWedgeFrame[];
   trianglePoints?: { x: number; y: number }[];
+  parallelLine?: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    label?: string;
+    opacity: number;
+  };
+  angleArcs?: ProofAngleArcFrame[];
+  vertexLabels?: { x: number; y: number; text: string }[];
+  semicircleHighlight?: {
+    cx: number;
+    cy: number;
+    r: number;
+    opacity: number;
+    label?: string;
+  };
   formulaMain: string;
   note: string;
   stageLabel: string;
 }
 
+export function inferVisualProofModeFromContext(ctx: string): VisualProofMode | null {
+  if (
+    /مجموع\s*زوايا|180\s*(?:°|درج)|زوايا\s*(?:ال)?مثلث|تبادل\s*داخل|triangle.*(?:180|sum|angles?)|angles?\s*(?:of\s*)?a?\s*triangle/i.test(
+      ctx
+    )
+  ) {
+    return "triangle_angles_180";
+  }
+  if (/فيثاغورس|pythagor|وتر\s*المثلث\s*القائم|قائم\s*الزاوية.*(?:a\^?2|تربيع)/i.test(ctx)) {
+    return "pythagoras_squares";
+  }
+  if (/مساح[هة]\s*(?:ال)?دائر|πr|محيط\s*الدائر|circle\s*area/i.test(ctx)) {
+    return "circle_to_rect";
+  }
+  if (/\(a\s*\+\s*b\)\^?2|\(x\s*\+\s*\d+\)\^?2|مربع\s*مجموع|متطابق[هة]\s*تربيعي/i.test(ctx)) {
+    return "algebra_square";
+  }
+  if (/مساح[هة]\s*(?:ال)?مثلث|triangle\s*area/i.test(ctx)) {
+    return "triangle_area";
+  }
+  return null;
+}
+
 export function resolveVisualProofData(slide: MathSlide): VisualProofData {
+  const ctx = `${slide.title || ""} ${slide.kicker || ""} ${slide.mainExpression || ""} ${slide.secondaryExpression || ""} ${slide.narration || ""}`;
+  const inferred = inferVisualProofModeFromContext(ctx);
+  const isTriangleAngles180Ctx = inferred === "triangle_angles_180";
+
   const d = slide.visualData?.visualProof;
-  if (d && d.mode) return d;
-  const ctx = `${slide.title || ""} ${slide.mainExpression || ""} ${slide.narration || ""}`;
-  let mode: VisualProofMode = "pythagoras_squares";
-  if (/دائر|πr|محيط\s*الدائر|circle/i.test(ctx)) mode = "circle_to_rect";
-  else if (/\(a\s*\+\s*b\)\^?2|\(x\s*\+\s*\d+\)\^?2|مربع\s*مجموع/i.test(ctx)) mode = "algebra_square";
-  else if (/مثلث|مساحة\s*المثلث|triangle/i.test(ctx)) mode = "triangle_area";
+  if (d && d.mode) {
+    if (
+      isTriangleAngles180Ctx &&
+      (d.mode === "triangle_area" || d.mode === "pythagoras_squares")
+    ) {
+      return {
+        ...d,
+        mode: "triangle_angles_180",
+        aVal: d.aVal && d.aVal !== "a" ? d.aVal : "α",
+        bVal: d.bVal && d.bVal !== "b" ? d.bVal : "β",
+        cVal: d.cVal && d.cVal !== "c" ? d.cVal : "γ",
+        formulaMain: d.formulaMain || slide.mainExpression || "\\alpha + \\beta + \\gamma = 180^\\circ",
+        note: d.note || "بالتبادل الداخلي مع المستقيم الموازي تتكوّن زاوية مستقيمة (180°)",
+      };
+    }
+    return d;
+  }
+
+  const mode: VisualProofMode = inferred || "pythagoras_squares";
 
   return {
     mode,
-    aVal: "a",
-    bVal: "b",
-    cVal: "c",
+    aVal: mode === "triangle_angles_180" ? "α" : "a",
+    bVal: mode === "triangle_angles_180" ? "β" : "b",
+    cVal: mode === "triangle_angles_180" ? "γ" : "c",
     formulaMain:
       slide.mainExpression ||
-      (mode === "circle_to_rect"
-        ? "A = \\pi r \\times r = \\pi r^2"
-        : mode === "algebra_square"
-          ? "(a+b)^2 = a^2 + 2ab + b^2"
-          : mode === "triangle_area"
-            ? "A = \\frac{1}{2} b \\cdot h"
-            : "a^2 + b^2 = c^2"),
-    note: slide.secondaryExpression || slide.badgeText || "",
+      (mode === "triangle_angles_180"
+        ? "\\alpha + \\beta + \\gamma = 180^\\circ"
+        : mode === "circle_to_rect"
+          ? "A = \\pi r \\times r = \\pi r^2"
+          : mode === "algebra_square"
+            ? "(a+b)^2 = a^2 + 2ab + b^2"
+            : mode === "triangle_area"
+              ? "A = \\frac{1}{2} b \\cdot h"
+              : "a^2 + b^2 = c^2"),
+    note:
+      slide.secondaryExpression ||
+      slide.badgeText ||
+      (mode === "triangle_angles_180"
+        ? "بالتبادل الداخلي مع المستقيم الموازي تتكوّن زاوية مستقيمة (180°)"
+        : ""),
   };
 }
 
@@ -468,9 +547,160 @@ export function computeVisualProofFrame(
   const blocks: ProofBlockFrame[] = [];
   const wedges: ProofWedgeFrame[] = [];
   let trianglePoints: { x: number; y: number }[] | undefined;
+  let parallelLine: ComputedVisualProofFrame["parallelLine"];
+  let angleArcs: ProofAngleArcFrame[] | undefined;
+  let vertexLabels: { x: number; y: number; text: string }[] | undefined;
+  let semicircleHighlight: ComputedVisualProofFrame["semicircleHighlight"];
   let stageLabel = "الملاحظة الأولية";
 
-  if (mode === "pythagoras_squares") {
+  if (mode === "triangle_angles_180") {
+    const lineP = easeInOutCubic((progress - 0.16) / 0.24);
+    const slideP = easeInOutCubic((progress - 0.42) / 0.36);
+    const doneP = easeInOutCubic((progress - 0.78) / 0.16);
+
+    stageLabel =
+      progress < 0.2
+        ? "1. مثلث زواياه الداخلية α و β و γ"
+        : progress < 0.45
+          ? "2. رسم مستقيم موازٍ للقاعدة يمر بالرأس C"
+          : progress < 0.8
+            ? "3. انتقال α و β بالتبادل الداخلي (حرف Z)"
+            : "النتيجة: α + γ + β = زاوية مستقيمة (180°)";
+
+    const A = { x: box.cx - 210, y: box.cy + 125 };
+    const B = { x: box.cx + 220, y: box.cy + 125 };
+    const C = { x: box.cx - 25, y: box.cy - 92 };
+    trianglePoints = [A, B, C];
+
+    const angAC = Math.atan2(C.y - A.y, C.x - A.x); // negative
+    const alphaSpan = -angAC;
+    const angBA = -Math.PI;
+    const angBC = Math.atan2(C.y - B.y, C.x - B.x); // negative
+    const betaSpan = angBC - angBA;
+    const angCB = Math.atan2(B.y - C.y, B.x - C.x); // positive = betaSpan
+    const angCA = Math.atan2(A.y - C.y, A.x - C.x); // positive = Math.PI - alphaSpan
+
+    const lblA = data.aVal?.trim() && data.aVal !== "a" ? data.aVal.trim() : "α";
+    const lblB = data.bVal?.trim() && data.bVal !== "b" ? data.bVal.trim() : "β";
+    const lblC = data.cVal?.trim() && data.cVal !== "c" ? data.cVal.trim() : "γ";
+
+    const rArc = 58;
+    const rTop = 64;
+
+    if (lineP > 0.02) {
+      parallelLine = {
+        x1: lerp(C.x, box.cx - 285, lineP),
+        y1: C.y,
+        x2: lerp(C.x, box.cx + 285, lineP),
+        y2: C.y,
+        label: lineP > 0.65 ? "مستقيم موازٍ للقاعدة ∥" : undefined,
+        opacity: lineP,
+      };
+    }
+
+    const midA0 = angAC * 0.5;
+    const midB0 = (angBA + angBC) * 0.5;
+    const midC = (angCB + angCA) * 0.5;
+
+    const arcs: ProofAngleArcFrame[] = [
+      {
+        cx: A.x,
+        cy: A.y,
+        r: rArc,
+        startAngleRad: angAC,
+        endAngleRad: 0,
+        color: "accent",
+        fillOpacity: lerp(0.4, 0.16, slideP),
+        strokeOpacity: lerp(1, 0.45, slideP),
+        label: lblA,
+        labelX: A.x + Math.cos(midA0) * (rArc + 24),
+        labelY: A.y + Math.sin(midA0) * (rArc + 24),
+      },
+      {
+        cx: B.x,
+        cy: B.y,
+        r: rArc,
+        startAngleRad: angBA,
+        endAngleRad: angBC,
+        color: "secondary",
+        fillOpacity: lerp(0.4, 0.16, slideP),
+        strokeOpacity: lerp(1, 0.45, slideP),
+        label: lblB,
+        labelX: B.x + Math.cos(midB0) * (rArc + 24),
+        labelY: B.y + Math.sin(midB0) * (rArc + 24),
+      },
+      {
+        cx: C.x,
+        cy: C.y,
+        r: rTop,
+        startAngleRad: angCB,
+        endAngleRad: angCA,
+        color: "ink",
+        customColor: "#10B981",
+        fillOpacity: 0.46,
+        strokeOpacity: 1,
+        label: lblC,
+        labelX: C.x + Math.cos(midC) * (rTop + 26),
+        labelY: C.y + Math.sin(midC) * (rTop + 26),
+      },
+    ];
+
+    if (slideP > 0.02) {
+      // Alternate interior angle alpha rotates by +180deg along AC to left pocket [angCA, Math.PI]
+      const curMidA = lerp(midA0, midA0 + Math.PI, slideP);
+      const curCxA = lerp(A.x, C.x, slideP);
+      const curCyA = lerp(A.y, C.y, slideP);
+      const curRA = lerp(rArc, rTop, slideP);
+      arcs.push({
+        cx: curCxA,
+        cy: curCyA,
+        r: curRA,
+        startAngleRad: curMidA - alphaSpan * 0.5,
+        endAngleRad: curMidA + alphaSpan * 0.5,
+        color: "accent",
+        fillOpacity: 0.56 * Math.min(1, slideP * 2.5),
+        strokeOpacity: 1,
+        label: slideP > 0.25 ? lblA : undefined,
+        labelX: curCxA + Math.cos(curMidA) * (curRA + 26),
+        labelY: curCyA + Math.sin(curMidA) * (curRA + 26),
+      });
+
+      // Alternate interior angle beta rotates by +180deg along BC to right pocket [0, angCB]
+      const curMidB = lerp(midB0, midB0 + Math.PI, slideP);
+      const curCxB = lerp(B.x, C.x, slideP);
+      const curCyB = lerp(B.y, C.y, slideP);
+      const curRB = lerp(rArc, rTop, slideP);
+      arcs.push({
+        cx: curCxB,
+        cy: curCyB,
+        r: curRB,
+        startAngleRad: curMidB - betaSpan * 0.5,
+        endAngleRad: curMidB + betaSpan * 0.5,
+        color: "secondary",
+        fillOpacity: 0.56 * Math.min(1, slideP * 2.5),
+        strokeOpacity: 1,
+        label: slideP > 0.25 ? lblB : undefined,
+        labelX: curCxB + Math.cos(curMidB) * (curRB + 26),
+        labelY: curCyB + Math.sin(curMidB) * (curRB + 26),
+      });
+    }
+
+    angleArcs = arcs;
+    vertexLabels = [
+      { x: A.x - 24, y: A.y + 24, text: "A" },
+      { x: B.x + 24, y: B.y + 24, text: "B" },
+      { x: C.x, y: C.y - 28, text: "C" },
+    ];
+    if (doneP > 0.04) {
+      semicircleHighlight = {
+        cx: C.x,
+        cy: C.y,
+        r: rTop + 14,
+        opacity: doneP,
+        label: `${lblA} + ${lblC} + ${lblB} = 180°`,
+      };
+    }
+  } else if (mode === "pythagoras_squares") {
     stageLabel = morphP < 0.25 ? "المربعات على الأضلاع" : morphP < 0.8 ? "انتقال المساحة..." : "a² + b² = c² بالتمام!";
     const a = 120;
     const b = 156;
@@ -618,6 +848,10 @@ export function computeVisualProofFrame(
     blocks,
     wedges,
     trianglePoints,
+    parallelLine,
+    angleArcs,
+    vertexLabels,
+    semicircleHighlight,
     formulaMain: data.formulaMain || slide.mainExpression || "",
     note: data.note || slide.secondaryExpression || "",
     stageLabel,

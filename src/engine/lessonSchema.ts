@@ -1,7 +1,9 @@
 import {
   calibrateAnimatedDiagramBounds,
   detectAnimatedDiagramContextMismatch,
+  synthesizeFallbackGeometryDiagram,
 } from "./animatedDiagram.ts";
+import { inferVisualProofModeFromContext } from "./visual3dAndProofs.ts";
 import {
   ALLOWED_CARD_TONES,
   ALLOWED_HOOK_STYLES,
@@ -134,7 +136,17 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - أسلوب العصي البصري (الضرب بالعصي اليابانية بالخطوط المتقاطعة، أو تعليم الجمع/الطرح/الضرب للأطفال بالعصي): استخدم تخطيط "sticks_math" مع تعبئة visualData.sticksMath ({ mode: "japanese_multiply" | "counting_ops", op, operandA, operandB }).
    - القسمة الطويلة (خوارزمية الكرسي): استخدم تخطيط "long_division" الفعلي مع visualData.longDivision ({ dividend, divisor }) لحل المسألة رقم برقم على الكرسي. وإذا شرحت القاعدة النظرية (اقسم ← اضرب ← اطرح ← أنزل)، استخدم تخطيط "steps_list" ولا تستخدم أبداً "animated_diagram".
    - الحل المباشر بالكتابة وتطبيق الخواص (متراجحات، تناسب، معادلات، جذور، اختصارات): استخدم "live_solve" (السؤال ثابت بالأعلى وتحته 3 إلى 6 خطوات متتابعة مع propertyLabel يشرح السبب) أو "equation_morph" (3 إلى 5 مراحل متتالية). وفي المتراجحات أتبِع الحل بـ "number_line" لعرض منطقة الحل المفتوحة أو المغلقة.
-   - الدوال والهندسة والمنحنيات والتكامل والمثلثات: استخدم "animated_diagram" حصراً للدوال والمعادلات البيانية (y = f(x)) والمماس والتكامل والمتجهات، أو "geometry_angles" (زوايا المثلث 180°، المستقيمات المتوازية والقاطع، الدائرة ونصف القطر/المحيط) أو "right_triangle" أو "area_model" أو "fraction_circle" أو "number_line" أو "balance_scale" حسب الموضوع بدقة.
+   - الدوال والمنحنيات والتكامل والأشكال الهندسية المستوية (2D):
+     * استخدم "animated_diagram" لكلا الحالتين بذكاء:
+       (أ) الدوال والمنحنيات والمماس والتكامل والمتجهات (y = f(x)): ضع functions مع showAxes: true و showGrid: true.
+       (ب) جميع الأشكال الهندسية ثنائية الأبعاد ومساحاتها ومحيطاتها (مربع، مستطيل، معيّن، شبه منحرف، متوازي أضلاع، مضلعات، دوائر، أوتار): ضع showAxes: false و showGrid: false واترك functions فارغاً []، وارسم الشكل بأبعاد حقيقية ومتمركزة حول (0,0) داخل elements:
+           - للمربع والمستطيل: عنصر rect (x: 0, y: 0, width, height — واجعل width === height للمربع بدقة!) + علامة right_angle للزوايا القائمة + خطوط line موازية للأضلاع خارج الشكل لتسمية الأبعاد (label مختصر مثل "6 سم" أو "a") + label اختياري للمساحة أو المفهوم.
+           - للمعين وشبه المنحرف ومتوازي الأضلاع والمضلعات: عنصر polygon بنقاط متناظرة حول (0,0) + خطوط line/right_angle للارتفاع والقاعدتين وتسميات الأبعاد.
+     * واستخدم التخطيطات الهندسية المتخصصة فقط في حالاتها الدقيقة:
+       - "geometry_angles": حصراً لـ (triangle_angles للمثلثات، parallel_transversal للمستقيمات المتوازية والقاطع، circle_metrics لمحيط ومساحة الدائرة) — يُمنع استخدامه للمربعات والمستطيلات والأشكال الرباعية!
+       - "right_triangle": حصراً للمثلث القائم وفيثاغورس والنسب المثلثية (sin/cos/tan).
+       - "area_model": يدعم 1×1 (مربع/مستطيل مفرد بكتابة topLabelA و sideLabelA فقط) و 1×2 و 2×1 و 2×2 (للتوزيع والضرب المساحي).
+       - "fraction_circle" للكسور، "number_line" لخط الأعداد والمتراجحات، "balance_scale" لتوازن المعادلات، و"visual_3d_solid" للمجسمات 3D.
    - المجموعات والتقاطع والاحتمالات والمنطق: استخدم "venn_sets" مع visualData.vennSets لعرض دائرتي فن والتقاطع والاتحاد.
    - المتتاليات العددية والأنماط والذكاء الرياضي: استخدم "sequence_pattern" مع visualData.sequencePattern لعرض حدود المتتالية وأقواس القاعدة بين الحدود.
    - تحليل الفرق بين مربعين وتفكيك الحدود (مثل 9x² − 25 أو 102² − 98²): استخدم "term_breakdown" مع visualData.termBreakdown لعرض اللوحة الداكنة بالأعلى، وتحديد الحدين بدائرة على الإشارة، وأسهم التفرع للأسفل مع تفكيك الجذور والقوسين النهائيين.
@@ -159,17 +171,17 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - "term_breakdown": visualData.termBreakdown: { leftTerm, operator, rightTerm, leftRootLabel, rightRootLabel, leftSubNote, rightSubNote, factoredExpr, finalValue, mnemonicNote }.
    - "quadratic_cross": visualData.quadraticCross: { mode: "scissors" | "slide_divide", expression, topLeft, bottomLeft, topRight, bottomRight, middleCheck, factoredExpr, mnemonicSteps }.
    - "fraction_circle": visualData.numerator و visualData.denominator (1..24).
-   - "area_model": جميع الحقول الثمانية (topLabelA, topLabelB, sideLabelA, sideLabelB, topLeft, topRight, bottomLeft, bottomRight).
+   - "area_model": يدعم نموذج 1×1 أو 1×2 أو 2×1 أو 2×2 — topLabelA و sideLabelA إلزاميان، بينما topLabelB و sideLabelB اختياريان (اتركهما فارغين "" عند عدم تقسيم البُعد)، ثم عبّئ الخانات المقابلة (topLeft، واختيارياً topRight، bottomLeft، bottomRight).
    - "right_triangle": sideA, sideB, sideC قيماً مختصرة مطابقة للمثلث في السؤال بدون كتابة أسماء عربية للأضلاع.
    - "find_mistake": 3 خطوات في steps + mistakeLineIndex (0-2) + correctionText.
    - "split_compare": traditionalLabel, traditionalLines (2-3 أسطر), shortcutLabel, shortcutLine.
    - "challenge_outro": تحدٍ تطبيقي مباشر مرتبط بنفس مهارة السؤال مع عداد 3-2-1 (والإجابة المختصرة في visualData.challengeAnswer).
    - "visual_3d_solid": مجسمات ثلاثية الأبعاد دوّارة (cone | cylinder | sphere | cube_prism | pyramid | vectors_3d) مع الحجوم والمساحات والمقطع العرضي في visualData.visual3dSolid.
-   - "visual_proof": برهان بصري متحرك بدون كلام (pythagoras_squares | circle_to_rect | algebra_square | triangle_area) في visualData.visualProof.
+   - "visual_proof": مخصّص حصراً لـ 5 براهين فقط لا غير: (triangle_angles_180 لإثبات زوايا المثلث 180° | pythagoras_squares لنظرية فيثاغورس a²+b²=c² | circle_to_rect لمساحة الدائرة | algebra_square لمتطابقة (a+b)² | triangle_area لمساحة المثلث فقط) في visualData.visualProof — ويُمنع استخدامه لشرح المربع أو المستطيل أو المساحة البسيطة!
    - "stats_chart": رسوم بيانية وإحصاء وشجرة احتمالات ومصفوفات (bar_chart | pie_chart | probability_tree | matrix_ops) في visualData.statsChart.
    - "viral_puzzle": ألغاز السوشيال ميديا المثيرة للنقاش (emoji_algebra | pemdas_trap | matchstick_riddle) مع الفخ الشائع trapAnswer والحل الصحيح correctAnswer في visualData.viralPuzzle.
    - "pause_challenge": شريحة تجميد تفاعلية «⏸️ أوقف الفيديو الآن واحسبها!» مع عداد ومقترح قاعدة الحل في visualData.pauseChallenge.
-   - تغطي جميع فروع الرياضيات بدقة: الحساب الذهني، الجبر والمعادلات والمتراجحات والأنظمة والمصفوفات، التفاضل والتكامل والنهايات، الهندسة والزوايا والمثلثات، الاحتمالات والمجموعات، والمتتاليات.
+   - تغطي جميع فروع الرياضيات بدقة: الحساب الذهني، الجبر والمعادلات والمتراجحات والأنظمة والمصفوفات، التفاضل والتكامل والنهايات، الهندسة بجميع أشكالها (المربع، المستطيل، المعين، شبه المنحرف، المثلث، الدائرة، المضلعات، المجسمات)، الاحتمالات والمجموعات، والمتتاليات.
    - إذا طُلب وضع التنويع الذكي (smart_unique) اقترح في حقل visualDirection إخراجاً بصرياً فريداً ومبتكراً يميّز هذا الفيديو عن غيره (الألوان، الخلفية، الخط العربي، إطار البطاقات، الانتقال، التمييز، وشريط التقدم).
 6. لا تضع داخل visualData إلا الحقول الخاصة بتخطيط الشريحة المختار فقط.
 7. أعد استجابة JSON صالحة فقط بدون أي نص خارجي بهذه البنية:
@@ -636,7 +648,7 @@ export const slideItemSchema = {
           type: "OBJECT",
           description: "Required when layout is visual_proof",
           properties: {
-            mode: { type: "STRING", description: "One of: pythagoras_squares, circle_to_rect, algebra_square, triangle_area" },
+            mode: { type: "STRING", description: "One of: triangle_angles_180, pythagoras_squares, circle_to_rect, algebra_square, triangle_area" },
             aVal: { type: "STRING" },
             bVal: { type: "STRING" },
             cVal: { type: "STRING" },
@@ -1187,7 +1199,7 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
     const topB = String(rawVisual.topLabelB || "").trim();
     const sideA = String(rawVisual.sideLabelA || "").trim() || topA;
     const sideB = String(rawVisual.sideLabelB || "").trim();
-    if (!topA || !topB || !sideA || !sideB) {
+    if (!topA || !sideA) {
       layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
       cleanVisual = undefined;
     } else {
@@ -1205,9 +1217,12 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         sideLabelA: sideA,
         sideLabelB: sideB,
         topLeft: mulOrFallback(topA, sideA, rawVisual.topLeft, `${sideA}×${topA}`),
-        topRight: mulOrFallback(topB, sideA, rawVisual.topRight, `${sideA}×${topB}`),
-        bottomLeft: mulOrFallback(topA, sideB, rawVisual.bottomLeft, `${sideB}×${topA}`),
-        bottomRight: mulOrFallback(topB, sideB, rawVisual.bottomRight, `${sideB}×${topB}`),
+        topRight: topB ? mulOrFallback(topB, sideA, rawVisual.topRight, `${sideA}×${topB}`) : "",
+        bottomLeft: sideB ? mulOrFallback(topA, sideB, rawVisual.bottomLeft, `${sideB}×${topA}`) : "",
+        bottomRight:
+          topB && sideB
+            ? mulOrFallback(topB, sideB, rawVisual.bottomRight, `${sideB}×${topB}`)
+            : "",
       };
     }
   } else if (layout === "number_line") {
@@ -1307,37 +1322,47 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
       rawVisual.animatedDiagram && typeof rawVisual.animatedDiagram === "object"
         ? (rawVisual.animatedDiagram as Record<string, unknown>)
         : {};
-    const xMin = clampNumber(rawDiag.xMin, -100, 100, -5);
-    let xMax = clampNumber(rawDiag.xMax, -100, 100, xMin + 10);
-    if (xMax - xMin < 0.5 || xMax - xMin > 200) xMax = xMin + 10;
-
-    const yMin = clampNumber(rawDiag.yMin, -100, 100, -4);
-    let yMax = clampNumber(rawDiag.yMax, -100, 100, yMin + 8);
-    if (yMax - yMin < 0.5 || yMax - yMin > 200) yMax = yMin + 8;
-
-    const rawFns = Array.isArray(rawDiag.functions)
-      ? rawDiag.functions
-          .filter(
-            (f): f is Record<string, unknown> =>
-              Boolean(f && typeof f === "object" && String((f as Record<string, unknown>).expr || "").trim())
-          )
-          .map((f): Record<string, unknown> => ({
-            ...f,
-            ...(f.trackFromX !== undefined ? { trackFromX: clampNumber(f.trackFromX, xMin, xMax, xMin + 1) } : {}),
-            ...(f.trackToX !== undefined ? { trackToX: clampNumber(f.trackToX, xMin, xMax, xMax - 1) } : {}),
-            ...(f.areaFromX !== undefined ? { areaFromX: clampNumber(f.areaFromX, xMin, xMax, 0) } : {}),
-            ...(f.areaToX !== undefined ? { areaToX: clampNumber(f.areaToX, xMin, xMax, xMax - 1) } : {}),
-          }))
+    const rawFnsPre = Array.isArray(rawDiag.functions)
+      ? rawDiag.functions.filter(
+          (f): f is Record<string, unknown> =>
+            Boolean(f && typeof f === "object" && String((f as Record<string, unknown>).expr || "").trim())
+        )
       : [];
+    const boundLim = rawFnsPre.length === 0 ? 500 : 100;
+    const maxSpanLim = rawFnsPre.length === 0 ? 1000 : 200;
+    const xMin = clampNumber(rawDiag.xMin, -boundLim, boundLim, -5);
+    let xMax = clampNumber(rawDiag.xMax, -boundLim, boundLim, xMin + 10);
+    if (xMax - xMin < 0.5 || xMax - xMin > maxSpanLim) xMax = xMin + 10;
+
+    const yMin = clampNumber(rawDiag.yMin, -boundLim, boundLim, -4);
+    let yMax = clampNumber(rawDiag.yMax, -boundLim, boundLim, yMin + 8);
+    if (yMax - yMin < 0.5 || yMax - yMin > maxSpanLim) yMax = yMin + 8;
+
+    const rawFns = rawFnsPre.map((f): Record<string, unknown> => ({
+      ...f,
+      ...(f.trackFromX !== undefined ? { trackFromX: clampNumber(f.trackFromX, xMin, xMax, xMin + 1) } : {}),
+      ...(f.trackToX !== undefined ? { trackToX: clampNumber(f.trackToX, xMin, xMax, xMax - 1) } : {}),
+      ...(f.areaFromX !== undefined ? { areaFromX: clampNumber(f.areaFromX, xMin, xMax, 0) } : {}),
+      ...(f.areaToX !== undefined ? { areaToX: clampNumber(f.areaToX, xMin, xMax, xMax - 1) } : {}),
+    }));
     const rawEls = Array.isArray(rawDiag.elements)
       ? rawDiag.elements.filter(
           (el): el is Record<string, unknown> => Boolean(el && typeof el === "object" && el.kind)
         )
       : [];
 
+    const isPureGeom = rawFns.length === 0 && rawEls.length > 0;
+    const defaultAxes = isPureGeom ? rawDiag.showAxes === true : rawDiag.showAxes !== false;
+    const defaultGrid = isPureGeom ? rawDiag.showGrid === true : rawDiag.showGrid !== false;
+
     const slideContextText = `${String(s.title || "")} ${String(s.kicker || "")} ${mainExpr} ${secExpr} ${String(s.narration || "")}`;
+    const isTriangleAnglesProof =
+      /مجموع\s*زوايا|180\s*(?:°|درج)|زوايا\s*(?:ال)?مثلث|تبادل\s*داخل/i.test(slideContextText);
     const isTrigContext =
-      /sin|cos|tan|جيب|ظل|مثلث|مقابل|مجاور|وتر|فيثاغورس|زاوية|θ/i.test(slideContextText);
+      !isTriangleAnglesProof &&
+      /\bsin\b|\bcos\b|\btan\b|جيب|جتا|ظا|ظل|مقابل|مجاور|وتر|قائم|فيثاغورس|دائر[هة]\s*الوحدة|θ/i.test(
+        slideContextText
+      );
     const isQuadraticOrCalculusContext =
       /x\^2|x²|تربيع|مكافئ|بارابولا|مشتق|تكامل|مساحة تحت|منحنى تربيعي/i.test(slideContextText);
     const onlyGenericX2Curve =
@@ -1346,14 +1371,14 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
       String(rawFns[0].expr || "").replace(/\s+/g, "").toLowerCase() === "x^2";
 
     const candidateDiag = {
-      showGrid: rawDiag.showGrid !== false,
-      showAxes: rawDiag.showAxes !== false,
+      showGrid: defaultGrid,
+      showAxes: defaultAxes,
       xMin,
       xMax,
       yMin,
       yMax,
       functions: rawFns.slice(0, 4).map((f) => ({ expr: String(f.expr || "") })),
-      elements: rawEls.slice(0, 10) as unknown as {
+      elements: rawEls.slice(0, 12) as unknown as {
         kind: "point" | "line" | "arrow" | "circle" | "arc" | "rect" | "polygon" | "right_angle";
         x: number;
         y: number;
@@ -1417,6 +1442,18 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
           ];
         }
         cleanVisual = undefined;
+      } else if (mismatch.recovery === "triangle_angles_180") {
+        layout = "visual_proof";
+        cleanVisual = {
+          visualProof: {
+            mode: "triangle_angles_180",
+            aVal: "α",
+            bVal: "β",
+            cVal: "γ",
+            formulaMain: mainExpr || "\\alpha + \\beta + \\gamma = 180^\\circ",
+            note: secExpr || "بالتبادل الداخلي مع المستقيم الموازي تتكوّن زاوية مستقيمة (180°)",
+          },
+        };
       } else if (mismatch.recovery === "steps_list") {
         layout = "steps_list";
         cleanVisual = undefined;
@@ -1525,8 +1562,18 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         },
       };
     } else if (!hasContent) {
-      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
-      cleanVisual = undefined;
+      const synthesized = synthesizeFallbackGeometryDiagram({
+        title: String(s.title || ""),
+        mainExpression: mainExpr,
+        secondaryExpression: secExpr,
+        narration: String(s.narration || ""),
+      });
+      if (synthesized) {
+        cleanVisual = { animatedDiagram: synthesized };
+      } else {
+        layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+        cleanVisual = undefined;
+      }
     } else {
       const rawParams = Array.isArray(rawDiag.parameters)
         ? rawDiag.parameters
@@ -1544,21 +1591,27 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
             }))
         : [];
       const calibratedDiag = calibrateAnimatedDiagramBounds({
-        showGrid: rawDiag.showGrid !== false,
-        showAxes: rawDiag.showAxes !== false,
+        showGrid: defaultGrid,
+        showAxes: defaultAxes,
         xMin,
         xMax,
         yMin,
         yMax,
         ...(rawParams.length > 0 ? { parameters: rawParams } : {}),
         functions: rawFns.slice(0, 4) as unknown as AnimatedDiagramData["functions"],
-        elements: rawEls.slice(0, 10) as unknown as AnimatedDiagramData["elements"],
+        elements: rawEls.slice(0, 12) as unknown as AnimatedDiagramData["elements"],
       });
       cleanVisual = {
         animatedDiagram: calibratedDiag,
       };
     }
   } else if (layout === "geometry_angles") {
+    const gaCtx = `${String(s.title || "")} ${mainExpr} ${String(s.narration || "")}`;
+    const isQuadOrPolygon =
+      /(?:ال)?مربع(?!\s*كامل|\s*مجموع)|(?:ال)?مستطيل|(?:ال)?معيّ?ن|شبه\s*(?:ال)?منحرف|متوازي\s*(?:ال)?أضلاع|مضلع|square|rectangle|rhombus|trapezoid|parallelogram|polygon/i.test(
+        gaCtx
+      ) && !/مثلث|توازي\s*وقاطع|دائر[هة]/i.test(gaCtx);
+
     const rawGa =
       rawVisual.geometryAngles && typeof rawVisual.geometryAngles === "object"
         ? (rawVisual.geometryAngles as Record<string, unknown>)
@@ -1571,20 +1624,49 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
     const angleA = String(rawGa.angleA || "").trim();
     const angleB = String(rawGa.angleB || "").trim();
     const angleC = String(rawGa.angleC || "").trim();
+    const labelA = String(rawGa.labelA || "").trim();
+    const labelB = String(rawGa.labelB || "").trim();
+    const labelC = String(rawGa.labelC || "").trim();
     const radiusLabel = String(rawGa.radiusLabel || "").trim();
-    if (!angleA && !angleB && !angleC && !radiusLabel) {
-      layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
-      cleanVisual = undefined;
+
+    if (isQuadOrPolygon) {
+      const synth = synthesizeFallbackGeometryDiagram({
+        title: String(s.title || ""),
+        mainExpression: mainExpr,
+        secondaryExpression: secExpr,
+        narration: String(s.narration || ""),
+      });
+      if (synth) {
+        layout = "animated_diagram";
+        cleanVisual = { animatedDiagram: synth };
+      } else {
+        layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+        cleanVisual = undefined;
+      }
+    } else if (!angleA && !angleB && !angleC && !labelA && !labelB && !labelC && !radiusLabel) {
+      const synth = synthesizeFallbackGeometryDiagram({
+        title: String(s.title || ""),
+        mainExpression: mainExpr,
+        secondaryExpression: secExpr,
+        narration: String(s.narration || ""),
+      });
+      if (synth) {
+        layout = "animated_diagram";
+        cleanVisual = { animatedDiagram: synth };
+      } else {
+        layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+        cleanVisual = undefined;
+      }
     } else {
       cleanVisual = {
         geometryAngles: {
           mode,
-          angleA: angleA || (mode === "circle_metrics" ? "360°" : "60°"),
-          angleB: angleB || (mode === "parallel_transversal" ? "120°" : ""),
+          angleA: angleA || (mode === "circle_metrics" ? "360°" : labelA ? "" : "60°"),
+          angleB: angleB || (mode === "parallel_transversal" ? "65°" : ""),
           angleC,
-          labelA: String(rawGa.labelA || (mode === "circle_metrics" ? "المحيط" : "α")).trim(),
-          labelB: String(rawGa.labelB || (mode === "circle_metrics" ? "المساحة" : "β")).trim(),
-          labelC: String(rawGa.labelC || "γ").trim(),
+          labelA: labelA || (mode === "circle_metrics" ? "المحيط" : "α"),
+          labelB: labelB || (mode === "circle_metrics" ? "المساحة" : "β"),
+          labelC: labelC || "γ",
           radiusLabel: radiusLabel || "r",
           highlightIndex: clampNumber(rawGa.highlightIndex, 0, 2, 2),
           ruleNote: String(rawGa.ruleNote || "").trim(),
@@ -1748,20 +1830,64 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
       rawVisual.visualProof && typeof rawVisual.visualProof === "object"
         ? (rawVisual.visualProof as Record<string, unknown>)
         : {};
-    const modeRaw = String(rawVp.mode || "pythagoras_squares");
-    const mode = ["pythagoras_squares", "circle_to_rect", "algebra_square", "triangle_area"].includes(modeRaw)
-      ? modeRaw
-      : "pythagoras_squares";
-    cleanVisual = {
-      visualProof: {
-        mode,
-        aVal: String(rawVp.aVal || "a").trim(),
-        bVal: String(rawVp.bVal || "b").trim(),
-        cVal: String(rawVp.cVal || "c").trim(),
-        formulaMain: String(rawVp.formulaMain || mainExpr || "").trim(),
-        note: String(rawVp.note || secExpr || s.badgeText || "").trim(),
-      },
-    };
+    const vpContext = `${String(s.title || "")} ${String(s.kicker || "")} ${mainExpr} ${secExpr} ${String(s.narration || "")}`;
+    const inferredProof = inferVisualProofModeFromContext(vpContext);
+    const isNonProof2DShape =
+      /(?:ال)?مربع(?!\s*كامل|\s*مجموع)|(?:ال)?مستطيل|(?:ال)?معيّ?ن|شبه\s*(?:ال)?منحرف|متوازي\s*(?:ال)?أضلاع|square|rectangle|rhombus|trapezoid|parallelogram/i.test(
+        vpContext
+      ) && !inferredProof;
+
+    if (isNonProof2DShape) {
+      const synth = synthesizeFallbackGeometryDiagram({
+        title: String(s.title || ""),
+        mainExpression: mainExpr,
+        secondaryExpression: secExpr,
+        narration: String(s.narration || ""),
+      });
+      if (synth) {
+        layout = "animated_diagram";
+        cleanVisual = { animatedDiagram: synth };
+      } else {
+        layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+        cleanVisual = undefined;
+      }
+    } else {
+      const fallbackMode = inferredProof || "pythagoras_squares";
+      const modeRaw = String(rawVp.mode || fallbackMode);
+      let mode = [
+        "triangle_angles_180",
+        "pythagoras_squares",
+        "circle_to_rect",
+        "algebra_square",
+        "triangle_area",
+      ].includes(modeRaw)
+        ? modeRaw
+        : fallbackMode;
+      if (inferredProof === "triangle_angles_180" && (mode === "triangle_area" || mode === "pythagoras_squares")) {
+        mode = "triangle_angles_180";
+      }
+      cleanVisual = {
+        visualProof: {
+          mode,
+          aVal: String(rawVp.aVal || (mode === "triangle_angles_180" ? "α" : "a")).trim(),
+          bVal: String(rawVp.bVal || (mode === "triangle_angles_180" ? "β" : "b")).trim(),
+          cVal: String(rawVp.cVal || (mode === "triangle_angles_180" ? "γ" : "c")).trim(),
+          formulaMain: String(
+            rawVp.formulaMain ||
+              mainExpr ||
+              (mode === "triangle_angles_180" ? "\\alpha + \\beta + \\gamma = 180^\\circ" : "")
+          ).trim(),
+          note: String(
+            rawVp.note ||
+              secExpr ||
+              s.badgeText ||
+              (mode === "triangle_angles_180"
+                ? "بالتبادل الداخلي مع المستقيم الموازي تتكوّن زاوية مستقيمة (180°)"
+                : "")
+          ).trim(),
+        },
+      };
+    }
   } else if (layout === "stats_chart") {
     const rawSc =
       rawVisual.statsChart && typeof rawVisual.statsChart === "object"
@@ -2214,8 +2340,11 @@ export function buildLessonPrompt(params: {
 - أتبعها بتفسير بصري ذكي ("area_model" أو "sticks_math" أو "live_solve") يوضح السبب العلمي لنجاح الطريقة الذكية، ثم "radial_answer".`,
 
     visual_proof: `🔴 الهيكلة الإلزامية — [إثبات هندسي وبصري (visual_proof)]:
-- ابدأ بتوضيح نص القاعدة والمطلوب إثباته للمبتدئ قبل الرسم!
-- ثم اجعل الرسوم المتحركة والهندسية أساس الفهم: استخدم "animated_diagram" و "right_triangle" و "area_model" و "fraction_circle" و "balance_scale" و "number_line" و "sticks_math" لإثبات القاعدة بالعين مع شرح كل خطوة منطقياً.`,
+- ابدأ بتوضيح نص القاعدة والمطلوب إثباته للمبتدئ قبل الرسم (مثلاً: الزاوية المستقيمة = 180° والتبادل الداخلي حرف Z باستخدام geometry_angles: parallel_transversal)!
+- للبرهان البصري المتحرك استخدم "visual_proof" بالوضع الصحيح تماماً:
+  * لإثبات مجموع زوايا المثلث 180°: اختر حصراً visual_proof -> mode: "triangle_angles_180" (يرسم المستقيم الموازي ويحرّك α و β لتكوين 180°)، ثم "live_solve" للبرهان الجبري، ثم "geometry_angles" (mode: "triangle_angles") لمثال عددي! ويُمنع استخدام triangle_area أو دائرة sin/cos في إثبات زوايا المثلث!
+  * لفيثاغورس: visual_proof (pythagoras_squares) أو right_triangle.
+  * لمساحة الدائرة: visual_proof (circle_to_rect)، ولمساحة المثلث: visual_proof (triangle_area).`,
 
     challenge: `🔴 الهيكلة الإلزامية — [ألغاز وتحدي 3 ثوانٍ (challenge)]:
 - "hero_hook" (spotlight_question)، ثم تلميح ذكي للقاعدة الحاكمة (كي لا يضيع المشاهد)، ثم جولات تحدي متدرجة باستخدام "challenge_outro" (مع challengeAnswer) أو "equation_morph" مع stepQuizMode: true، وكشف واضح للحل مع التعليل!`,
@@ -2258,15 +2387,15 @@ export function buildLessonPrompt(params: {
 
   const selectedBlueprint = formatBlueprints[formatStyle] || formatBlueprints.live_solve;
   const gradeGuidance = gradeGuidanceMap[gradeLevel] || gradeGuidanceMap.general;
-  const topicHasGraphingSubject =
-    /دال[هة]|دوال|منحن[ىي]|رسم\s*بيان|تمثيل\s*بيان|مماس|تكامل|مشتق|اشتقاق|تفاضل|قواعد\s*الاشتقاق|نهاي[هة]|ميل|متجه|إحداث|لوغاريتم|أسي[هة]|مثلثي[هة]|sin|cos|tan|sec|csc|cot|ln|log|exp|lim|f\(x\)|y\s*=|تربيع/i.test(
+  const topicHasGraphingOrGeomSubject =
+    /دال[هة]|دوال|منحن[ىي]|رسم\s*بيان|تمثيل\s*بيان|مماس|تكامل|مشتق|اشتقاق|تفاضل|قواعد\s*الاشتقاق|نهاي[هة]|ميل|متجه|إحداث|لوغاريتم|أسي[هة]|مثلثي[هة]|هندس[هة]|مساح[هة]|محيط|مربع|مستطيل|معيّ?ن|شبه\s*(?:ال)?منحرف|متوازي\s*(?:ال)?أضلاع|مضلع|دائر[هة]|مثلث|زوايا|مجسم|حجم|sin|cos|tan|sec|csc|cot|ln|log|exp|lim|f\(x\)|y\s*=|تربيع/i.test(
       topic
     );
 
   const visualRule = includeVisualDiagrams
-    ? topicHasGraphingSubject
-      ? "استخدم الرسوم والأدوات التفاعلية المناسبة للمسألة (animated_diagram, geometry_angles, right_triangle, area_model, fraction_circle, number_line, balance_scale, sticks_math, vertical_arithmetic, long_division) كلما ساعدت على الفهم البصري."
-      : "استخدم التخطيط المناسب لطبيعة الدرس فقط (مثل long_division للقسمة، vertical_arithmetic للحساب العمودي، sticks_math للعصي، steps_list لتلخيص القواعد، fraction_circle للكسور، area_model للنموذج المساحي، number_line لخط الأعداد) — ويُمنع تماماً استخدام animated_diagram (المحاور الإحداثية y=x+1) في شرائح القسمة أو الحساب أو الخطوات!"
+    ? topicHasGraphingOrGeomSubject
+      ? "استخدم الرسوم والأدوات التفاعلية المناسبة للمسألة: (animated_diagram للدوال بالمحاور showAxes:true أو للأشكال الهندسية 2D كالمربع والمستطيل والمعين وشبه المنحرف ومتوازي الأضلاع والدائرة مع showAxes:false, showGrid:false؛ geometry_angles للزوايا؛ right_triangle للمثلث القائم؛ area_model للتوزيع المساحي 1×1 و1×2 و2×2؛ visual_3d_solid للمجسمات) كلما ساعدت على الفهم البصري."
+      : "استخدم التخطيط المناسب لطبيعة الدرس فقط (مثل long_division للقسمة، vertical_arithmetic للحساب العمودي، sticks_math للعصي، steps_list لتلخيص القواعد، fraction_circle للكسور، area_model للنموذج المساحي، number_line لخط الأعداد، animated_diagram مع showAxes:false لأي رسم هندسي توضيحي) — ويُمنع وضع منحنى y=x+1 عشوائي في شرائح القسمة أو الحساب!"
     : "لا تستخدم تخطيطات الرسوم الهندسية؛ اكتفِ بالتخطيطات النصية والمعادلات والحساب العمودي (hero_hook, live_solve, equation_morph, vertical_arithmetic, long_division, step_equation, steps_list, radial_answer).";
   const outroRule = includeChallengeOutro
     ? "اختم الفيديو بشريحة challenge_outro تحتوي تحدياً للمشاهدين."
@@ -2351,10 +2480,20 @@ export function buildLessonPrompt(params: {
   }
   if (
     resolvedDomain === "auto" &&
+    /(?:ال)?مربع(?!\s*كامل|\s*مجموع)|(?:ال)?مستطيل|(?:ال)?معيّ?ن|شبه\s*(?:ال)?منحرف|متوازي\s*(?:ال)?أضلاع|مضلع/i.test(
+      topic
+    )
+  ) {
+    domainRules.push(
+      `توجيه الأشكال الرباعية والمضلعات التلقائي: استخدم "animated_diagram" (مع showAxes: false و showGrid: false وارسم الشكل عبر rect أو polygon في elements متمركزة حول (0,0) مع خطوط أبعاد وزوايا قائمة right_angle!) لشرح الخواص والمساحة والمحيط بصرياً، وتابعه بـ "steps_list" للقوانين و"live_solve" للأمثلة المتدرجة. يُمنع وضع visual_proof أو geometry_angles أو مثلث بدلاً من الشكل المطلوب!`
+    );
+  }
+  if (
+    resolvedDomain === "auto" &&
     /مثلث|فيثاغورس|زوايا|توازي|قاطع|دائر[هة]/i.test(topic)
   ) {
     domainRules.push(
-      `توجيه الهندسة التلقائي: استخدم "geometry_angles" لزوايا المثلث/التوازي/الدائرة، و"right_triangle" لنظرية فيثاغورس والمثلث القائم.`
+      `توجيه الهندسة التلقائي: لإثبات مجموع زوايا المثلث 180° استخدم "geometry_angles" (mode: "parallel_transversal") لشرح التبادل الداخلي، ثم "visual_proof" (mode: "triangle_angles_180") للبرهان البصري المتحرك، ثم "live_solve" للخطوات، ثم "geometry_angles" (mode: "triangle_angles") لمثال عددي. واستخدم "right_triangle" فقط لفيثاغورس والمثلث القائم، ولا تستخدم دائرة sin/cos أو مساحة المثلث لإثبات الزوايا.`
     );
   }
   if (
@@ -2450,8 +2589,8 @@ export function buildLessonArchitectPrompt(params: {
    ${foundationalStageNote}
    - لا تضع 3 مشاهد متتالية من نفس التخطيط step_equation أبداً.
    - استعمل أدوات الشرح التفاعلية المتخصصة كلما ناسب الموضوع:
-     (animated_diagram للمنحنيات والمماسات والتكامل، live_solve للاشتقاق والبرهان والخطوات، steps_list لشرح القاعدة التأسيسية وجداول القوانين حتى 6 بنود، equation_morph لانتقال الحدود، quadratic_cross، term_breakdown، long_division، vertical_arithmetic، sticks_math، geometry_angles، right_triangle، venn_sets، sequence_pattern، fraction_circle، area_model، number_line لتمثيل حل المتراجحات والفترات).
-3. ${includeVisualDiagrams ? "فعّل الرسوم التوضيحية المناسبة للمسألة." : "ركّز على المعادلات والخطوات بدون رسوم هندسية."}
+     (animated_diagram للمنحنيات بالمحاور أو للأشكال الهندسية 2D كالمربع والمستطيل والمعين وشبه المنحرف ومتوازي الأضلاع مع showAxes:false و showGrid:false؛ live_solve للحل والبرهان خطوة بخطوة؛ steps_list للقواعد التأسيسية وجداول القوانين حتى 6 بنود؛ equation_morph لانتقال الحدود؛ quadratic_cross؛ term_breakdown؛ long_division؛ vertical_arithmetic؛ sticks_math؛ geometry_angles للمثلثات والتوازي والدائرة فقط؛ right_triangle؛ visual_3d_solid للمجسمات؛ visual_proof للبراهين الـ5 المدعومة فقط؛ venn_sets؛ sequence_pattern؛ fraction_circle؛ area_model 1×1 أو 1×2 أو 2×2؛ number_line للفترات والمتراجحات).
+3. ${includeVisualDiagrams ? "فعّل الرسوم التوضيحية المناسبة للمسألة وخصّص مشهداً بصرياً على الأقل عندما يكون الموضوع هندسياً أو بيانياً." : "ركّز على المعادلات والخطوات بدون رسوم هندسية."}
 4. ${includeChallengeOutro ? "اختم بمشهد challenge_outro يحتوي تحدياً للمشاهدين." : "اختم بخلاصة قوية أو radial_answer دون شريحة تحدٍ."}
 5. أسلوب الفيديو: ${formatStyle} | المرحلة: ${gradeLevel} | التنسيق البصري: ${styleMode}.
 ${resolvedDomain !== "auto" ? `6. القسم المختار: [${domainSpec.label}] — التخطيطات المفضلة: (${domainSpec.preferredLayouts.join("، ")}) والممنوعة: (${domainSpec.forbiddenLayouts.join("، ")}).\n` : ""}${approvedPlan.trim() ? `خطة المستخدم المعتمدة:\n${approvedPlan.trim()}\n` : ""}${hasImage ? "اقرأ الصورة المرفقة بدقة واستخرج معطياتها في questionAnalysis." : `الموضوع:\n"${topic}"`}
@@ -2498,7 +2637,7 @@ export function buildBatchSlidesPrompt(params: {
 المرجع الرياضي المعتمد (questionAnalysis):
 ${JSON.stringify(questionAnalysis)}
 
-خريطة المشاهد الكاملة للدرس (للحفاظ على الترابط ومنع التكرار):
+ خريطة المشاهد الكاملة للدرس (للحفاظ على الترابط ومنع التكرار):
 ${plannedSlides.map((p) => `#${p.index + 1} [${p.layoutHint}] ${p.title}: ${p.mathTarget}`).join("\n")}
 
 ${previousSlidesSummary.length > 0 ? `ملخص آخر المشاهد المُنتَجة للتواصل السلس دون تكرار:\n${previousSlidesSummary.join("\n")}\n` : ""}
@@ -2508,7 +2647,11 @@ ${JSON.stringify(targetSlice)}
 قواعد صارمة لهذه الدفعة:
 1. التزم بأرقام ومعادلات questionAnalysis وبالترتيب الدقيق للمشاهد المطلوبة (${targetSlice.map((p) => `#${p.index + 1}`).join("، ")}).
 2. ${startFromZero ? "وضع البدء من الصفر مفعّل: لا تفترض أي معرفة مسبقة عند المشاهد! في شرائح التأسيس اشرح معنى كل رمز والقاعدة والحدس من الجذر، وفي شرائح الحل التزم بذكر *سبب* كل خطوة دون قفز أي مرحلة وسيطة." : "لا تفترض معرفة المشاهد المسبقة: اشرح القاعدة الأساسية بوضوح وفي مشاهد الحل اذكر *سبب* كل خطوة في propertyLabel و narration."}
-3. عبّئ visualData بالكامل بما يتناسب مع layout كل شريحة (مثلاً liveSolveQuestion + liveSolveSteps للحل المباشر، animatedDiagram للمنحنيات والمماس مع xMin/xMax/yMin/yMax مناسبة، numberLine لتمثيل حل المتراجحة، steps في steps_list، إلخ).
+3. عبّئ visualData بالكامل بما يتناسب مع layout كل شريحة بدقة:
+   - لـ live_solve: liveSolveQuestion + liveSolveSteps.
+   - لـ animated_diagram: إذا كانت دالة فاستخدم functions مع showAxes:true؛ وإذا كانت شكلاً هندسياً 2D (مربع، مستطيل، معين، شبه منحرف، متوازي أضلاع، مضلع) فاجعل showAxes:false, showGrid:false, functions:[] وارسم الشكل داخل elements حول (0,0) بأبعاد متناسبة وتسميات أضلاع وزوايا قائمة.
+   - لـ area_model: topLabelA و sideLabelA (و topLabelB/sideLabelB عند وجود تقسيم فقط).
+   - تجنّب وضع visual_proof أو geometry_angles للأشكال الرباعية والمضلعات؛ فهما مخصّصان لأوضاعهما الهندسية المحددة فقط.
 4. أضف حقل spokenCue لكل خطوة داخل liveSolveSteps و morphStages و steps لتزامن الكتابة والحركة مع الصوت.
 5. حقل narration بالعربية المنطوقة السلسة فقط بدون علامات $ أو أوامر لاتكس بشرطة مائلة (مثل \\frac أو \\lim)، وبنبرة أستاذ حيوية (${formatStyle}، المرحلة: ${gradeLevel}، المقاس: ${aspectRatio}، وضع التباين: ${styleMode}). تأكد 100% أن النتيجة والإشارات المنطوقة تطابق المعادلة الظاهرة على الشاشة.
 6. ${accuracyMode === "deep" ? "تحقق من كل اشتقاق وعلامة وتعويض وقلب إشارة متراجحة في كل سطر قبل كتابته." : "تحقق من صحة كل عملية حسابية وإشارة ولفظ قبل كتابته."}
@@ -2521,7 +2664,7 @@ export function buildRepairSlidePrompt(params: {
   slide: Record<string, unknown>;
   issues: string[];
 }): string {
-  return `🛠️ مهمة إصلاح شريحة رياضيات بها خطأ منطقي أو بنيوي:
+  return `🛠️ مهمة إصلاح شريحة رياضيات بها خطأ منطقي أو بنيوي أو بصري:
 الموضوع الأصلي: "${params.topic}"
 ${params.questionAnalysis ? `المرجع الرياضي المحقق:\n${JSON.stringify(params.questionAnalysis)}\n` : ""}
 الأخطاء المكتشفة في هذه الشريحة:
@@ -2531,7 +2674,7 @@ ${params.issues.map((msg, i) => `${i + 1}. ${msg}`).join("\n")}
 ${JSON.stringify(params.slide)}
 
 المطلوب:
-- أصلح جميع الأخطاء الرياضية أو أخطاء الأقواس أو نقص بيانات visualData أو تطابق المعادلة مع الحفاظ على دور الشريحة في الدرس.
+- أصلح جميع الأخطاء الرياضية أو أخطاء الأقواس أو نقص بيانات visualData أو عدم تطابق التخطيط/الشكل البصري (مثل تبديل شكل هندسي خاطئ إلى animated_diagram بأبعاد صحيحة و showAxes:false) مع الحفاظ على دور الشريحة في الدرس.
 - تأكد أن narration عربية منطوقة نظيفة بدون $ أو \\، وأن كل معادلة في mainExpression و steps/liveSolveSteps صحيحة 100%.
 - أعد كائن JSON بالصيغة { "slide": { ... } } فقط.`;
 }
@@ -3394,6 +3537,7 @@ export const ARCHITECT_AUDIT_SYSTEM_INSTRUCTION = `أنت مدقّق رياضي 
 1. التحقق 100% من صحة questionAnalysis (foundationalRule + solvedStepsCheck + exactFinalAnswer + workedExamples) واكتشاف أي خطأ في الإشارات أو الجبر أو القسمة أو الاشتقاق أو قلب إشارة المتراجحة وتصحيحه فوراً.
 2. إذا كان startFromZero مفعّلاً: التأكد أن المشهد #2 (و#3 إن لزم) يشرح المفهوم والرموز والقاعدة الأساسية من الصفر قبل الأمثلة؛ وإن كان غائباً فأضفه أو عدّل الخطة.
 3. التأكد من وجود أمثلة تطبيقية متدرّجة ومحقّقة (مثال سهل يثبّت القاعدة + مثال تطبيقي/حالة خاصة) ببيانات دقيقة في plannedSlides و questionAnalysis.workedExamples.
+4. التأكد من التوافق البصري للتخطيطات: إذا كان الموضوع هندسياً (مربع، مستطيل، معين، شبه منحرف، متوازي أضلاع، مضلع، دائرة، مثلث، مجسم) أو دوال/رسوماً بيانية، تأكد من وجود تخطيط بصري مناسب (مثل animated_diagram مع showAxes:false للأشكال 2D، أو geometry_angles/right_triangle/visual_3d_solid/area_model)، ولا تسمح بـ visual_proof أو geometry_angles لمسائل المربع أو المستطيل أو المساحة البسيطة!
 أعد JSON مطابقاً للمخطط فقط.`;
 
 export const architectAuditResponseSchema = {
@@ -3408,7 +3552,8 @@ export const architectAuditResponseSchema = {
 
 export function runDeterministicOutlineChecks(
   plannedSlides: PlannedSlideOutline[],
-  startFromZero: boolean
+  startFromZero: boolean,
+  topic = ""
 ): string[] {
   const issues: string[] = [];
   if (startFromZero && plannedSlides.length >= 3) {
@@ -3429,6 +3574,26 @@ export function runDeterministicOutlineChecks(
   );
   if (exampleSlides.length < 2 && plannedSlides.length >= 5) {
     issues.push("الخطة تحتوي أقل من مثالين تطبيقيين واضحين لترسيخ القاعدة من الصفر.");
+  }
+  const isVisualTopic =
+    /هندس|مربع(?!\s*كامل|\s*مجموع)|مستطيل|معيّ?ن|شبه\s*منحرف|متوازي\s*أضلاع|مثلث|دائر[هة]|مضلع|مساح[هة]|محيط|حجم|مجسم|دال[هة]|منحن[ىي]|مماس|رسم\s*بيان|square|rectangle|triangle|circle|trapezoid|rhombus|polygon|geometry|graph/i.test(
+      topic
+    );
+  if (isVisualTopic && plannedSlides.length >= 3) {
+    const visualLayouts = new Set([
+      "animated_diagram",
+      "geometry_angles",
+      "right_triangle",
+      "visual_3d_solid",
+      "visual_proof",
+      "area_model",
+    ]);
+    const hasAnyVisualSlide = plannedSlides.some((s) => visualLayouts.has(s.layoutHint));
+    if (!hasAnyVisualSlide) {
+      issues.push(
+        "الموضوع هندسي أو بياني لكن الخطة لا تتضمن أي شريحة رسم بصري (مثل animated_diagram أو area_model أو geometry_angles)."
+      );
+    }
   }
   for (let i = 2; i < plannedSlides.length; i++) {
     if (
@@ -3465,7 +3630,7 @@ ${JSON.stringify(params.plannedSlides)}
 
 المطلوب:
 1. دقّق صحة الحل و exactFinalAnswer و workedExamples في questionAnalysis، وصحّح أي خطأ رياضي فوراً.
-2. عالج أي نقص في البدء من الصفر أو نقص الأمثلة المتدرجة أو تكرار التخطيطات داخل plannedSlides وأعد الخطة المصحّحة مع الحفاظ على الترابط وعدم الحشو.`;
+2. عالج أي نقص في البدء من الصفر أو نقص الأمثلة المتدرجة أو غياب الرسوم الهندسية/البيانية أو تكرار التخطيطات داخل plannedSlides وأعد الخطة المصحّحة مع الحفاظ على الترابط وعدم الحشو.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -3475,13 +3640,13 @@ ${JSON.stringify(params.plannedSlides)}
 export const CROSS_SLIDE_FACT_CHECK_SYSTEM_INSTRUCTION = `أنت مدقّق رياضي ومراجع جودة صارم لمحتوى فيديوهات الرياضيات الاحترافية.
 تفحص كل شريحة في الدرس النهائي وتتحقق من 6 أمور بدقة:
 1. صحة كل عملية حسابية وجبرية وإشارة (+ / − / < / > / ≤ / ≥) ومشتقة وتكامل وقسمة وناتج نهائي في المعادلات.
-2. تطابق التعليق الصوتي (narration) مع المعادلة الظاهرة على الشاشة في نفس الشريحة 100% (لا ينطق رقماً أو إشارة غير الموجودة على الشاشة).
+2. تطابق التعليق الصوتي (narration) والشكل البصري (visualSummary: الرسم الهندسي، العناصر، الدوال، نوع البرهان أو الزوايا) مع المعادلة وموضوع الشريحة 100% (لا يعرض مثلاً مربعاً منقوصاً أو مثلثاً في درس مستطيل/مربع أو رسمة فارغة).
 3. اتساق النتائج عبر جميع الشرائح مع exactFinalAnswer وصحة إجابة شريحة التحدي (challengeAnswer) 100%.
 4. إذا كان وضع البدء من الصفر مفعّلاً: هل شرح الفيديو فعلاً المفهوم والرموز والقاعدة الأساسية قبل حل الأمثلة أم قفز مباشرة؟
 5. وضوح الأمثلة المحلولة وتدرّجها (لا خطوات مقفوزة ولا أرقام خاطئة).
-6. أبلغ عن أي شريحة فيها خطأ رياضي أو تناقض صوتي/بصري أو قفز تأسيسي في مصفوفة findings مع fixInstruction دقيقة لتصحيحها فوراً.
+6. أبلغ عن أي شريحة فيها خطأ رياضي أو تناقض صوتي/بصري أو شكل هندسي خاطئ في مصفوفة findings مع fixInstruction دقيقة لتصحيحها فوراً.
 
-كن دقيقاً وموضوعياً: لا تخترع أخطاء إن كانت الشريحة صحيحة 100%، ولا تتساهل مع أي خطأ حسابي أو إشارة!
+كن دقيقاً وموضوعياً: لا تخترع أخطاء إن كانت الشريحة صحيحة 100%، ولا تتساهل مع أي خطأ حسابي أو إشارة أو عدم تطابق بصري!
 أعد JSON مطابقاً للمخطط فقط.`;
 
 export const crossSlideFactCheckResponseSchema = {
@@ -3535,6 +3700,34 @@ export interface CrossSlideFactCheckResult {
   findings: CrossSlideFactCheckFinding[];
 }
 
+function summarizeSlideVisual(s: MathSlide): string {
+  const vd = s.visualData || {};
+  if (s.layout === "animated_diagram" && vd.animatedDiagram) {
+    const fns = (vd.animatedDiagram.functions || []).map((f) => f.expr).filter(Boolean);
+    const els = (vd.animatedDiagram.elements || []).map((el) =>
+      el.label ? `${el.kind}(${el.label})` : el.kind
+    );
+    return `animatedDiagram: fns=[${fns.join(", ")}] els=[${els.join(", ")}] axes=${Boolean(vd.animatedDiagram.showAxes)}`;
+  }
+  if (s.layout === "visual_proof" && vd.visualProof) {
+    return `visualProof: mode=${vd.visualProof.mode} (${vd.visualProof.aVal || ""}, ${vd.visualProof.bVal || ""}, ${vd.visualProof.cVal || ""})`;
+  }
+  if (s.layout === "geometry_angles" && vd.geometryAngles) {
+    const ga = vd.geometryAngles;
+    return `geometryAngles: mode=${ga.mode} A=${ga.angleA || ga.labelA || ""} B=${ga.angleB || ga.labelB || ""} C=${ga.angleC || ga.labelC || ""}`;
+  }
+  if (s.layout === "area_model" && vd.topLabelA) {
+    return `areaModel: top=(${vd.topLabelA}${vd.topLabelB ? `+${vd.topLabelB}` : ""}) side=(${vd.sideLabelA || ""}${vd.sideLabelB ? `+${vd.sideLabelB}` : ""})`;
+  }
+  if (s.layout === "right_triangle" && vd.sideA) {
+    return `rightTriangle: a=${vd.sideA}, b=${vd.sideB}, c=${vd.sideC}`;
+  }
+  if (s.layout === "visual_3d_solid" && vd.visual3dSolid) {
+    return `3dSolid: ${vd.visual3dSolid.solid}`;
+  }
+  return "";
+}
+
 export function buildCrossSlideFactCheckPrompt(params: {
   topic: string;
   questionAnalysis?: Record<string, unknown>;
@@ -3549,6 +3742,7 @@ export function buildCrossSlideFactCheckPrompt(params: {
     mainExpression: s.mainExpression,
     secondaryExpression: s.secondaryExpression || "",
     badgeText: s.badgeText || "",
+    visualSummary: summarizeSlideVisual(s),
     steps: (s.steps || []).map((st) => `${st.expr}${st.note ? ` (${st.note})` : ""}`),
     liveSolveQuestion: s.visualData?.liveSolveQuestion || "",
     liveSolveSteps: (s.visualData?.liveSolveSteps || []).map(
@@ -3568,9 +3762,9 @@ ${params.questionAnalysis ? `- المرجع الرياضي الأولي:\n${JSON
 ملخص الشرائح للتحقق الكامل:
 ${JSON.stringify(slideDigests)}
 
-تحقّق الآن حسابياً ومنطقياً ولفظياً من كل شريحة:
+تحقّق الآن حسابياً ومنطقياً ولفظياً وبصرياً من كل شريحة:
 - هل كل مساواة ومتراجحة وحساب وإشارة وحل نهائي و challengeAnswer صحيح 100%؟
-- هل التعليق الصوتي (narration) يطابق المعادلة الظاهرة على الشاشة؟
+- هل التعليق الصوتي (narration) والشكل البصري (visualSummary) يطابقان المعادلة وموضوع الشريحة 100% (لا شكل هندسي خاطئ ولا برهان في غير مكانه)؟
 - هل بدأ الفيديو من الصفر وشرح القاعدة والرموز مع أمثلة تطبيقية متدرجة واضحة؟
 أعد النتيجة وذكر أي شريحة تحتاج تصحيحاً في findings بدقة (slideIndex يبدأ من 0).`;
 }

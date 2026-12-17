@@ -341,7 +341,8 @@ export type VisualProofMode =
   | "pythagoras_squares"
   | "circle_to_rect"
   | "algebra_square"
-  | "triangle_area";
+  | "triangle_area"
+  | "triangle_angles_180";
 
 export interface VisualProofData {
   mode: VisualProofMode;
