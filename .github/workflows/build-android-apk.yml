@@ -80,11 +80,28 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > android/app/release-keystore.jks
             echo "ANDROID_KEYSTORE_PATH=$(pwd)/android/app/release-keystore.jks" >> "$GITHUB_ENV"
-            echo "BUILD_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD_RESOLVED=${ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS_RESOLVED=${ANDROID_KEY_ALIAS}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD_RESOLVED=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
             echo "=== Release Signing Certificate Fingerprints (for Firebase SHA-1 / SHA-256) ==="
             keytool -list -v -keystore android/app/release-keystore.jks -alias "${ANDROID_KEY_ALIAS}" -storepass "${ANDROID_KEYSTORE_PASSWORD}" | grep -E "SHA1:|SHA256:" || true
           else
-            echo "BUILD_SIGNED_RELEASE=false" >> "$GITHUB_ENV"
+            KEYSTORE_FILE="$(pwd)/android/app/ci-release-keystore.p12"
+            rm -f "$KEYSTORE_FILE"
+            keytool -genkeypair -v \
+              -storetype PKCS12 \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass mathcraft2026 \
+              -alias mathcraftrelease \
+              -keypass mathcraft2026 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=MathCraft Studio,O=MathCraft,C=US"
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD_RESOLVED=mathcraft2026" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS_RESOLVED=mathcraftrelease" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD_RESOLVED=mathcraft2026" >> "$GITHUB_ENV"
           fi
 
       - name: Sync Capacitor Android project
@@ -93,59 +110,23 @@ jobs:
       - name: Build Android Release APK
         env:
           APP_VERSION_CODE: ${{ github.run_number }}
-          APP_VERSION_NAME: "3.0.${{ github.run_number }}"
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APP_VERSION_NAME: "4.0.${{ github.run_number }}"
+          ANDROID_KEYSTORE_PASSWORD: ${{ env.ANDROID_KEYSTORE_PASSWORD_RESOLVED }}
+          ANDROID_KEY_ALIAS: ${{ env.ANDROID_KEY_ALIAS_RESOLVED }}
+          ANDROID_KEY_PASSWORD: ${{ env.ANDROID_KEY_PASSWORD_RESOLVED }}
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
-      - name: Zipalign, sign (v1/v2/v3), and verify APK
+      - name: Verify APK integrity, alignment, and v1/v2/v3 signatures
         run: |
           mkdir -p release-output
           BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-          OUT_APK="release-output/MathCraft-Studio-v3.0.${{ github.run_number }}.apk"
+          OUT_APK="release-output/MathCraft-App-v4.0.${{ github.run_number }}.apk"
 
-          if [ "$BUILD_SIGNED_RELEASE" = "true" ] && [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk "$OUT_APK"
-            "$BUILD_TOOLS/zipalign" -c 4 "$OUT_APK"
-          else
-            RAW_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
-            if [ ! -f "$RAW_APK" ]; then
-              RAW_APK="android/app/build/outputs/apk/release/app-release.apk"
-            fi
-            ALIGNED_APK="release-output/app-release-aligned.apk"
-            "$BUILD_TOOLS/zipalign" -p -f 4 "$RAW_APK" "$ALIGNED_APK"
-
-            KEYSTORE_FILE="${HOME}/.android/debug.keystore"
-            mkdir -p "$(dirname "$KEYSTORE_FILE")"
-            if [ ! -f "$KEYSTORE_FILE" ]; then
-              keytool -genkeypair -v \
-                -keystore "$KEYSTORE_FILE" \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
-
-            "$BUILD_TOOLS/apksigner" sign \
-              --ks "$KEYSTORE_FILE" \
-              --ks-pass pass:android \
-              --ks-key-alias androiddebugkey \
-              --key-pass pass:android \
-              --v1-signing-enabled true \
-              --v2-signing-enabled true \
-              --v3-signing-enabled true \
-              --out "$OUT_APK" \
-              "$ALIGNED_APK"
-            rm -f "$ALIGNED_APK"
-          fi
-
+          cp android/app/build/outputs/apk/release/app-release.apk "$OUT_APK"
+          "$BUILD_TOOLS/zipalign" -c 4 "$OUT_APK"
           "$BUILD_TOOLS/aapt2" dump badging "$OUT_APK" | head -n 5
           CERT_OUT=$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT_APK")
           printf '%s\n' "$CERT_OUT"
@@ -166,28 +147,29 @@ jobs:
           echo "APK_SHA256=${APK_SHA256:-not-found}" >> "$GITHUB_ENV"
           echo "APK_SIZE_MB=${APK_SIZE_MB}" >> "$GITHUB_ENV"
           echo "APK_FILE_SHA256=${APK_FILE_SHA256}" >> "$GITHUB_ENV"
-          echo "Verified APK | Package: com.mathcraft.studio | Size: ${APK_SIZE_MB} | SHA1: ${APK_SHA1}"
+          echo "Verified APK | Package: io.mathcraft.studio | Size: ${APK_SIZE_MB} | SHA1: ${APK_SHA1}"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MathCraft-Studio-Android-APK
+          name: MathCraft-App-Android-APK
           path: release-output/*.apk
           retention-days: 30
 
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v3.0.{0}', github.run_number) }}
-          name: "MathCraft Studio APK (v3.0.${{ github.run_number }})"
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v4.0.{0}', github.run_number) }}
+          name: "استوديو ماث كرافت APK (v4.0.${{ github.run_number }})"
           body: |
-            نسخة أندرويد نظيفة وموقّعة (Release APK) ومفحوصة بـ `apksigner` و `zipalign` و `aapt2`.
-            - **Package Name:** `com.mathcraft.studio`
+            تطبيق أندرويد جديد كلياً من الصفر باسم وحزمة جديدة (`io.mathcraft.studio`).
+            - **App Name:** `استوديو ماث كرافت`
+            - **Package Name:** `io.mathcraft.studio`
             - **الحجم:** `${{ env.APK_SIZE_MB }}`
             - **SHA-1 (لـ Firebase):** `${{ env.APK_SHA1 }}`
             - **SHA-256 (لـ Firebase):** `${{ env.APK_SHA256 }}`
             - **بصمة الملف (File SHA-256):** `${{ env.APK_FILE_SHA256 }}`
-            - **مهم للتثبيت:** حمّل ملف `.apk` مباشرة من قسم **Assets** أسفل هذه الصفحة (ولا تحمّل ملف `.zip` من تبويب Actions)، وإذا ظهر لك في هاتف سامسونج حظر "الحظر التلقائي / Auto Blocker" أو Google Play Protect اختر "التثبيت على أي حال".
+            - حمّل ملف `.apk` مباشرة من قسم **Assets** أسفل هذه الصفحة.
           draft: false
           prerelease: false
           make_latest: true

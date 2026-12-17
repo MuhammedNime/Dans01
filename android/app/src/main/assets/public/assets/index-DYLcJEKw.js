@@ -23686,7 +23686,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 	});
 };
 // node_modules/@capgo/capacitor-social-login/dist/esm/index.js
-var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web--R8AF-ew.js").then((m) => new m.SocialLoginWeb()), []) });
+var SocialLogin = registerPlugin("SocialLogin", { web: () => __vitePreload(() => import("./web-CwdA156N.js").then((m) => new m.SocialLoginWeb()), []) });
 // node_modules/firebase/app/dist/esm/index.esm.js
 /**
 * @license
@@ -166823,10 +166823,10 @@ var Encoding;
 	Encoding["UTF16"] = "utf16";
 })(Encoding || (Encoding = {}));
 // node_modules/@capacitor/filesystem/dist/esm/index.js
-var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-DFwE3aoV.js").then((m) => new m.FilesystemWeb()), []) });
+var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-r2-ztZB0.js").then((m) => new m.FilesystemWeb()), []) });
 f$1();
 // node_modules/@capacitor/share/dist/esm/index.js
-var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-Daqfs9xW.js").then((m) => new m.ShareWeb()), []) });
+var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-CssHGhAk.js").then((m) => new m.ShareWeb()), []) });
 // src/engine/nativeExport.ts
 var NATIVE_WRITE_CHUNK_BYTES = 393216;
 function uint8ArrayToBase64(bytes) {
@@ -187891,7 +187891,7 @@ function le() {
 	}, t.allowFsRead = void 0, t.loadImageFile = t.loadFile;
 }(E.API), function(e) {
 	function r() {
-		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-DzKFQtX_.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
+		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-DCowd3cj.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
 			return Promise.reject(/* @__PURE__ */ new Error("Could not load html2canvas: " + t));
 		}).then(function(t) {
 			return t.default ? t.default : t;
@@ -189058,7 +189058,7 @@ function le() {
 		ignoreAnimation: !0,
 		ignoreDimensions: !0
 	}, d = this;
-	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-CXK8M1Qc.js"), [])).catch(function(t) {
+	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-ut5GiU6l.js"), [])).catch(function(t) {
 		return Promise.reject(/* @__PURE__ */ new Error("Could not load canvg: " + t));
 	}).then(function(t) {
 		return t.default ? t.default : t;
@@ -199182,8 +199182,8 @@ function encodeSlideMediaRels(layout) {
 	let fs;
 	let https;
 	const loadNodeDeps = isNode ? () => __awaiter(this, void 0, void 0, function* () {
-		({default: fs} = yield __vitePreload(() => import("./__vite-browser-external-DwVrnhsr.js").then((m) => /* @__PURE__ */ __toESM(m.default)), []));
-		({default: https} = yield __vitePreload(() => import("./__vite-browser-external-DwVrnhsr.js").then((m) => /* @__PURE__ */ __toESM(m.default)), []));
+		({default: fs} = yield __vitePreload(() => import("./__vite-browser-external-CfzEf9ej.js").then((m) => /* @__PURE__ */ __toESM(m.default)), []));
+		({default: https} = yield __vitePreload(() => import("./__vite-browser-external-CfzEf9ej.js").then((m) => /* @__PURE__ */ __toESM(m.default)), []));
 	}) : () => __awaiter(this, void 0, void 0, function* () {});
 	if (isNode) loadNodeDeps();
 	const imageProms = [];
@@ -200926,7 +200926,7 @@ var PptxGenJS = class {
 				outputType
 			});
 			if (isNode) {
-				const { promises: fs } = yield __vitePreload(() => import("./__vite-browser-external-DwVrnhsr.js").then((m) => /* @__PURE__ */ __toESM(m.default)), []);
+				const { promises: fs } = yield __vitePreload(() => import("./__vite-browser-external-CfzEf9ej.js").then((m) => /* @__PURE__ */ __toESM(m.default)), []);
 				const { writeFile } = fs;
 				yield writeFile(fileName, data);
 				return fileName;
@@ -205175,7 +205175,7 @@ function App() {
 				return;
 			}
 			if (lower.includes("cancel") || lower.includes("12501") || lower.includes("user denied")) {
-				const msgText = Capacitor.isNativePlatform() ? "لم يكتمل تسجيل الدخول عبر Google بعد اختيار الحساب للحزمة (com.mathcraft.studio). تأكد من مطابقة بصمة SHA-1 وملف google-services.json لهذا المعرّف في مشروع Firebase." : "تم إلغاء نافذة تسجيل الدخول بحساب Google قبل إتمام التحقق.";
+				const msgText = Capacitor.isNativePlatform() ? "لم يكتمل تسجيل الدخول عبر Google بعد اختيار الحساب للحزمة (io.mathcraft.studio). تأكد من مطابقة بصمة SHA-1 وملف google-services.json لهذا المعرّف في مشروع Firebase." : "تم إلغاء نافذة تسجيل الدخول بحساب Google قبل إتمام التحقق.";
 				setErrorMsg(msgText);
 				setAuthToast({
 					kind: "info",
@@ -205185,7 +205185,7 @@ function App() {
 			}
 			if (Capacitor.isNativePlatform()) {
 				if (lower.includes("10") || lower.includes("developer_error") || lower.includes("no credentials available") || lower.includes("cannot find a matching credential") || lower.includes("google_services") || lower.includes("missing") || lower.includes("16") || lower.includes("28444") || lower.includes("failed to authorize")) {
-					const nativeErr = "فشل التحقق من حساب Google للحزمة (com.mathcraft.studio): يجب ربط بصمة SHA-1 لهذه النسخة وملف google-services.json في مشروع Firebase وتفعيل Google Sign-In.";
+					const nativeErr = "فشل التحقق من حساب Google للحزمة (io.mathcraft.studio): يجب ربط بصمة SHA-1 لهذه النسخة وملف google-services.json في مشروع Firebase وتفعيل Google Sign-In.";
 					setErrorMsg(nativeErr);
 					setAuthToast({
 						kind: "error",

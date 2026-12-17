@@ -1,4 +1,4 @@
-package com.mathcraft.studio;
+package io.mathcraft.studio;
 
 import android.content.Intent;
 import com.getcapacitor.BridgeActivity;

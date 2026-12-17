@@ -1,6 +1,6 @@
 {
-  "appId": "com.mathcraft.studio",
-  "appName": "ماث ريلز برو",
+  "appId": "io.mathcraft.studio",
+  "appName": "استوديو ماث كرافت",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

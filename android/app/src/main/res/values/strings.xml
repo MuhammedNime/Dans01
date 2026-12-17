@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">ماث ريلز برو</string>
-    <string name="title_activity_main">ماث ريلز برو</string>
-    <string name="package_name">com.mathcraft.studio</string>
-    <string name="custom_url_scheme">com.mathcraft.studio</string>
+    <string name="app_name">استوديو ماث كرافت</string>
+    <string name="title_activity_main">استوديو ماث كرافت</string>
+    <string name="package_name">io.mathcraft.studio</string>
+    <string name="custom_url_scheme">io.mathcraft.studio</string>
 </resources>

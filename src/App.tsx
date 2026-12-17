@@ -893,7 +893,7 @@ export default function App() {
 
       if (lower.includes("cancel") || lower.includes("12501") || lower.includes("user denied")) {
         const msgText = Capacitor.isNativePlatform()
-          ? "لم يكتمل تسجيل الدخول عبر Google بعد اختيار الحساب للحزمة (com.mathcraft.studio). تأكد من مطابقة بصمة SHA-1 وملف google-services.json لهذا المعرّف في مشروع Firebase."
+          ? "لم يكتمل تسجيل الدخول عبر Google بعد اختيار الحساب للحزمة (io.mathcraft.studio). تأكد من مطابقة بصمة SHA-1 وملف google-services.json لهذا المعرّف في مشروع Firebase."
           : "تم إلغاء نافذة تسجيل الدخول بحساب Google قبل إتمام التحقق.";
         setErrorMsg(msgText);
         setAuthToast({ kind: "info", text: msgText });
@@ -913,7 +913,7 @@ export default function App() {
           lower.includes("failed to authorize")
         ) {
           const nativeErr =
-            "فشل التحقق من حساب Google للحزمة (com.mathcraft.studio): يجب ربط بصمة SHA-1 لهذه النسخة وملف google-services.json في مشروع Firebase وتفعيل Google Sign-In.";
+            "فشل التحقق من حساب Google للحزمة (io.mathcraft.studio): يجب ربط بصمة SHA-1 لهذه النسخة وملف google-services.json في مشروع Firebase وتفعيل Google Sign-In.";
           setErrorMsg(nativeErr);
           setAuthToast({ kind: "error", text: nativeErr });
           return;
