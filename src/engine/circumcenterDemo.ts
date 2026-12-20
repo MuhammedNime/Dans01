@@ -125,8 +125,8 @@ export function buildCircumcenterConstructionData(
       { id: "inst_sq_bc", instrument: "set_square", centerRef: "N", toRef: "C", animStart: 0.54, animEnd: 0.64 },
       // Highlight intersection O with laser pointer
       { id: "inst_ptr_o", instrument: "pointer", centerRef: "O", animStart: 0.66, animEnd: 0.74 },
-      // Step 11 & 12: Compass needle pinned at O opened to exact radius OA rotating 360°
-      { id: "inst_compass", instrument: "compass", centerRef: "O", radiusRef: "A", animStart: 0.81, animEnd: 0.97, startAngleDeg: 0, endAngleDeg: 360, easing: "easeInOutSine" },
+      // Step 11 & 12: Compass needle pinned at O opened to exact radius OA rotating 360° in exact lockstep with circumcircle arc
+      { id: "inst_compass", instrument: "compass", centerRef: "O", radiusRef: "A", animStart: 0.83, animEnd: 0.96, startAngleDeg: 0, endAngleDeg: 360, easing: "easeInOutSine" },
     ],
     stepCues: [
       { at: 0.0, textAr: "١) نرسم المثلث ABC تدريجياً", textEn: "1) Draw triangle ABC progressively" },

@@ -65,6 +65,7 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
       "viral_puzzle",
       "pause_challenge",
       "animated_diagram",
+      "geometry_construction",
     ],
     forbiddenLayouts: [],
     promptDirective: "",
@@ -113,9 +114,10 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     label: "الهندسة والزوايا وحساب المثلثات",
     badge: "قسم الهندسة والمثلثات",
     shortDesc: "المربع والمستطيل والأشكال الهندسية، فيثاغورس، الزوايا، الدائرة، والمثلثات.",
-    preferredLayouts: ["animated_diagram", "geometry_angles", "right_triangle", "visual_3d_solid", "visual_proof", "live_solve", "area_model"],
+    preferredLayouts: ["geometry_construction", "animated_diagram", "geometry_angles", "right_triangle", "visual_3d_solid", "visual_proof", "live_solve", "area_model"],
     allowedLayouts: [
       ...UNIVERSAL_STRUCTURAL_LAYOUTS,
+      "geometry_construction",
       "animated_diagram",
       "geometry_angles",
       "right_triangle",
@@ -128,8 +130,9 @@ export const MATH_DOMAIN_OPTIONS: MathDomainSpec[] = [
     ],
     forbiddenLayouts: ["long_division", "vertical_arithmetic", "sticks_math", "fraction_circle", "venn_sets", "sequence_pattern"],
     promptDirective: `🔒 قسم مقفول: [الهندسة والزوايا وحساب المثلثات]
-- للأشكال الهندسية المستوية (مربع، مستطيل، متوازي أضلاع، معين، شبه منحرف، مضلع، قياس المحيط والمساحة): استخدم "animated_diagram" مع showAxes: false و showGrid: false لرسم الشكل نفسه بأبعاده وزواياه القائمة باستخدام elements (rect / polygon / line / right_angle) مع تفعيل "live_solve" لحساب المحيط أو المساحة خطوة بخطوة و"area_model" (1×1) عند الحاجة.
-- للمثلثات والزوايا والتوازي والدائرة: "visual_proof" (حصراً لـ: triangle_angles_180 لإثبات زوايا المثلث 180°، أو pythagoras_squares لفيثاغورس، أو circle_to_rect لمساحة الدائرة، أو triangle_area لمساحة المثلث)، و"geometry_angles" (لمسائل زوايا المثلث أو المستقيمات المتوازية والقاطع أو مقاييس الدائرة فقط — ولا تستخدمه للمربع أو المستطيل!), و"right_triangle" (لفيثاغورس والمثلث القائم فقط)، و"visual_3d_solid" (للمجسمات ثلاثية الأبعاد).
+- للإنشاءات الهندسية الإقليدية (مركز الدائرة المحيطة بالمثلث، منصف زاوية بالفرجار، عمود منصف، إثبات متوازي الأضلاع، التناظر المحوري، المماسات، الارتفاعات، المتوسطات): استخدم "geometry_construction" مع visualData.geometryConstruction (نقاط حرة فقط + علاقات refs محسوبة رياضياً + أدوات مسطرة/فرجار/مثلث قائم متزامنة).
+- للأشكال الهندسية المستوية (مربع، مستطيل، معين، شبه منحرف، مضلع، قياس المحيط والمساحة): استخدم "geometry_construction" أو "animated_diagram" مع showAxes: false و showGrid: false مع تفعيل "live_solve" لحساب المحيط أو المساحة خطوة بخطوة.
+- للمثلثات والزوايا والتوازي والدائرة: "visual_proof" (حصراً لـ: triangle_angles_180 لإثبات زوايا المثلث 180°، أو pythagoras_squares لفيثاغورس، أو circle_to_rect لمساحة الدائرة، أو triangle_area لمساحة المثلث)، و"geometry_angles" (لمسائل زوايا المثلث أو المستقيمات المتوازية والقاطع أو مقاييس الدائرة فقط)، و"right_triangle" (لفيثاغورس والمثلث القائم فقط)، و"visual_3d_solid" (للمجسمات ثلاثية الأبعاد).
 - يُمنع استخدام تخطيطات الحساب العمودي أو القسمة الطويلة أو العصي أو أشكال فن داخل هذا القسم.`,
     starterIdeas: [
       "شرح نظرية فيثاغورس من الصفر بمثلث 3-4-5 ثم إيجاد ضلع مجهول",

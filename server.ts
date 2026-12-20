@@ -57,6 +57,7 @@ import {
   youtubeGrowthResponseSchema,
 } from "./src/engine/lessonSchema.ts";
 import { autoFixAllSlides, autoFixSlide, getSlideErrorMessages } from "./src/engine/mathValidator.ts";
+import { orchestrateGeneratedSlides } from "./src/engine/mathOrchestrator.ts";
 import {
   diversifyConsecutiveLayouts,
   enforceLessonDomainGuardrails,
@@ -814,13 +815,13 @@ async function startServer() {
         return res.status(502).json({ error: "لم يُرجع النموذج أي مشاهد صالحة. يرجى المحاولة مجدداً." });
       }
 
-      emitProgress(82, "معايرة الرسوم البيانية والتحقق الرياضي...");
-      const normalizedSlides = rawSlides
-        .map((s: Record<string, unknown>, idx: number) => normalizeSlidePayload(s, idx))
-        .filter((s) => Boolean(s.title || s.mainExpression || s.narration || s.steps.length > 0));
-      const fixedSlides = autoFixAllSlides(normalizedSlides as unknown as MathSlide[]);
-      const guardrailedSlides = enforceLessonDomainGuardrails(fixedSlides, mathDomain);
-      let slides = diversifyConsecutiveLayouts(guardrailedSlides);
+      emitProgress(82, "توحيد المحركات ومعايرة الرسوم والتحقق الرياضي...");
+      const orchestrated = orchestrateGeneratedSlides({
+        rawSlides,
+        topic: topic || String(parsedMeta.title || "درس رياضيات"),
+        mathDomain,
+      });
+      let slides = orchestrated.slides;
 
       // Stage 3.5: Cross-slide AI Fact-Checker + JS structural validation + targeted repair
       const aiIssuesBySlide = new Map<number, string[]>();

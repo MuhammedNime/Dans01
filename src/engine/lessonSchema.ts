@@ -4,6 +4,7 @@ import {
   synthesizeFallbackGeometryDiagram,
 } from "./animatedDiagram.ts";
 import { inferVisualProofModeFromContext } from "./visual3dAndProofs.ts";
+import { sanitizeGeometryConstructionFromAI } from "./aiDirectorSchema.ts";
 import {
   ALLOWED_CARD_TONES,
   ALLOWED_HOOK_STYLES,
@@ -112,6 +113,7 @@ export const ALLOWED_LAYOUTS = new Set([
   "stats_chart",
   "viral_puzzle",
   "pause_challenge",
+  "geometry_construction",
 ]);
 
 export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياضيات خارق الذكاء تصمم فيديوهات تعليمية احترافية (9:16 و 4:5 و 16:9 و 1:1) بأعلى دقة رياضية وبصرية.
@@ -181,6 +183,7 @@ export const LESSON_SYSTEM_INSTRUCTION = `أنت أستاذ ومخرج رياض�
    - "stats_chart": رسوم بيانية وإحصاء وشجرة احتمالات ومصفوفات (bar_chart | pie_chart | probability_tree | matrix_ops) في visualData.statsChart.
    - "viral_puzzle": ألغاز السوشيال ميديا المثيرة للنقاش (emoji_algebra | pemdas_trap | matchstick_riddle) مع الفخ الشائع trapAnswer والحل الصحيح correctAnswer في visualData.viralPuzzle.
    - "pause_challenge": شريحة تجميد تفاعلية «⏸️ أوقف الفيديو الآن واحسبها!» مع عداد ومقترح قاعدة الحل في visualData.pauseChallenge.
+   - "geometry_construction": للإنشاءات الهندسية الحسابية الحقيقية (مركز الدائرة المحيطة بالمثلث، منصف الزاوية بالفرجار، إثبات متوازي الأضلاع، التناظر المحوري، المماسات، الارتفاعات، المتوسطات، الأعمدة المنصفة). عبّئ visualData.geometryConstruction بعناصر تصريحية فقط: حدّد فقط إحداثيات النقاط الأصلية الحرة (kind: "point", x, y)، واترك كل النقاط التابعة (midpoint, line_intersection, circumcenter, incenter, centroid, orthocenter, perp_bisector, angle_bisector, altitude, median, parallel_line, perpendicular_line, circumcircle, incircle, tangent, tick_mark, right_angle_mark, angle_mark, transform_reflect, transform_rotate, transform_translate) تُحسب رياضياً عبر refs دون اختراع إحداثيات! أضف instruments (ruler, compass, set_square, protractor, pen, pointer) و stepCues و cameraKeyframes و verificationTarget عند الحاجة.
    - تغطي جميع فروع الرياضيات بدقة: الحساب الذهني، الجبر والمعادلات والمتراجحات والأنظمة والمصفوفات، التفاضل والتكامل والنهايات، الهندسة بجميع أشكالها (المربع، المستطيل، المعين، شبه المنحرف، المثلث، الدائرة، المضلعات، المجسمات)، الاحتمالات والمجموعات، والمتتاليات.
    - إذا طُلب وضع التنويع الذكي (smart_unique) اقترح في حقل visualDirection إخراجاً بصرياً فريداً ومبتكراً يميّز هذا الفيديو عن غيره (الألوان، الخلفية، الخط العربي، إطار البطاقات، الانتقال، التمييز، وشريط التقدم).
 6. لا تضع داخل visualData إلا الحقول الخاصة بتخطيط الشريحة المختار فقط.
@@ -222,7 +225,7 @@ export const slideItemSchema = {
     layout: {
       type: "STRING",
       description:
-        "One of: hero_hook, live_solve, long_division, vertical_arithmetic, sticks_math, geometry_angles, venn_sets, sequence_pattern, term_breakdown, quadratic_cross, visual_3d_solid, visual_proof, stats_chart, viral_puzzle, pause_challenge, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
+        "One of: hero_hook, live_solve, long_division, vertical_arithmetic, sticks_math, geometry_angles, geometry_construction, venn_sets, sequence_pattern, term_breakdown, quadratic_cross, visual_3d_solid, visual_proof, stats_chart, viral_puzzle, pause_challenge, equation_morph, step_equation, steps_list, radial_answer, number_strip, fraction_circle, area_model, number_line, right_triangle, balance_scale, find_mistake, split_compare, challenge_outro, animated_diagram",
     },
     theme: {
       type: "STRING",
@@ -742,6 +745,116 @@ export const slideItemSchema = {
           },
           required: ["questionExpr", "revealAnswer"],
         },
+        geometryConstruction: {
+          type: "OBJECT",
+          description:
+            "Required when layout is geometry_construction: declarative computational geometry graph with exact mathematical dependencies and synchronized virtual instruments. Only supply x,y for free 'point' nodes; dependent nodes MUST use refs.",
+          properties: {
+            xMin: { type: "NUMBER" },
+            xMax: { type: "NUMBER" },
+            yMin: { type: "NUMBER" },
+            yMax: { type: "NUMBER" },
+            showGrid: { type: "BOOLEAN" },
+            showAxes: { type: "BOOLEAN" },
+            unitLabel: { type: "STRING" },
+            showVerificationHud: { type: "BOOLEAN" },
+            verificationTarget: {
+              type: "STRING",
+              description: "Optional: circumcenter, incenter, centroid, orthocenter, pythagoras, custom",
+            },
+            nodes: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  id: { type: "STRING" },
+                  kind: {
+                    type: "STRING",
+                    description:
+                      "One of: point, midpoint, segment, line, ray, vector, polygon, perp_bisector, angle_bisector, altitude, median, perpendicular_line, parallel_line, line_intersection, circumcenter, incenter, centroid, orthocenter, circle_center_point, circumcircle, incircle, arc, tangent, tick_mark, parallel_mark, right_angle_mark, angle_mark, measure_length, measure_area, transform_translate, transform_rotate, transform_reflect, transform_dilate, region_fill, formula_callout",
+                  },
+                  label: { type: "STRING" },
+                  x: { type: "NUMBER" },
+                  y: { type: "NUMBER" },
+                  refs: { type: "ARRAY", items: { type: "STRING" } },
+                  param: { type: "NUMBER" },
+                  param2: { type: "NUMBER" },
+                  color: { type: "STRING", description: "accent, secondary, primary, ink, muted, success, warning" },
+                  dashed: { type: "BOOLEAN" },
+                  strokeWidth: { type: "NUMBER" },
+                  fillOpacity: { type: "NUMBER" },
+                  showLabel: { type: "BOOLEAN" },
+                  showValue: { type: "BOOLEAN" },
+                  helper: { type: "BOOLEAN" },
+                  draggable: { type: "BOOLEAN" },
+                  animStart: { type: "NUMBER" },
+                  animEnd: { type: "NUMBER" },
+                  hideAt: { type: "NUMBER" },
+                  easing: { type: "STRING" },
+                  text: { type: "STRING" },
+                  unit: { type: "STRING" },
+                },
+                required: ["id", "kind"],
+              },
+            },
+            instruments: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  id: { type: "STRING" },
+                  instrument: {
+                    type: "STRING",
+                    description: "One of: ruler, compass, protractor, set_square, pen, eraser, pointer",
+                  },
+                  targetNodeId: { type: "STRING" },
+                  fromRef: { type: "STRING" },
+                  toRef: { type: "STRING" },
+                  centerRef: { type: "STRING" },
+                  radiusRef: { type: "STRING" },
+                  vertexRef: { type: "STRING" },
+                  rayARef: { type: "STRING" },
+                  rayBRef: { type: "STRING" },
+                  animStart: { type: "NUMBER" },
+                  animEnd: { type: "NUMBER" },
+                  easing: { type: "STRING" },
+                  label: { type: "STRING" },
+                  startAngleDeg: { type: "NUMBER" },
+                  endAngleDeg: { type: "NUMBER" },
+                },
+                required: ["id", "instrument", "animStart", "animEnd"],
+              },
+            },
+            stepCues: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  at: { type: "NUMBER" },
+                  textAr: { type: "STRING" },
+                  textEn: { type: "STRING" },
+                  equation: { type: "STRING" },
+                },
+                required: ["at", "textAr"],
+              },
+            },
+            cameraKeyframes: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  at: { type: "NUMBER" },
+                  centerX: { type: "NUMBER" },
+                  centerY: { type: "NUMBER" },
+                  zoom: { type: "NUMBER" },
+                  easing: { type: "STRING" },
+                },
+                required: ["at", "centerX", "centerY", "zoom"],
+              },
+            },
+          },
+          required: ["xMin", "xMax", "yMin", "yMax", "nodes"],
+        },
       },
     },
   },
@@ -856,7 +969,7 @@ export const lessonArchitectSchema = {
           layoutHint: {
             type: "STRING",
             description:
-              "One of: hero_hook, live_solve, equation_morph, animated_diagram, steps_list, step_equation, radial_answer, long_division, vertical_arithmetic, sticks_math, geometry_angles, right_triangle, venn_sets, sequence_pattern, term_breakdown, quadratic_cross, visual_3d_solid, visual_proof, stats_chart, viral_puzzle, pause_challenge, fraction_circle, area_model, number_line, balance_scale, find_mistake, split_compare, challenge_outro",
+              "One of: hero_hook, live_solve, equation_morph, animated_diagram, geometry_construction, steps_list, step_equation, radial_answer, long_division, vertical_arithmetic, sticks_math, geometry_angles, right_triangle, venn_sets, sequence_pattern, term_breakdown, quadratic_cross, visual_3d_solid, visual_proof, stats_chart, viral_puzzle, pause_challenge, fraction_circle, area_model, number_line, balance_scale, find_mistake, split_compare, challenge_outro",
           },
           mathTarget: {
             type: "STRING",
@@ -1976,6 +2089,25 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
         ...(options && options.length > 0 ? { options } : {}),
       },
     };
+  } else if (layout === "geometry_construction") {
+    const sanitizedGc = sanitizeGeometryConstructionFromAI(rawVisual.geometryConstruction);
+    if (sanitizedGc) {
+      cleanVisual = { geometryConstruction: sanitizedGc };
+    } else {
+      const synth = synthesizeFallbackGeometryDiagram({
+        title: String(s.title || ""),
+        mainExpression: mainExpr,
+        secondaryExpression: secExpr,
+        narration: String(s.narration || ""),
+      });
+      if (synth) {
+        layout = "animated_diagram";
+        cleanVisual = { animatedDiagram: synth };
+      } else {
+        layout = normalizedSteps.length >= 2 ? "steps_list" : "step_equation";
+        cleanVisual = undefined;
+      }
+    }
   }
 
   const rawTone = String(rawVisual.cardTone || "");
@@ -2007,12 +2139,14 @@ export function normalizeSlidePayload(s: Record<string, unknown>, idx: number, e
                 ? Math.min(16, Math.max(baseDur, 2.4 + normalizedSteps.length * 1.45))
                 : layout === "sequence_pattern"
                   ? Math.max(baseDur, Math.min(12, 3.2 + seqCount * 0.85))
-                  : layout === "geometry_angles" ||
-                      layout === "venn_sets" ||
-                      layout === "term_breakdown" ||
-                      layout === "quadratic_cross" ||
-                      layout === "visual_3d_solid" ||
-                      layout === "visual_proof" ||
+                  : layout === "geometry_construction"
+                    ? Math.max(baseDur, 10.5)
+                    : layout === "geometry_angles" ||
+                        layout === "venn_sets" ||
+                        layout === "term_breakdown" ||
+                        layout === "quadratic_cross" ||
+                        layout === "visual_3d_solid" ||
+                        layout === "visual_proof" ||
                       layout === "stats_chart"
                     ? Math.max(baseDur, 5.8)
                     : layout === "pause_challenge" || layout === "viral_puzzle"

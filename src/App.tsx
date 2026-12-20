@@ -144,7 +144,6 @@ import {
 import { exportProjectVideo } from "./engine/videoExporter";
 import { validateProjectForExport } from "./engine/projectValidator";
 import {
-  buildCircumcenterConstructionData,
   create3DDemoProject,
   createAlgebraDemoProject,
   createCalculusDemoProject,
@@ -2603,13 +2602,25 @@ export default function App() {
     return report;
   };
 
-  const handleSelectGeoCase = (caseId: "acute" | "right" | "obtuse") => {
+  const handleSelectGeoCase = (caseId: string) => {
     const cur = project.slides[activeSlideIndex];
-    if (!cur || cur.layout !== "geometry_construction") return;
+    const gc = cur?.visualData?.geometryConstruction;
+    if (!cur || cur.layout !== "geometry_construction" || !gc) return;
+    const target = gc.cases?.find((c) => c.id === caseId);
+    if (!target) return;
+    const nextNodes = gc.nodes.map((n) => {
+      const nextPt = target.vertices?.[n.id];
+      if (!nextPt) return n;
+      return { ...n, x: nextPt.x, y: nextPt.y };
+    });
     handleUpdateSlide(activeSlideIndex, {
       visualData: {
         ...cur.visualData,
-        geometryConstruction: buildCircumcenterConstructionData(caseId),
+        geometryConstruction: {
+          ...gc,
+          activeCaseId: caseId,
+          nodes: nextNodes,
+        },
       },
     });
     setSeekSignal({ slideIndex: activeSlideIndex, timeSec: 0, nonce: Date.now() });

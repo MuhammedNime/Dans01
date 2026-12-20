@@ -25,6 +25,14 @@ import {
   resolveVisual3DSolidData,
   resolveVisualProofData,
 } from "./visual3dAndProofs.ts";
+import {
+  sanitizeGeometryConstructionFromAI,
+  validateGeometrySchemaIntegrity,
+} from "./aiDirectorSchema.ts";
+import {
+  solveGeometryConstruction,
+  verifyAdditionalGeometryRelationships,
+} from "./geometryEngine.ts";
 import type { MathSlide } from "../types.ts";
 
 export interface SlideValidationIssue {
@@ -808,6 +816,48 @@ export function validateSlide(slide: MathSlide): SlideValidationIssue[] {
     }
   }
 
+  if (slide.layout === "geometry_construction") {
+    const gc = vd.geometryConstruction;
+    if (!gc || !Array.isArray(gc.nodes) || gc.nodes.length === 0) {
+      issues.push({
+        severity: "error",
+        message: "بيانات الإنشاء الهندسي (geometryConstruction) مفقودة أو فارغة.",
+        fixable: false,
+      });
+    } else {
+      const schemaCheck = validateGeometrySchemaIntegrity(gc);
+      for (const err of schemaCheck.errors) {
+        issues.push({
+          severity: "error",
+          message: err,
+          fixable: true,
+        });
+      }
+      for (const warn of schemaCheck.warnings) {
+        issues.push({
+          severity: "warn",
+          message: warn,
+          fixable: true,
+        });
+      }
+      const sol = solveGeometryConstruction(gc);
+      for (const err of sol.errors) {
+        issues.push({
+          severity: "error",
+          message: err,
+          fixable: false,
+        });
+      }
+      for (const relErr of verifyAdditionalGeometryRelationships(sol)) {
+        issues.push({
+          severity: "error",
+          message: relErr,
+          fixable: false,
+        });
+      }
+    }
+  }
+
   return issues;
 }
 
@@ -1449,6 +1499,13 @@ export function autoFixSlide(rawSlide: MathSlide): MathSlide {
 
   if (slide.layout === "pause_challenge") {
     vd.pauseChallenge = resolvePauseChallengeData({ ...slide, visualData: vd });
+  }
+
+  if (slide.layout === "geometry_construction" && vd.geometryConstruction) {
+    const cleaned = sanitizeGeometryConstructionFromAI(vd.geometryConstruction);
+    if (cleaned) {
+      vd.geometryConstruction = cleaned;
+    }
   }
 
   return { ...slide, visualData: vd };

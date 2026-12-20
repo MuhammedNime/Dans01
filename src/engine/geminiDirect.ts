@@ -71,6 +71,7 @@ import {
   inferMathDomainFromTopic,
   resolveMathDomain,
 } from "./mathDomains";
+import { orchestrateGeneratedSlides } from "./mathOrchestrator";
 
 export type ApiKeyRole = "ai" | "vision" | "tts";
 
@@ -878,13 +879,13 @@ export async function generateLessonDirect(params: {
 
     if (rawSlides.length === 0) throw new Error("EMPTY_SLIDES_ARRAY");
 
-    setStageProgress(82, "معايرة الرسوم البيانية والتحقق الرياضي...");
-    const normalizedSlides = rawSlides
-      .map((s, idx) => normalizeSlidePayload(s, idx))
-      .filter((s) => Boolean(s.title || s.mainExpression || s.narration || s.steps.length > 0));
-    const fixedSlides = autoFixAllSlides(normalizedSlides as unknown as MathSlide[]);
-    const guardrailedSlides = enforceLessonDomainGuardrails(fixedSlides, mathDomain);
-    const slides = diversifyConsecutiveLayouts(guardrailedSlides);
+    setStageProgress(82, "توحيد المحركات ومعايرة الرسوم والتحقق الرياضي...");
+    const orchestrated = orchestrateGeneratedSlides({
+      rawSlides,
+      topic: params.topic || String(parsedMeta.title || "درس رياضيات"),
+      mathDomain,
+    });
+    const slides = orchestrated.slides;
 
     // Stage 3.5: Cross-slide AI Fact-Checker + JS structural validation + targeted repair
     const aiIssuesBySlide = new Map<number, string[]>();

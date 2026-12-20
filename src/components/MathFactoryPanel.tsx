@@ -34,7 +34,7 @@ interface MathFactoryPanelProps {
   onLoadDemo: (demoId: DemoProjectId) => void;
   onRunValidation: () => void;
   onAutoFixAll: () => void;
-  onSelectCase?: (caseId: "acute" | "right" | "obtuse") => void;
+  onSelectCase?: (caseId: string) => void;
   onUpdateVertex?: (nodeId: string, x: number, y: number) => void;
 }
 
@@ -193,25 +193,29 @@ export function MathFactoryPanel({
         {/* Active Geometry Construction Controls */}
         {gc && (
           <section className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3">
-            <div className="mb-2 text-xs font-extrabold text-emerald-900">
-              {t(lang, "triangleCases")}
-            </div>
-            <div className="mb-3 grid grid-cols-3 gap-2">
-              {(["acute", "right", "obtuse"] as const).map((cid) => (
-                <button
-                  key={cid}
-                  type="button"
-                  onClick={() => onSelectCase?.(cid)}
-                  className={`min-h-[40px] rounded-xl border text-xs font-bold transition ${
-                    gc.activeCaseId === cid
-                      ? "border-emerald-600 bg-emerald-600 text-white"
-                      : "border-emerald-200 bg-white text-emerald-900 hover:bg-emerald-50"
-                  }`}
-                >
-                  {t(lang, cid === "acute" ? "acuteCase" : cid === "right" ? "rightCase" : "obtuseCase")}
-                </button>
-              ))}
-            </div>
+            {gc.cases && gc.cases.length > 0 && (
+              <>
+                <div className="mb-2 text-xs font-extrabold text-emerald-900">
+                  {t(lang, "triangleCases")}
+                </div>
+                <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {gc.cases.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => onSelectCase?.(c.id)}
+                      className={`min-h-[40px] rounded-xl border px-2 text-xs font-bold transition ${
+                        gc.activeCaseId === c.id
+                          ? "border-emerald-600 bg-emerald-600 text-white"
+                          : "border-emerald-200 bg-white text-emerald-900 hover:bg-emerald-50"
+                      }`}
+                    >
+                      {lang === "en" ? c.labelEn || c.id : c.labelAr || c.id}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
 
             <p className="mb-2 text-[11px] font-bold text-emerald-800">
               {t(lang, "dragHint")}

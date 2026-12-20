@@ -599,21 +599,26 @@ export function renderActiveInstruments(
   if (!actions || actions.length === 0) return;
 
   for (const act of actions) {
-    if (globalProgress < act.animStart - 0.03 || globalProgress > act.animEnd + 0.03) continue;
+    const pad = 0.04;
+    if (globalProgress < act.animStart - pad || globalProgress > act.animEnd + pad) continue;
     const rawT = (globalProgress - act.animStart) / Math.max(0.0001, act.animEnd - act.animStart);
     const t = evaluateEasing(clamp01(rawT), act.easing || "easeInOutCubic");
 
-    // Soft fade in/out at boundary of action
-    const fadeIn = clamp01((globalProgress - (act.animStart - 0.03)) / 0.03);
-    const fadeOut = clamp01((act.animEnd + 0.03 - globalProgress) / 0.03);
-    const alpha = Math.min(fadeIn, fadeOut);
+    // 4-phase physical motion envelope: approach -> settle -> draw -> retreat
+    const approach = clamp01((globalProgress - (act.animStart - pad)) / pad);
+    const retreat = clamp01((act.animEnd + pad - globalProgress) / pad);
+    const alpha = Math.min(approach, retreat);
     if (alpha <= 0.02) continue;
+    const liftOffset = (1 - approach) * 18 + (1 - retreat) * -14;
 
     const getScreen = (id?: string): Point2D | null => {
       if (!id) return null;
       const pt = solution.entities.get(id)?.point;
       return pt ? tr.toScreen(pt) : null;
     };
+
+    ctx.save();
+    ctx.translate(0, liftOffset);
 
     if (act.instrument === "ruler") {
       const p1 = getScreen(act.fromRef);
@@ -632,6 +637,7 @@ export function renderActiveInstruments(
         const radiusPx = Math.hypot(radPt.x - center.x, radPt.y - center.y);
         const startDeg = act.startAngleDeg ?? 0;
         const endDeg = act.endAngleDeg ?? 360;
+        // Exact world-to-screen angle from center O to radius point A
         const baseRad = Math.atan2(radPt.y - center.y, radPt.x - center.x);
         const sweepRad = ((endDeg - startDeg) * Math.PI) / 180;
         const currentAngle = baseRad + sweepRad * t;
@@ -678,6 +684,8 @@ export function renderActiveInstruments(
         drawLaserPointer(ctx, p1, alpha, 0.5 + 0.5 * Math.sin(globalProgress * 28));
       }
     }
+
+    ctx.restore();
   }
 }
 

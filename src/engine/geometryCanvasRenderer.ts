@@ -284,20 +284,40 @@ export function drawGeometryConstructionBoard(
     if (ent.circle && (node.kind === "circumcircle" || node.kind === "incircle" || node.kind === "circle_center_point")) {
       const sc = tr.toScreen(ent.circle.center);
       const rPx = ent.circle.radius * tr.scale;
-      const startAng = 0;
-      const sweep = Math.PI * 2 * drawT;
+      // Lock start angle directly to referenced vertex (e.g., A for circumcircle)
+      // so the compass pencil nib and drawn arc leading tip stay 100% locked every frame!
+      const refStartId =
+        node.kind === "circumcircle"
+          ? node.refs?.[0]
+          : node.kind === "circle_center_point"
+            ? node.refs?.[1]
+            : undefined;
+      const refStartPt = refStartId ? solution.entities.get(refStartId)?.point : undefined;
+      const linkedCompass = data.instruments?.find(
+        (inst) => inst.instrument === "compass" && (inst.centerRef === "O" || inst.radiusRef === refStartId)
+      );
+      const effectiveT =
+        linkedCompass && node.kind === "circumcircle"
+          ? segmentProgress(p, linkedCompass.animStart, linkedCompass.animEnd, linkedCompass.easing || node.easing)
+          : drawT;
+      const startAng = refStartPt
+        ? Math.atan2(tr.toScreen(refStartPt).y - sc.y, tr.toScreen(refStartPt).x - sc.x)
+        : 0;
+      const sweep = Math.PI * 2 * effectiveT;
 
       ctx.save();
       ctx.globalAlpha = vis < 1 && node.hideAt ? vis : 1;
       ctx.strokeStyle = col;
       ctx.lineWidth = node.strokeWidth ?? 4;
       if (node.dashed) ctx.setLineDash([12, 8]);
-      ctx.beginPath();
-      ctx.arc(sc.x, sc.y, Math.max(2, rPx), startAng, startAng + sweep, false);
-      ctx.stroke();
+      if (effectiveT > 0.005) {
+        ctx.beginPath();
+        ctx.arc(sc.x, sc.y, Math.max(2, rPx), startAng, startAng + sweep, false);
+        ctx.stroke();
+      }
 
       // Subtle glowing halo on completion
-      if (drawT > 0.96) {
+      if (effectiveT > 0.96) {
         ctx.strokeStyle = col;
         ctx.globalAlpha = 0.16;
         ctx.lineWidth = 12;

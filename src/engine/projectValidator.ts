@@ -3,8 +3,12 @@ import type {
   ProjectValidationIssue,
   ProjectValidationReport,
 } from "../types";
+import { validateGeometrySchemaIntegrity } from "./aiDirectorSchema";
 import { verifyNumericEquation } from "./algebraEngine";
-import { solveGeometryConstruction } from "./geometryEngine";
+import {
+  solveGeometryConstruction,
+  verifyAdditionalGeometryRelationships,
+} from "./geometryEngine";
 import { validateSlide } from "./mathValidator";
 import { getEffectiveSlideDuration } from "./slideTiming";
 
@@ -54,9 +58,23 @@ export function validateProjectForExport(project: MathProject): ProjectValidatio
       });
     });
 
-    // 2. Deep computational geometry verification
+    // 2. Deep computational geometry verification (never trusts preset badges)
     if (slide.layout === "geometry_construction" && slide.visualData?.geometryConstruction) {
       const gc = slide.visualData.geometryConstruction;
+      const schemaCheck = validateGeometrySchemaIntegrity(gc);
+      for (let sIdx = 0; sIdx < schemaCheck.errors.length; sIdx++) {
+        issues.push({
+          id: `s${idx}_geo_schema_${sIdx}`,
+          slideIndex: idx,
+          slideTitle: title,
+          category: "geometry",
+          severity: "error",
+          messageAr: schemaCheck.errors[sIdx],
+          messageEn: schemaCheck.errors[sIdx],
+          autoFixable: true,
+          blockingExport: true,
+        });
+      }
       const sol = solveGeometryConstruction(gc);
       for (let eIdx = 0; eIdx < sol.errors.length; eIdx++) {
         issues.push({
@@ -67,6 +85,20 @@ export function validateProjectForExport(project: MathProject): ProjectValidatio
           severity: "error",
           messageAr: sol.errors[eIdx],
           messageEn: sol.errors[eIdx],
+          autoFixable: false,
+          blockingExport: true,
+        });
+      }
+      const relErrors = verifyAdditionalGeometryRelationships(sol);
+      for (let rIdx = 0; rIdx < relErrors.length; rIdx++) {
+        issues.push({
+          id: `s${idx}_geo_rel_${rIdx}`,
+          slideIndex: idx,
+          slideTitle: title,
+          category: "geometry",
+          severity: "error",
+          messageAr: relErrors[rIdx],
+          messageEn: relErrors[rIdx],
           autoFixable: false,
           blockingExport: true,
         });

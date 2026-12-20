@@ -1117,6 +1117,78 @@ export interface WorldToScreenTransform {
   toWorld: (p: Point2D) => Point2D;
 }
 
+/**
+ * Verifies extra geometric relationships (parallelism, perpendicularity, incenter equidistance)
+ * computed strictly from real coordinates — never trusts preset badges.
+ */
+export function verifyAdditionalGeometryRelationships(
+  solution: GeometrySolution
+): string[] {
+  const issues: string[] = [];
+  for (const ent of solution.entities.values()) {
+    if (!ent.valid) continue;
+    const { node } = ent;
+    const refs = node.refs || [];
+    if (node.kind === "parallel_line" && ent.line && refs[1]) {
+      const base = solution.entities.get(refs[1])?.line;
+      if (base) {
+        const crossMag = Math.abs(ent.line.a * base.b - ent.line.b * base.a);
+        if (crossMag > 1e-4) {
+          issues.push(`المستقيم الموازي "${node.id}" ليس موازياً بدقة للمرجع "${refs[1]}".`);
+        }
+      }
+    } else if (node.kind === "perpendicular_line" && ent.line && refs[1]) {
+      const base = solution.entities.get(refs[1])?.line;
+      if (base) {
+        const dotMag = Math.abs(ent.line.a * base.a + ent.line.b * base.b);
+        if (dotMag > 1e-4) {
+          issues.push(`المستقيم العمودي "${node.id}" ليس متعامداً بدقة مع المرجع "${refs[1]}".`);
+        }
+      }
+    } else if (node.kind === "incenter" && ent.point && refs.length >= 3) {
+      const a = solution.entities.get(refs[0])?.point;
+      const b = solution.entities.get(refs[1])?.point;
+      const c = solution.entities.get(refs[2])?.point;
+      if (a && b && c) {
+        const la = makeLineFromPoints(b, c);
+        const lb = makeLineFromPoints(c, a);
+        const lc = makeLineFromPoints(a, b);
+        if (la && lb && lc) {
+          const da = Math.abs(la.a * ent.point.x + la.b * ent.point.y + la.c);
+          const db = Math.abs(lb.a * ent.point.x + lb.b * ent.point.y + lb.c);
+          const dc = Math.abs(lc.a * ent.point.x + lc.b * ent.point.y + lc.c);
+          const diff = Math.max(Math.abs(da - db), Math.abs(db - dc), Math.abs(da - dc));
+          if (diff > 1e-4) {
+            issues.push(`مركز الدائرة الداخلة "${node.id}" غير متساوي البعد عن الأضلاع (diff=${diff.toFixed(5)}).`);
+          }
+        }
+      }
+    } else if (node.kind === "circumcircle" && ent.circle && refs.length >= 3) {
+      const pts = refs.slice(0, 3).map((r) => solution.entities.get(r)?.point);
+      for (let i = 0; i < pts.length; i++) {
+        const pt = pts[i];
+        if (!pt) continue;
+        const err = Math.abs(dist(ent.circle.center, pt) - ent.circle.radius);
+        if (err > 1e-4) {
+          issues.push(`الدائرة المحيطة "${node.id}" لا تمر بالرأس "${refs[i]}" (err=${err.toFixed(5)}).`);
+        }
+      }
+    }
+  }
+  return issues;
+}
+
+/**
+ * Returns the exact screen-space starting angle (radians) from center to targetRef
+ * so circles/arcs and the virtual compass pencil tip stay 100% locked together!
+ */
+export function computeScreenStartAngleRad(
+  centerScreen: Point2D,
+  targetScreen: Point2D
+): number {
+  return Math.atan2(targetScreen.y - centerScreen.y, targetScreen.x - centerScreen.x);
+}
+
 export function createIsotropicTransform(
   board: { x: number; y: number; w: number; h: number },
   bounds: { xMin: number; xMax: number; yMin: number; yMax: number },

@@ -9,7 +9,13 @@ export type SemanticCueKey =
   | "area"
   | "tangent"
   | "numerator"
-  | "denominator";
+  | "denominator"
+  | "midpoint"
+  | "perpBisector"
+  | "ruler"
+  | "compass"
+  | "equality"
+  | "intersection";
 
 export interface NarrationCueState {
   cues: Record<SemanticCueKey, number>;
@@ -97,6 +103,36 @@ const CUE_DEFS: {
     key: "denominator",
     label: "المقام",
     pattern: /(?:مقام|المقام|تحت|السفلي|الكل)/,
+  },
+  {
+    key: "midpoint",
+    label: "المنتصف",
+    pattern: /(?:منتصف|المنتصف|منصف|نصف|وسط|midpoint|bisect)/,
+  },
+  {
+    key: "perpBisector",
+    label: "المحور / العمود المنصف",
+    pattern: /(?:محور|المحور|عمود\s*منصف|عمودي|متعامد|perpendicular|bisector)/,
+  },
+  {
+    key: "ruler",
+    label: "المسطرة",
+    pattern: /(?:مسطره|المسطره|رسم|ارسم|نصل|صل|ruler|line|segment)/,
+  },
+  {
+    key: "compass",
+    label: "الفرجار",
+    pattern: /(?:فرجار|الفرجار|برجل|قوس|القوس|نفتح|compass|arc)/,
+  },
+  {
+    key: "equality",
+    label: "علامات التساوي",
+    pattern: /(?:متساوي|تساوي|متساويه|نفس\s*الطول|نصف\s*قطر|انصاف\s*اقطار|equal|congruent|tick)/,
+  },
+  {
+    key: "intersection",
+    label: "نقطة التقاطع",
+    pattern: /(?:تقاطع|التقاطع|يتقاطع|يلتقي|نقطه\s*الالتقاء|مركز|intersection|center)/,
   },
 ];
 
@@ -247,6 +283,12 @@ export function computeNarrationCueState(
     tangent: 0,
     numerator: 0,
     denominator: 0,
+    midpoint: 0,
+    perpBisector: 0,
+    ruler: 0,
+    compass: 0,
+    equality: 0,
+    intersection: 0,
   };
 
   for (let i = 0; i < normalizedWords.length; i++) {

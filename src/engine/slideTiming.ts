@@ -83,6 +83,9 @@ export function computeIdealSlideDuration(slide: MathSlide, narrationSpeed?: num
       layoutMin = Math.min(11, 3.0 + n * 0.9);
       break;
     }
+    case "geometry_construction":
+      layoutMin = 10.5;
+      break;
     case "geometry_angles":
     case "venn_sets":
     case "area_model":
