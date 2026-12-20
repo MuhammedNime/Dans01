@@ -21,13 +21,73 @@ googleProvider.setCustomParameters({
   prompt: "select_account",
 });
 
+export type GoogleAuthStep = "native_init" | "native_login" | "firebase_credential" | "web_popup";
+
+export interface AuthErrorDetails {
+  step: GoogleAuthStep | "unknown";
+  code: string;
+  message: string;
+}
+
+class TaggedAuthError extends Error {
+  step: GoogleAuthStep;
+  code: string;
+
+  constructor(step: GoogleAuthStep, original: unknown) {
+    const rawMsg =
+      original instanceof Error
+        ? original.message
+        : original && typeof original === "object" && "message" in original
+          ? String((original as { message?: unknown }).message || "")
+          : String(original || "Unknown authentication error");
+    const rawCode =
+      original && typeof original === "object" && "code" in original && (original as { code?: unknown }).code != null
+        ? String((original as { code?: unknown }).code)
+        : "";
+    const statusMatch = rawMsg.match(/\b(12500|12501|12502|28444|DEVELOPER_ERROR|10|16|7|8)\b/);
+    super(rawMsg);
+    this.name = "TaggedAuthError";
+    this.step = step;
+    this.code = rawCode || (statusMatch ? statusMatch[1] : "");
+  }
+}
+
+export function extractAuthErrorDetails(err: unknown): AuthErrorDetails {
+  if (err instanceof TaggedAuthError) {
+    return {
+      step: err.step,
+      code: err.code || "UNKNOWN",
+      message: (err.message || "").slice(0, 320),
+    };
+  }
+  const rawCode =
+    err && typeof err === "object" && "code" in err && (err as { code?: unknown }).code != null
+      ? String((err as { code?: unknown }).code)
+      : "";
+  const rawMsg =
+    err instanceof Error
+      ? err.message
+      : err && typeof err === "object" && "message" in err
+        ? String((err as { message?: unknown }).message || "")
+        : String(err || "");
+  const statusMatch = rawMsg.match(/\b(12500|12501|12502|28444|DEVELOPER_ERROR|10|16|7|8)\b/);
+  return {
+    step: "unknown",
+    code: rawCode || (statusMatch ? statusMatch[1] : "UNKNOWN"),
+    message: rawMsg.slice(0, 320),
+  };
+}
+
 let nativeSocialLoginInitPromise: Promise<void> | null = null;
 
 async function ensureNativeGoogleLoginInitialized(): Promise<void> {
   if (!nativeSocialLoginInitPromise) {
     const webClientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId || "";
     if (!webClientId) {
-      throw new Error("NATIVE_MISSING_WEB_CLIENT_ID");
+      throw new TaggedAuthError("native_init", {
+        code: "NATIVE_MISSING_WEB_CLIENT_ID",
+        message: "oAuthClientId (Web Client ID) is missing in firebase-applet-config.json",
+      });
     }
     nativeSocialLoginInitPromise = SocialLogin.initialize({
       google: {
@@ -36,7 +96,7 @@ async function ensureNativeGoogleLoginInitialized(): Promise<void> {
       },
     }).catch((err) => {
       nativeSocialLoginInitPromise = null;
-      throw err;
+      throw new TaggedAuthError("native_init", err);
     });
   }
   await nativeSocialLoginInitPromise;
@@ -55,21 +115,38 @@ export async function signInWithGoogleUnified(): Promise<UserCredential> {
           operationType: "signIn",
         } as UserCredential;
       }
-      throw err;
+      throw new TaggedAuthError("web_popup", err);
     }
   }
 
   await ensureNativeGoogleLoginInitialized();
-  const response = await SocialLogin.login({
-    provider: "google",
-    options: {
-      scopes: ["email", "profile"],
-      style: "standard",
-    },
-  });
+
+  let response;
+  try {
+    response = await SocialLogin.login({
+      provider: "google",
+      options: {
+        // Canonical scopes matching GoogleProvider.java defaults (avoids mismatched scope requests)
+        scopes: [
+          "https://www.googleapis.com/auth/userinfo.email",
+          "https://www.googleapis.com/auth/userinfo.profile",
+          "openid",
+        ],
+        style: "standard",
+        filterByAuthorizedAccounts: false,
+      },
+    });
+  } catch (loginErr) {
+    throw new TaggedAuthError("native_login", loginErr);
+  }
 
   if (response.result.responseType !== "online" || !response.result.idToken) {
-    throw new Error("NATIVE_GOOGLE_NO_ID_TOKEN");
+    const hasIdToken =
+      response.result.responseType === "online" && Boolean(response.result.idToken);
+    throw new TaggedAuthError("native_login", {
+      code: "NATIVE_GOOGLE_NO_ID_TOKEN",
+      message: `responseType=${String(response.result.responseType)} hasIdToken=${hasIdToken}`,
+    });
   }
 
   const credential = GoogleAuthProvider.credential(
@@ -84,9 +161,16 @@ export async function signInWithGoogleUnified(): Promise<UserCredential> {
         ? String((credErr as { code?: unknown }).code || "")
         : "";
     if (errCode === "auth/invalid-credential" && response.result.accessToken?.token) {
-      return signInWithCredential(auth, GoogleAuthProvider.credential(response.result.idToken));
+      try {
+        return await signInWithCredential(
+          auth,
+          GoogleAuthProvider.credential(response.result.idToken)
+        );
+      } catch (retryErr) {
+        throw new TaggedAuthError("firebase_credential", retryErr);
+      }
     }
-    throw credErr;
+    throw new TaggedAuthError("firebase_credential", credErr);
   }
 }
 

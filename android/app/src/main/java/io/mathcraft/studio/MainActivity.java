@@ -15,11 +15,13 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode >= GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MIN && requestCode < GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MAX) {
-            PluginHandle pluginHandle = this.bridge.getPlugin("SocialLogin");
-            if (pluginHandle != null) {
-                Plugin plugin = pluginHandle.getInstance();
-                if (plugin instanceof SocialLoginPlugin) {
-                    ((SocialLoginPlugin) plugin).handleGoogleLoginIntent(requestCode, data);
+            if (this.bridge != null) {
+                PluginHandle pluginHandle = this.bridge.getPlugin("SocialLogin");
+                if (pluginHandle != null) {
+                    Plugin plugin = pluginHandle.getInstance();
+                    if (plugin instanceof SocialLoginPlugin) {
+                        ((SocialLoginPlugin) plugin).handleGoogleLoginIntent(requestCode, data);
+                    }
                 }
             }
         }

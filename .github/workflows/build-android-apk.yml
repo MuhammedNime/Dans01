@@ -57,52 +57,139 @@ jobs:
           VITE_GEMINI_TTS_KEYS: ${{ secrets.GEMINI_TTS_KEYS }}
         run: npm run build
 
-      - name: Configure Google Services & Signing Secrets (if provided)
+      - name: Configure Google Services & Release Signing Keystore
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-            echo "Wrote android/app/google-services.json from GOOGLE_SERVICES_JSON secret."
-          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
-            echo "Wrote android/app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
-          elif [ -f "android/app/google-services.json" ]; then
-            echo "Using repository android/app/google-services.json."
-          else
-            echo "Notice: android/app/google-services.json not found; native Google Sign-In requires it."
+          set -euo pipefail
+
+          # 1. Require a fixed Release Keystore from GitHub Secrets (NEVER generate a new random key per build)
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "::error::Missing required secret ANDROID_KEYSTORE_BASE64. Refusing to generate a temporary keystore because a changing signing key breaks Android upgrades and Firebase/Google Sign-In SHA-1 verification."
+            echo "Add these GitHub Repository Secrets (Settings -> Secrets and variables -> Actions):"
+            echo "  - ANDROID_KEYSTORE_BASE64 (base64 of your fixed release .jks/.p12 keystore)"
+            echo "  - ANDROID_KEYSTORE_PASSWORD"
+            echo "  - ANDROID_KEY_ALIAS"
+            echo "  - ANDROID_KEY_PASSWORD (optional if same as ANDROID_KEYSTORE_PASSWORD)"
+            exit 1
+          fi
+          if [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] || [ -z "${ANDROID_KEY_ALIAS}" ]; then
+            echo "::error::ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS secrets are both required when ANDROID_KEYSTORE_BASE64 is configured."
+            exit 1
           fi
 
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > android/app/release-keystore.jks
-            echo "ANDROID_KEYSTORE_PATH=$(pwd)/android/app/release-keystore.jks" >> "$GITHUB_ENV"
-            echo "ANDROID_KEYSTORE_PASSWORD_RESOLVED=${ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_ALIAS_RESOLVED=${ANDROID_KEY_ALIAS}" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_PASSWORD_RESOLVED=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
-            echo "=== Release Signing Certificate Fingerprints (for Firebase SHA-1 / SHA-256) ==="
-            keytool -list -v -keystore android/app/release-keystore.jks -alias "${ANDROID_KEY_ALIAS}" -storepass "${ANDROID_KEYSTORE_PASSWORD}" | grep -E "SHA1:|SHA256:" || true
-          else
-            KEYSTORE_FILE="$(pwd)/android/app/ci-release-keystore.p12"
-            rm -f "$KEYSTORE_FILE"
-            keytool -genkeypair -v \
-              -storetype PKCS12 \
-              -keystore "$KEYSTORE_FILE" \
-              -storepass mathcraft2026 \
-              -alias mathcraftrelease \
-              -keypass mathcraft2026 \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=MathCraft Studio,O=MathCraft,C=US"
-            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "ANDROID_KEYSTORE_PASSWORD_RESOLVED=mathcraft2026" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_ALIAS_RESOLVED=mathcraftrelease" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_PASSWORD_RESOLVED=mathcraft2026" >> "$GITHUB_ENV"
+          KS_FILE="$(pwd)/android/app/release-keystore.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > "$KS_FILE"
+          KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+
+          # Verify the fixed keystore opens cleanly & extract its SHA-1 / SHA-256 (never print passwords)
+          KS_LIST=$(keytool -list -v -keystore "$KS_FILE" -alias "${ANDROID_KEY_ALIAS}" -storepass "${ANDROID_KEYSTORE_PASSWORD}")
+          KS_SHA1=$(printf '%s\n' "$KS_LIST" | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//' | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
+          KS_SHA256=$(printf '%s\n' "$KS_LIST" | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
+          KS_SHA1_HEX=$(printf '%s' "$KS_SHA1" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+
+          echo "ANDROID_KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD_RESOLVED=${ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS_RESOLVED=${ANDROID_KEY_ALIAS}" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD_RESOLVED=${KEY_PASS}" >> "$GITHUB_ENV"
+          echo "KEYSTORE_SHA1=${KS_SHA1}" >> "$GITHUB_ENV"
+          echo "KEYSTORE_SHA256=${KS_SHA256}" >> "$GITHUB_ENV"
+          echo "=== Fixed Release Keystore Certificate Fingerprints ==="
+          echo "Alias: ${ANDROID_KEY_ALIAS}"
+          echo "SHA-1:   ${KS_SHA1}"
+          echo "SHA-256: ${KS_SHA256}"
+
+          # 2. Materialize google-services.json if provided via Secrets or already in repo
+          GS_SOURCE="missing"
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            GS_SOURCE="secret:GOOGLE_SERVICES_JSON"
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n\t ' | base64 -d > android/app/google-services.json
+            GS_SOURCE="secret:GOOGLE_SERVICES_JSON_BASE64"
+          elif [ -f "android/app/google-services.json" ]; then
+            GS_SOURCE="repo:android/app/google-services.json"
           fi
+          echo "GS_SOURCE=${GS_SOURCE}" >> "$GITHUB_ENV"
+
+          # 3. Validate google-services.json compatibility against firebase-applet-config.json & io.mathcraft.studio
+          KS_SHA1_HEX="$KS_SHA1_HEX" GS_SOURCE="$GS_SOURCE" node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const outEnv = (k, v) => fs.appendFileSync(process.env.GITHUB_ENV, `${k}=${v}\n`);
+            const fbCfg = JSON.parse(fs.readFileSync("firebase-applet-config.json", "utf8"));
+            const expectedPkg = "io.mathcraft.studio";
+            const gsPath = path.join("android", "app", "google-services.json");
+            const ksSha1Hex = (process.env.KS_SHA1_HEX || "").toLowerCase();
+
+            if (!fs.existsSync(gsPath)) {
+              console.log("::warning::android/app/google-services.json is missing! Native Google Sign-In will fail until you download it from Firebase Console for io.mathcraft.studio and add it as GitHub Secret GOOGLE_SERVICES_JSON.");
+              outEnv("GS_STATUS", "missing");
+              outEnv("GS_SHA1_MATCH", "no-file");
+              outEnv("GS_WEB_CLIENT_MATCH", "no-file");
+              process.exit(0);
+            }
+
+            let gs;
+            try {
+              gs = JSON.parse(fs.readFileSync(gsPath, "utf8"));
+            } catch (e) {
+              console.log("::error::android/app/google-services.json is not valid JSON.");
+              process.exit(1);
+            }
+
+            const pInfo = gs.project_info || {};
+            if (pInfo.project_id !== fbCfg.projectId) {
+              console.log(`::warning::google-services.json project_id (${pInfo.project_id}) != firebase-applet-config.json projectId (${fbCfg.projectId}).`);
+            }
+            if (String(pInfo.project_number || "") !== String(fbCfg.messagingSenderId || "")) {
+              console.log(`::warning::google-services.json project_number (${pInfo.project_number}) != messagingSenderId (${fbCfg.messagingSenderId}).`);
+            }
+
+            const clients = Array.isArray(gs.client) ? gs.client : [];
+            const matchClient = clients.find(c => c?.client_info?.android_client_info?.package_name === expectedPkg);
+            if (!matchClient) {
+              console.log(`::warning::google-services.json does NOT contain package_name "${expectedPkg}". Register the Android app with package "${expectedPkg}" in Firebase Console and re-download google-services.json.`);
+              outEnv("GS_STATUS", "missing-package");
+              outEnv("GS_SHA1_MATCH", "false");
+              outEnv("GS_WEB_CLIENT_MATCH", "false");
+              process.exit(0);
+            }
+
+            const oauthClients = Array.isArray(matchClient.oauth_client) ? matchClient.oauth_client : [];
+            const androidOauth = oauthClients.filter(o => Number(o.client_type) === 1);
+            const webOauth = oauthClients.filter(o => Number(o.client_type) === 3);
+
+            const hasSha1Match = androidOauth.some(o => {
+              const h = String(o?.android_info?.certificate_hash || "").replace(/:/g, "").toLowerCase();
+              return h && ksSha1Hex && h === ksSha1Hex && o?.android_info?.package_name === expectedPkg;
+            });
+
+            const hasWebMatch = webOauth.some(o => String(o.client_id || "") === String(fbCfg.oAuthClientId || ""));
+
+            if (androidOauth.length === 0) {
+              console.log("::warning::google-services.json has NO Android OAuth client (client_type=1) for io.mathcraft.studio. Add the APK SHA-1 and SHA-256 in Firebase Console -> Project Settings -> Your apps -> Android app (io.mathcraft.studio), then re-download google-services.json!");
+            } else if (!hasSha1Match) {
+              console.log("::warning::Release Keystore SHA-1 does NOT match any certificate_hash inside google-services.json for io.mathcraft.studio! Register the SHA-1 printed above in Firebase Console and re-download google-services.json.");
+            } else {
+              console.log("OK: Release Keystore SHA-1 matches google-services.json Android OAuth client (client_type=1) for io.mathcraft.studio.");
+            }
+
+            if (!hasWebMatch) {
+              console.log(`::warning::google-services.json Web OAuth client (client_type=3) does not match firebase-applet-config.json oAuthClientId (${fbCfg.oAuthClientId}). Enable Google Sign-In in Firebase Authentication and re-download google-services.json.`);
+            } else {
+              console.log("OK: google-services.json Web OAuth client (client_type=3) matches firebase-applet-config.json.");
+            }
+
+            outEnv("GS_STATUS", `ok (${process.env.GS_SOURCE})`);
+            outEnv("GS_SHA1_MATCH", String(hasSha1Match));
+            outEnv("GS_WEB_CLIENT_MATCH", String(hasWebMatch));
+          '
 
       - name: Sync Capacitor Android project
         run: npx cap sync android
@@ -119,8 +206,9 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
-      - name: Verify APK integrity, alignment, and v1/v2/v3 signatures
+      - name: Verify APK integrity, alignment, and final signing certificate fingerprints
         run: |
+          set -euo pipefail
           mkdir -p release-output
           BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           OUT_APK="release-output/MathCraft-App-v4.0.${{ github.run_number }}.apk"
@@ -140,6 +228,11 @@ jobs:
             APK_SHA1=$(printf '%s\n' "$KT_OUT" | grep -m1 "SHA1:" | sed 's/.*SHA1:[[:space:]]*//')
             APK_SHA256=$(printf '%s\n' "$KT_OUT" | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//')
           fi
+          if [ "$APK_SHA1" != "${KEYSTORE_SHA1}" ]; then
+            echo "::error::Final APK SHA-1 (${APK_SHA1}) does not match configured Release Keystore SHA-1 (${KEYSTORE_SHA1})!"
+            exit 1
+          fi
+
           APK_SIZE_MB=$(awk "BEGIN {printf \"%.2f MB\", $(stat -c%s "$OUT_APK") / 1048576}")
           APK_FILE_SHA256=$(sha256sum "$OUT_APK" | awk '{print $1}')
 
@@ -147,7 +240,39 @@ jobs:
           echo "APK_SHA256=${APK_SHA256:-not-found}" >> "$GITHUB_ENV"
           echo "APK_SIZE_MB=${APK_SIZE_MB}" >> "$GITHUB_ENV"
           echo "APK_FILE_SHA256=${APK_FILE_SHA256}" >> "$GITHUB_ENV"
-          echo "Verified APK | Package: io.mathcraft.studio | Size: ${APK_SIZE_MB} | SHA1: ${APK_SHA1}"
+
+          echo "================================================================"
+          echo "FINAL APK SIGNING FINGERPRINTS (Register BOTH in Firebase Console)"
+          echo "Package Name : io.mathcraft.studio"
+          echo "APK SHA-1    : ${APK_SHA1}"
+          echo "APK SHA-256  : ${APK_SHA256}"
+          echo "APK Size     : ${APK_SIZE_MB}"
+          echo "google-services.json : ${GS_STATUS} | SHA-1 match: ${GS_SHA1_MATCH} | Web Client match: ${GS_WEB_CLIENT_MATCH}"
+          echo "================================================================"
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### MathCraft Studio Android APK Verification"
+              echo ""
+              echo "| Field | Value |"
+              echo "| --- | --- |"
+              echo "| Package Name | \`io.mathcraft.studio\` |"
+              echo "| Signing Mode | Fixed Release Keystore (from GitHub Secrets) |"
+              echo "| **Final APK SHA-1 (Firebase)** | \`${APK_SHA1}\` |"
+              echo "| **Final APK SHA-256 (Firebase)** | \`${APK_SHA256}\` |"
+              echo "| APK Size | \`${APK_SIZE_MB}\` |"
+              echo "| File SHA-256 | \`${APK_FILE_SHA256}\` |"
+              echo "| \`google-services.json\` | \`${GS_STATUS}\` |"
+              echo "| Android OAuth SHA-1 Match | \`${GS_SHA1_MATCH}\` |"
+              echo "| Web OAuth Client ID Match | \`${GS_WEB_CLIENT_MATCH}\` |"
+              echo ""
+              echo "Register **both** \`SHA-1\` and \`SHA-256\` above in **Firebase Console → Project Settings → General → Your apps → Android app (\`io.mathcraft.studio\`)**, then re-download \`google-services.json\` and update the \`GOOGLE_SERVICES_JSON\` GitHub Secret."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Cleanup temporary keystore file
+        if: always()
+        run: rm -f android/app/release-keystore.jks android/app/ci-release-keystore.p12
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -162,13 +287,14 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v4.0.{0}', github.run_number) }}
           name: "استوديو ماث كرافت APK (v4.0.${{ github.run_number }})"
           body: |
-            تطبيق أندرويد جديد كلياً من الصفر باسم وحزمة جديدة (`io.mathcraft.studio`).
+            تطبيق أندرويد **استوديو ماث كرافت** (`io.mathcraft.studio`) موقّع بمفتاح Release Keystore ثابت.
             - **App Name:** `استوديو ماث كرافت`
             - **Package Name:** `io.mathcraft.studio`
             - **الحجم:** `${{ env.APK_SIZE_MB }}`
             - **SHA-1 (لـ Firebase):** `${{ env.APK_SHA1 }}`
             - **SHA-256 (لـ Firebase):** `${{ env.APK_SHA256 }}`
             - **بصمة الملف (File SHA-256):** `${{ env.APK_FILE_SHA256 }}`
+            - **حالة `google-services.json`:** `${{ env.GS_STATUS }}` (SHA-1 match: `${{ env.GS_SHA1_MATCH }}`, Web client match: `${{ env.GS_WEB_CLIENT_MATCH }}`)
             - حمّل ملف `.apk` مباشرة من قسم **Assets** أسفل هذه الصفحة.
           draft: false
           prerelease: false

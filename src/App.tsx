@@ -37,7 +37,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { auth, signInWithGoogleUnified, signOutUnified } from "./firebase";
+import { auth, extractAuthErrorDetails, signInWithGoogleUnified, signOutUnified } from "./firebase";
 import {
   buildActiveDraftCloudPayload,
   buildBrandKitCloudPayload,
@@ -891,55 +891,58 @@ export default function App() {
         });
       }
     } catch (err) {
-      const code =
-        err && typeof err === "object" && "code" in err
-          ? String((err as { code?: unknown }).code || "")
-          : "";
-      const msg = err instanceof Error ? err.message : String(err || "");
+      const { step, code, message: msg } = extractAuthErrorDetails(err);
       const lower = msg.toLowerCase();
+      const diag = `[${step} | ${code}${msg ? ` | ${msg}` : ""}]`;
 
       if (code === "auth/popup-closed-by-user" || lower.includes("popup-closed-by-user") || code === "auth/cancelled-popup-request") {
         const msgText =
-          "لم تكتمل عملية تسجيل الدخول عبر النافذة المنبثقة (أُغلقت النافذة قبل تأكيد الجلسة). إذا اخترت بريدك وعادت النافذة دون دخول، افتح التطبيق مباشرة في متصفح Chrome/Safari واسمح بالنوافذ المنبثقة وملفات الارتباط.";
+          `لم تكتمل عملية تسجيل الدخول عبر النافذة المنبثقة. إذا اخترت بريدك وعادت النافذة دون دخول، افتح التطبيق مباشرة في Chrome/Safari واسمح بالنوافذ المنبثقة وملفات الارتباط. ${diag}`;
         setErrorMsg(msgText);
         setAuthToast({ kind: "info", text: msgText });
         return;
       }
 
-      if (lower.includes("cancel") || lower.includes("12501") || lower.includes("user denied")) {
+      if (lower.includes("cancel") || /\b12501\b/.test(code) || /\b12501\b/.test(msg) || lower.includes("user denied")) {
         const msgText = Capacitor.isNativePlatform()
-          ? "لم يكتمل تسجيل الدخول عبر Google بعد اختيار الحساب للحزمة (io.mathcraft.studio). تأكد من مطابقة بصمة SHA-1 وملف google-services.json لهذا المعرّف في مشروع Firebase."
-          : "تم إلغاء نافذة تسجيل الدخول بحساب Google قبل إتمام التحقق.";
+          ? `أُلغيت أو قوطعت عملية Google Sign-In بعد اختيار الحساب (${step}). ${diag}`
+          : `تم إلغاء نافذة تسجيل الدخول بحساب Google قبل إتمام التحقق. ${diag}`;
         setErrorMsg(msgText);
         setAuthToast({ kind: "info", text: msgText });
         return;
       }
 
       if (Capacitor.isNativePlatform()) {
+        if (step === "firebase_credential") {
+          const credErr = `نجح اختيار حساب Google لكن رفض Firebase Auth بيانات الاعتماد للحزمة (io.mathcraft.studio). تحقّق من تفعيل Google Sign-In ومطابقة مشروع Firebase. ${diag}`;
+          setErrorMsg(credErr);
+          setAuthToast({ kind: "error", text: credErr });
+          return;
+        }
         if (
-          lower.includes("10") ||
+          /\b(10|16|12500|28444)\b/.test(code) ||
+          /\b(10|16|12500|28444)\b/.test(msg) ||
           lower.includes("developer_error") ||
+          lower.includes("failed to authorize") ||
+          lower.includes("cannot get getauthorizationresultfromintent") ||
           lower.includes("no credentials available") ||
           lower.includes("cannot find a matching credential") ||
           lower.includes("google_services") ||
-          lower.includes("missing") ||
-          lower.includes("16") ||
-          lower.includes("28444") ||
-          lower.includes("failed to authorize")
+          lower.includes("native_missing_web_client_id")
         ) {
           const nativeErr =
-            "فشل التحقق من حساب Google للحزمة (io.mathcraft.studio): يجب ربط بصمة SHA-1 لهذه النسخة وملف google-services.json في مشروع Firebase وتفعيل Google Sign-In.";
+            `فشل التحقق الأصلي من Google للحزمة (io.mathcraft.studio): راجع مطابقة بصمة SHA-1 وSHA-256 وملف google-services.json ومفعّل Google Sign-In في Firebase Console. ${diag}`;
           setErrorMsg(nativeErr);
           setAuthToast({ kind: "error", text: nativeErr });
           return;
         }
-        const nativeGeneric = `تعذّر تسجيل الدخول الأصلي بحساب Google${msg ? `: ${msg}` : ""}.`;
+        const nativeGeneric = `تعذّر تسجيل الدخول الأصلي بحساب Google (io.mathcraft.studio). ${diag}`;
         setErrorMsg(nativeGeneric);
         setAuthToast({ kind: "error", text: nativeGeneric });
         return;
       }
       if (code === "auth/unauthorized-domain" || msg.includes("unauthorized-domain")) {
-        const domErr = `نطاق التطبيق الحالي (${window.location.hostname}) غير مضاف في النطاقات المصرح بها (Authorized Domains) بمشروع Firebase.`;
+        const domErr = `نطاق التطبيق الحالي (${window.location.hostname}) غير مضاف في النطاقات المصرح بها (Authorized Domains) بمشروع Firebase. ${diag}`;
         setErrorMsg(domErr);
         setAuthToast({ kind: "error", text: domErr });
         return;
@@ -949,25 +952,25 @@ export default function App() {
         msg.includes("operation-not-supported-in-this-environment")
       ) {
         const envErr =
-          "تسجيل الدخول المنبثق عبر Google غير مدعوم داخل هذه البيئة (WebView). افتح التطبيق من متصفح عادي للمزامنة السحابية.";
+          `تسجيل الدخول المنبثق عبر Google غير مدعوم داخل هذه البيئة (WebView). افتح التطبيق من متصفح عادي للمزامنة السحابية. ${diag}`;
         setErrorMsg(envErr);
         setAuthToast({ kind: "error", text: envErr });
         return;
       }
       if (code === "auth/popup-blocked" || msg.includes("popup-blocked")) {
         const popErr =
-          "المتصفح حظر نافذة تسجيل الدخول المنبثقة. اسمح بالنوافذ المنبثقة لهذا الموقع وحاول مجدداً.";
+          `المتصفح حظر نافذة تسجيل الدخول المنبثقة. اسمح بالنوافذ المنبثقة لهذا الموقع وحاول مجدداً. ${diag}`;
         setErrorMsg(popErr);
         setAuthToast({ kind: "error", text: popErr });
         return;
       }
       if (code === "auth/operation-not-allowed" || msg.includes("operation-not-allowed")) {
-        const allowErr = "تسجيل الدخول بحساب Google غير مفعّل في إعدادات Firebase Authentication.";
+        const allowErr = `تسجيل الدخول بحساب Google غير مفعّل في إعدادات Firebase Authentication. ${diag}`;
         setErrorMsg(allowErr);
         setAuthToast({ kind: "error", text: allowErr });
         return;
       }
-      const fallbackErr = `تعذّر تسجيل الدخول بحساب Google${code ? ` (${code})` : msg ? ` (${msg})` : ""}. تأكد من السماح بالنوافذ المنبثقة وحاول مجدداً.`;
+      const fallbackErr = `تعذّر تسجيل الدخول بحساب Google. ${diag}`;
       setErrorMsg(fallbackErr);
       setAuthToast({ kind: "error", text: fallbackErr });
     } finally {
