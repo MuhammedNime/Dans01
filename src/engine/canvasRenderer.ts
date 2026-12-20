@@ -1,6 +1,7 @@
 import type { ChannelBrand, DiagramColorRole, MathSlide, VideoAspectRatio } from "../types";
 import { computeAnimatedDiagramFrame } from "./animatedDiagram";
 import { type AspectRatioSpec, getAspectRatioSpec } from "./aspectRatio";
+import { drawGeometryConstructionBoard } from "./geometryCanvasRenderer";
 import { computeLogoPlacement } from "./brandLogoLayout";
 import {
   drawRichMath,
@@ -8153,6 +8154,48 @@ function renderSlideFrameInner(
         ctx.fillText(pc.revealRule, centerX, baseTop + 515);
       }
       ctx.restore();
+    }
+  } else if (slide.layout === "geometry_construction" && slide.visualData?.geometryConstruction) {
+    const gc = slide.visualData.geometryConstruction;
+    const board = { x: 64, y: stageCenterY - 385, w: 952, h: 660 };
+    drawGeometryConstructionBoard(ctx, {
+      board,
+      data: gc,
+      progress,
+      elapsedSec: slideElapsedSec,
+      palette,
+      visualStyle,
+      lang: visualStyle?.studioLanguage || "ar",
+      fontSans: fontPair.canvasSans,
+    });
+    if (slide.mainExpression) {
+      drawRichMath(ctx, slide.mainExpression, {
+        cx: centerX,
+        cy: stageCenterY + 325,
+        baseSize: 50,
+        maxWidth: 880,
+        inkColor: palette.ink,
+        accentColor: palette.accent,
+        accentPart: slide.accentPart,
+        alpha: enter,
+        notationMode,
+      });
+    }
+    if (slide.badgeText) {
+      drawPill(
+        ctx,
+        slide.badgeText,
+        centerX,
+        stageCenterY + 410,
+        palette.accentSoft,
+        palette.accent,
+        palette.accent,
+        32,
+        enter,
+        notationMode,
+        palette.accent,
+        fontPair.canvasSans
+      );
     }
   }
 

@@ -68,6 +68,7 @@ import type {
   VideoAspectRatio,
 } from "../types";
 import { KatexMath, SemanticMathContext } from "./KatexMath";
+import { GeometryStageCanvas } from "./GeometryStageCanvas";
 
 function easeOutCubic(x: number): number {
   const clamped = Math.max(0, Math.min(1, x));
@@ -273,6 +274,7 @@ interface KatexStageProps {
     width?: number;
   };
   onAddFreehandStroke?: (stroke: FreehandStroke) => void;
+  onMoveGeometryVertex?: (nodeId: string, x: number, y: number) => void;
 }
 
 export function KatexStage({
@@ -288,6 +290,7 @@ export function KatexStage({
   onDragLogo,
   drawMode,
   onAddFreehandStroke,
+  onMoveGeometryVertex,
 }: KatexStageProps) {
   const spec = getAspectRatioSpec(aspectRatio);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -9245,6 +9248,66 @@ export function KatexStage({
               </div>
             );
           })()}
+
+          {slide.layout === "geometry_construction" && slide.visualData?.geometryConstruction && (
+            <>
+              <GeometryStageCanvas
+                board={{ x: 64, y: stageCenterY - 385, w: 952, h: 660 }}
+                data={slide.visualData.geometryConstruction}
+                progress={progress}
+                elapsedSec={slideElapsedSec}
+                palette={palette}
+                visualStyle={visualStyle}
+                lang={visualStyle?.studioLanguage || "ar"}
+                fontSans={fontPair.canvasSans}
+                interactive={!drawMode?.enabled && Boolean(onMoveGeometryVertex)}
+                onMoveVertex={onMoveGeometryVertex}
+              />
+              {slide.mainExpression && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: `${stageCenterY + 292}px`,
+                    opacity: enter,
+                  }}
+                  className="flex justify-center pointer-events-none"
+                >
+                  <KatexMath
+                    expr={slide.mainExpression}
+                    notationMode={notationMode}
+                    accentColor={palette.accent}
+                    fontSizePx={50}
+                    maxWidthPx={880}
+                    color={palette.ink}
+                  />
+                </div>
+              )}
+              {slide.badgeText && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: `${stageCenterY + 378}px`,
+                    opacity: enter,
+                  }}
+                  className="flex justify-center pointer-events-none"
+                >
+                  <StagePill
+                    text={slide.badgeText}
+                    bgColor={palette.accentSoft}
+                    textColor={palette.accent}
+                    borderColor={palette.accent}
+                    fontSize={32}
+                    notationMode={notationMode}
+                    accentColor={palette.accent}
+                  />
+                </div>
+              )}
+            </>
+          )}
         </div>
         </div>
 

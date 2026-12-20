@@ -470,7 +470,8 @@ async function exportWithWebCodecsMp4(
   project: MathProject,
   avatarImage: HTMLImageElement | null,
   pipMediaElement: HTMLImageElement | HTMLVideoElement | null,
-  onProgress: (percent: number, statusText: string) => void
+  onProgress: (percent: number, statusText: string) => void,
+  signal?: AbortSignal
 ): Promise<ExportResult> {
   const isNative = isNativeCapacitorRuntime();
   const sampleRate = 48000;
@@ -700,6 +701,7 @@ async function exportWithWebCodecsMp4(
     const yieldStep = isNative ? 3 : 6;
 
     for (let f = 0; f < totalFrames; f++) {
+      if (signal?.aborted) throw new Error("EXPORT_CANCELLED");
       if (encoderError) throw encoderError;
       const t = f / fps;
 
@@ -825,7 +827,8 @@ async function exportWithMediaRecorder(
   project: MathProject,
   avatarImage: HTMLImageElement | null,
   pipMediaElement: HTMLImageElement | HTMLVideoElement | null,
-  onProgress: (percent: number, statusText: string) => void
+  onProgress: (percent: number, statusText: string) => void,
+  signal?: AbortSignal
 ): Promise<ExportResult> {
   const fps = project.brand.visualStyle?.exportFps === 60 ? 60 : 30;
   const dims = getExportDimensions(
@@ -1035,6 +1038,10 @@ async function exportWithMediaRecorder(
 
     await new Promise<void>((resolve) => {
       const tick = () => {
+        if (signal?.aborted) {
+          resolve();
+          return;
+        }
         const elapsed = (performance.now() - startWall) / 1000;
         if (elapsed >= totalDuration) {
           ctx.save();
@@ -1120,6 +1127,9 @@ async function exportWithMediaRecorder(
       recorder.stop();
     }
     const result = await recordingFinished;
+    if (signal?.aborted) {
+      throw new Error("EXPORT_CANCELLED");
+    }
     onProgress(98, "تجهيز ملف الفيديو للحفظ...");
     return result;
   } finally {
@@ -1162,18 +1172,24 @@ async function exportWithMediaRecorder(
 
 export async function exportProjectVideo(
   project: MathProject,
-  onProgress: (percent: number, statusText: string) => void
+  onProgress: (percent: number, statusText: string) => void,
+  options?: { signal?: AbortSignal }
 ): Promise<ExportResult> {
+  const signal = options?.signal;
+  if (signal?.aborted) throw new Error("EXPORT_CANCELLED");
   const [avatarImage, pipMediaElement] = await Promise.all([
     loadAvatarImage(project.brand.avatarDataUrl),
     loadPipMediaElement(project.brand.visualStyle?.pipOverlay),
   ]);
 
   try {
-    return await exportWithWebCodecsMp4(project, avatarImage, pipMediaElement, onProgress);
+    return await exportWithWebCodecsMp4(project, avatarImage, pipMediaElement, onProgress, signal);
   } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.message === "EXPORT_CANCELLED")) {
+      throw new Error("EXPORT_CANCELLED");
+    }
     // Fallback cleanly to MediaRecorder if WebCodecs H.264/AAC is unsupported in this browser
     console.warn("Fast WebCodecs MP4 unavailable, falling back to MediaRecorder:", err);
-    return exportWithMediaRecorder(project, avatarImage, pipMediaElement, onProgress);
+    return exportWithMediaRecorder(project, avatarImage, pipMediaElement, onProgress, signal);
   }
 }

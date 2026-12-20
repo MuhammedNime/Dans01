@@ -902,6 +902,31 @@ export function StagePreview({
                     })
                 : undefined
             }
+            onMoveGeometryVertex={
+              onUpdateSlide && currentSlide.visualData?.geometryConstruction
+                ? (nodeId, x, y) => {
+                    const gc = currentSlide.visualData!.geometryConstruction!;
+                    const nextNodes = gc.nodes.map((n) =>
+                      n.id === nodeId ? { ...n, x, y } : n
+                    );
+                    const nextCases = gc.cases?.map((c) =>
+                      c.id === gc.activeCaseId
+                        ? { ...c, vertices: { ...c.vertices, [nodeId]: { x, y } } }
+                        : c
+                    );
+                    onUpdateSlide(activeSlideIndex, {
+                      visualData: {
+                        ...currentSlide.visualData,
+                        geometryConstruction: {
+                          ...gc,
+                          nodes: nextNodes,
+                          cases: nextCases,
+                        },
+                      },
+                    });
+                  }
+                : undefined
+            }
           />
         )}
         {showEndScreenPreview && activeRatio === "16:9" && (

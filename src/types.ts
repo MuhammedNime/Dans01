@@ -27,7 +27,8 @@ export type SlideLayout =
   | "stats_chart"
   | "viral_puzzle"
   | "pause_challenge"
-  | "challenge_outro";
+  | "challenge_outro"
+  | "geometry_construction";
 
 export type SlideTheme = "light" | "dark" | "navy" | "chalkboard" | "paper";
 
@@ -314,6 +315,7 @@ export interface SlideVisualData {
   statsChart?: StatsChartData;
   viralPuzzle?: ViralPuzzleData;
   pauseChallenge?: PauseChallengeData;
+  geometryConstruction?: GeometryConstructionData;
 }
 
 export type Visual3DSolidKind =
@@ -645,6 +647,10 @@ export interface BrandVisualStyle {
   showChapterBumpers?: boolean;
   showPinnedFormula?: boolean;
   youtubeGrowth?: YoutubeGrowthPack;
+  studioLanguage?: StudioLanguage;
+  editorMode?: StudioEditorMode;
+  motionTemplate?: MotionTemplateId;
+  teacherCharacter?: TeacherCharacterSettings;
 }
 
 export interface OverlaySettings {
@@ -902,3 +908,201 @@ export interface YoutubeGrowthPack {
   }[];
   englishDescription?: string;
 }
+
+// ============================================================
+// Math Motion Engine — Upgraded Computational Geometry & Factory Types
+// ============================================================
+
+export type StudioLanguage = "ar" | "en";
+export type StudioEditorMode = "auto" | "pro";
+
+export type AnimationEasing =
+  | "linear"
+  | "easeInQuad"
+  | "easeOutQuad"
+  | "easeInOutQuad"
+  | "easeInCubic"
+  | "easeOutCubic"
+  | "easeInOutCubic"
+  | "easeOutBack"
+  | "easeInOutSine"
+  | "spring";
+
+export type MotionTemplateId =
+  | "interactive_whiteboard"
+  | "engineering_notebook"
+  | "modern_motion"
+  | "dark_board"
+  | "clean_white"
+  | "math_lab"
+  | "animated_cards"
+  | "cartoon_teacher";
+
+export interface TeacherCharacterSettings {
+  enabled: boolean;
+  style: "scholar" | "engineer" | "friendly";
+  position: "bottom_left" | "bottom_right";
+  scale?: number; // 0.7 to 1.3
+  gesture?: "auto" | "point" | "explain" | "celebrate";
+}
+
+export type GeoColorRole = "accent" | "secondary" | "primary" | "ink" | "muted" | "success" | "warning";
+
+export type GeoNodeKind =
+  | "point"
+  | "midpoint"
+  | "segment"
+  | "line"
+  | "ray"
+  | "vector"
+  | "polygon"
+  | "perp_bisector"
+  | "angle_bisector"
+  | "altitude"
+  | "median"
+  | "perpendicular_line"
+  | "parallel_line"
+  | "line_intersection"
+  | "circumcenter"
+  | "incenter"
+  | "centroid"
+  | "orthocenter"
+  | "circle_center_point"
+  | "circumcircle"
+  | "incircle"
+  | "arc"
+  | "tangent"
+  | "tick_mark"
+  | "parallel_mark"
+  | "right_angle_mark"
+  | "angle_mark"
+  | "measure_length"
+  | "measure_area"
+  | "transform_translate"
+  | "transform_rotate"
+  | "transform_reflect"
+  | "transform_dilate"
+  | "region_fill"
+  | "formula_callout";
+
+export interface GeoNode {
+  id: string;
+  kind: GeoNodeKind;
+  label?: string;
+  // Coordinates (used by free points & callouts)
+  x?: number;
+  y?: number;
+  // Dependency node IDs (safe allow-listed symbolic refs)
+  refs?: string[];
+  // Optional numeric parameters
+  param?: number; // e.g., rotation degrees, scale factor, tick count, translation dx
+  param2?: number; // e.g., translation dy, radius override, arc end angle
+  // Visual styling
+  color?: GeoColorRole;
+  dashed?: boolean;
+  strokeWidth?: number;
+  fillOpacity?: number;
+  showLabel?: boolean;
+  showValue?: boolean;
+  helper?: boolean; // Can be hidden on conclusion step
+  draggable?: boolean; // True for user-editable vertices
+  // Frame-accurate animation window (normalized 0..1 of slide duration)
+  animStart?: number;
+  animEnd?: number;
+  easing?: AnimationEasing;
+  // Optional visibility hide window (e.g., hide helpers at end)
+  hideAt?: number;
+  // Optional equation/text for callouts
+  text?: string;
+  // Optional unit label
+  unit?: string;
+}
+
+export type GeoInstrumentKind =
+  | "ruler"
+  | "compass"
+  | "protractor"
+  | "set_square"
+  | "pen"
+  | "eraser"
+  | "pointer";
+
+export interface GeoInstrumentAction {
+  id: string;
+  instrument: GeoInstrumentKind;
+  // Referenced geometry nodes so instrument tracks real computed coordinates!
+  targetNodeId?: string;
+  fromRef?: string;
+  toRef?: string;
+  centerRef?: string;
+  radiusRef?: string;
+  vertexRef?: string;
+  rayARef?: string;
+  rayBRef?: string;
+  animStart: number; // 0..1
+  animEnd: number;   // 0..1
+  easing?: AnimationEasing;
+  label?: string;
+  startAngleDeg?: number;
+  endAngleDeg?: number;
+}
+
+export interface GeoCameraKeyframe {
+  at: number; // 0..1
+  centerX: number; // world coord
+  centerY: number; // world coord
+  zoom: number; // 0.6..2.5
+  easing?: AnimationEasing;
+}
+
+export interface GeoCaseVariant {
+  id: string;
+  labelAr: string;
+  labelEn: string;
+  vertices: Record<string, { x: number; y: number }>;
+  noteAr?: string;
+  noteEn?: string;
+}
+
+export interface GeometryConstructionData {
+  // Mathematical coordinate plane bounds (world units, isotropic scale!)
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  showGrid?: boolean;
+  showAxes?: boolean;
+  unitLabel?: string;
+  nodes: GeoNode[];
+  instruments?: GeoInstrumentAction[];
+  cameraKeyframes?: GeoCameraKeyframe[];
+  cases?: GeoCaseVariant[];
+  activeCaseId?: string;
+  // Dynamic caption banner updated per step (synced with animation progress)
+  stepCues?: { at: number; textAr: string; textEn?: string; equation?: string }[];
+  // Show live computed verification badge (e.g., OA = OB = OC)
+  showVerificationHud?: boolean;
+  verificationTarget?: "circumcenter" | "incenter" | "centroid" | "orthocenter" | "pythagoras" | "custom";
+}
+
+export interface ProjectValidationIssue {
+  id: string;
+  slideIndex: number; // -1 for project-level
+  slideTitle: string;
+  category: "math" | "geometry" | "algebra" | "layout" | "audio" | "timing" | "asset";
+  severity: "error" | "warning" | "info";
+  messageAr: string;
+  messageEn: string;
+  autoFixable?: boolean;
+  blockingExport?: boolean;
+}
+
+export interface ProjectValidationReport {
+  ok: boolean;
+  canExport: boolean;
+  errorCount: number;
+  warningCount: number;
+  issues: ProjectValidationIssue[];
+  checkedAt: string;
+}
+

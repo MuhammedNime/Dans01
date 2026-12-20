@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ClipboardCheck,
   Cloud,
+  Compass,
   Copy,
   Download,
   Eye,
@@ -141,6 +142,17 @@ import {
   parseScriptTextToSlides,
 } from "./engine/scriptImporter";
 import { exportProjectVideo } from "./engine/videoExporter";
+import { validateProjectForExport } from "./engine/projectValidator";
+import {
+  buildCircumcenterConstructionData,
+  create3DDemoProject,
+  createAlgebraDemoProject,
+  createCalculusDemoProject,
+  createCircumcenterDemoProject,
+  createFractionsDemoProject,
+} from "./engine/circumcenterDemo";
+import { MathFactoryPanel, type DemoProjectId } from "./components/MathFactoryPanel";
+import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
 import { EXTRA_PRESETS, FORMAT_STYLE_OPTIONS, INITIAL_PROJECT, PRESET_TOPICS } from "./presets";
 import type {
   AbHookVariant,
@@ -370,6 +382,10 @@ export default function App() {
 
   const [seekSignal, setSeekSignal] = useState<PreviewSeekSignal | null>(null);
   const [isImprovingSlide, setIsImprovingSlide] = useState(false);
+  const [showFactoryPanel, setShowFactoryPanel] = useState(false);
+  const [validationReport, setValidationReport] =
+    useState<import("./types").ProjectValidationReport | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
 
   const [topicInput, setTopicInput] = useState("");
   const [problemImage, setProblemImage] = useState<ProblemImagePayload | null>(null);
@@ -2553,9 +2569,90 @@ export default function App() {
     }));
   };
 
+  const handleLoadDemoProject = (demoId: DemoProjectId) => {
+    const base = project.brand;
+    const next =
+      demoId === "circumcenter"
+        ? createCircumcenterDemoProject(base)
+        : demoId === "algebra"
+          ? createAlgebraDemoProject(base)
+          : demoId === "calculus"
+            ? createCalculusDemoProject(base)
+            : demoId === "fractions"
+              ? createFractionsDemoProject(base)
+              : create3DDemoProject(base);
+    setProject(next);
+    setActiveSlideIndex(demoId === "circumcenter" ? 1 : 0);
+    setActiveScreen("editor");
+    setSeekSignal({ slideIndex: demoId === "circumcenter" ? 1 : 0, timeSec: 0, nonce: Date.now() });
+    const report = validateProjectForExport(next);
+    setValidationReport(report);
+    setNoticeMsg(`تم تحميل مشروع الاختبار الموثّق: ${next.title}`);
+    setErrorMsg(null);
+  };
+
+  const handleRunValidation = () => {
+    const report = validateProjectForExport(project);
+    setValidationReport(report);
+    if (report.ok) {
+      setNoticeMsg("جميع الفحوصات الرياضية والهندسية ناجحة ✓");
+      setErrorMsg(null);
+    } else {
+      setErrorMsg(`تم اكتشاف ${report.errorCount} خطأ رياضي يمنع التصدير حتى يتم تصحيحه.`);
+    }
+    return report;
+  };
+
+  const handleSelectGeoCase = (caseId: "acute" | "right" | "obtuse") => {
+    const cur = project.slides[activeSlideIndex];
+    if (!cur || cur.layout !== "geometry_construction") return;
+    handleUpdateSlide(activeSlideIndex, {
+      visualData: {
+        ...cur.visualData,
+        geometryConstruction: buildCircumcenterConstructionData(caseId),
+      },
+    });
+    setSeekSignal({ slideIndex: activeSlideIndex, timeSec: 0, nonce: Date.now() });
+  };
+
+  const handleUpdateGeoVertex = (nodeId: string, x: number, y: number) => {
+    const cur = project.slides[activeSlideIndex];
+    const gc = cur?.visualData?.geometryConstruction;
+    if (!cur || !gc) return;
+    const nextNodes = gc.nodes.map((n) => (n.id === nodeId ? { ...n, x, y } : n));
+    const nextCases = gc.cases?.map((c) =>
+      c.id === gc.activeCaseId ? { ...c, vertices: { ...c.vertices, [nodeId]: { x, y } } } : c
+    );
+    handleUpdateSlide(activeSlideIndex, {
+      visualData: {
+        ...cur.visualData,
+        geometryConstruction: { ...gc, nodes: nextNodes, cases: nextCases },
+      },
+    });
+  };
+
+  const handleCancelExport = () => {
+    exportAbortRef.current?.abort();
+    setExportStatus("تم إلغاء التصدير...");
+  };
+
   const handleExportVideo = async () => {
     setErrorMsg(null);
     setNoticeMsg(null);
+
+    // Mandatory pre-export mathematical validation gate
+    const report = validateProjectForExport(project);
+    setValidationReport(report);
+    if (!report.canExport) {
+      setShowFactoryPanel(true);
+      setErrorMsg(
+        `تم إيقاف التصدير لوجود ${report.errorCount} خطأ رياضي غير محلول. راجع تقرير الفحص.`
+      );
+      return;
+    }
+
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
     setIsExporting(true);
     setExportProgress(0);
     setExportStatus("تحضير لوحة التصيير...");
@@ -2563,10 +2660,14 @@ export default function App() {
       setActiveScreen("export");
     }
     try {
-      const result = await exportProjectVideo(project, (pct, msg) => {
-        setExportProgress(pct);
-        setExportStatus(msg);
-      });
+      const result = await exportProjectVideo(
+        project,
+        (pct, msg) => {
+          setExportProgress(pct);
+          setExportStatus(msg);
+        },
+        { signal: controller.signal }
+      );
       const safeName = (project.title || "math-short").replace(/[^\w\u0600-\u06FF-]+/g, "_").slice(0, 40);
       const filename = `${safeName}.${result.extension}`;
 
@@ -2594,8 +2695,14 @@ export default function App() {
           : "تم تصدير الفيديو بالخيارات التي حددتها بنجاح."
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "فشل تصدير الفيديو.");
+      if (err instanceof Error && err.message === "EXPORT_CANCELLED") {
+        setNoticeMsg("تم إلغاء تصدير الفيديو.");
+        setExportStatus("ملغي");
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "فشل تصدير الفيديو.");
+      }
     } finally {
+      exportAbortRef.current = null;
       setIsExporting(false);
     }
   };
@@ -2626,13 +2733,19 @@ export default function App() {
         saveProjectToDb(projectToExport).catch(() => {});
       }
 
+      const controller = new AbortController();
+      exportAbortRef.current = controller;
       setIsExporting(true);
       setExportProgress(0);
       setExportStatus("تحضير لوحة التصيير...");
-      const result = await exportProjectVideo(projectToExport, (pct, msg) => {
-        setExportProgress(pct);
-        setExportStatus(msg);
-      });
+      const result = await exportProjectVideo(
+        projectToExport,
+        (pct, msg) => {
+          setExportProgress(pct);
+          setExportStatus(msg);
+        },
+        { signal: controller.signal }
+      );
       const safeName = (projectToExport.title || "math-short").replace(/[^\w\u0600-\u06FF-]+/g, "_").slice(0, 40);
       const filename = `${safeName}.${result.extension}`;
 
@@ -2660,8 +2773,14 @@ export default function App() {
           : "تم توليد الأصوات الناقصة وتصدير الفيديو بنجاح."
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "تعذّر توليد الصوت وتصدير الفيديو.");
+      if (err instanceof Error && err.message === "EXPORT_CANCELLED") {
+        setNoticeMsg("تم إلغاء تصدير الفيديو.");
+        setExportStatus("ملغي");
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "تعذّر توليد الصوت وتصدير الفيديو.");
+      }
     } finally {
+      exportAbortRef.current = null;
       setIsPreparingMissingTtsAndExport(false);
       setIsExporting(false);
     }
@@ -3330,6 +3449,20 @@ export default function App() {
                   {quotaStatus.pools.ai.readyKeys}/{quotaStatus.pools.ai.totalKeys}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setValidationReport(validateProjectForExport(project));
+                setShowFactoryPanel(true);
+              }}
+              title="مختبر الهندسة والاختبارات"
+              className="min-h-[40px] flex items-center gap-1 px-2.5 rounded-xl border border-sky-200 bg-sky-50 text-sky-900 text-xs font-bold hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Compass className="w-3.5 h-3.5 shrink-0 text-sky-600" />
+              <span className="hidden sm:inline">
+                {project.brand.visualStyle?.studioLanguage === "en" ? "Math Lab" : "مختبر الهندسة"}
+              </span>
             </button>
             {authReady && (
               cloudUser ? (
@@ -4853,6 +4986,24 @@ export default function App() {
                     onUpdateBrand={handleUpdateBrand}
                     onUpdateSlide={handleUpdateSlide}
                   />
+                  <div className="mt-3">
+                    <MultiTrackTimeline
+                      slides={project.slides}
+                      audioSettings={project.brand.audioSettings}
+                      activeSlideIndex={activeSlideIndex}
+                      localTime={seekSignal?.slideIndex === activeSlideIndex ? seekSignal.timeSec : 0}
+                      lang={project.brand.visualStyle?.studioLanguage || "ar"}
+                      onSelectSlide={setActiveSlideIndex}
+                      onSeek={(slideIndex, timeSec) =>
+                        setSeekSignal({ slideIndex, timeSec, nonce: Date.now() })
+                      }
+                      onUpdateDuration={(idx, durationSec) =>
+                        handleUpdateSlide(idx, { durationSec })
+                      }
+                      onDuplicateSlide={handleDuplicateSlide}
+                      onDeleteSlide={handleDeleteSlide}
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -5584,6 +5735,15 @@ export default function App() {
                           }}
                         />
                       </div>
+                      {isExporting && (
+                        <button
+                          type="button"
+                          onClick={handleCancelExport}
+                          className="self-start min-h-[38px] px-3.5 rounded-xl border border-rose-300 bg-rose-50 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors"
+                        >
+                          إلغاء التصدير
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="flex flex-col gap-2.5">
@@ -6337,6 +6497,26 @@ export default function App() {
           </div>
         </div>
       )}
+      <MathFactoryPanel
+        open={showFactoryPanel}
+        onClose={() => setShowFactoryPanel(false)}
+        visualStyle={project.brand.visualStyle || {}}
+        activeSlide={project.slides[activeSlideIndex]}
+        validationReport={validationReport}
+        onUpdateVisualStyle={handleUpdateVisualStyle}
+        onLoadDemo={handleLoadDemoProject}
+        onRunValidation={() => {
+          handleRunValidation();
+        }}
+        onAutoFixAll={() => {
+          handleAutoFixAllSlides();
+          setTimeout(() => {
+            handleRunValidation();
+          }, 50);
+        }}
+        onSelectCase={handleSelectGeoCase}
+        onUpdateVertex={handleUpdateGeoVertex}
+      />
     </div>
   );
 }
