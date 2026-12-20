@@ -220,9 +220,9 @@ jobs:
 
           BADGING=$("$BUILD_TOOLS/aapt2" dump badging "$OUT_APK")
           printf '%s\n' "$BADGING" | head -n 5
-          APK_PKG=$(printf '%s\n' "$BADGING" | grep -m1 "^package:" | sed -n "s/.*name='\([^']*\)'.*/\1/p")
-          APK_VCODE=$(printf '%s\n' "$BADGING" | grep -m1 "^package:" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
-          APK_VNAME=$(printf '%s\n' "$BADGING" | grep -m1 "^package:" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          APK_PKG=$(printf '%s\n' "$BADGING" | grep -m1 "^package:" | sed -n "s/^package:[[:space:]]*name='\([^']*\)'.*/\1/p")
+          APK_VCODE=$(printf '%s\n' "$BADGING" | grep -m1 "^package:" | sed -n "s/.*[[:space:]]versionCode='\([^']*\)'.*/\1/p")
+          APK_VNAME=$(printf '%s\n' "$BADGING" | grep -m1 "^package:" | sed -n "s/.*[[:space:]]versionName='\([^']*\)'.*/\1/p")
 
           if [ "$APK_PKG" != "io.mathcraft.studio" ]; then
             echo "::error::APK package mismatch: expected io.mathcraft.studio, got ${APK_PKG}"
