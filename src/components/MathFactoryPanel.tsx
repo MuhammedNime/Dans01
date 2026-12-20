@@ -1,16 +1,26 @@
+import { useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
   Compass,
+  Download,
   FlaskConical,
   Globe,
   PlayCircle,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   UserCheck,
   Wrench,
   X,
 } from "lucide-react";
+import {
+  checkForAppUpdate,
+  downloadAndInstallAppUpdate,
+  openInstallPermissionSettings,
+  type UpdateCheckResult,
+} from "../engine/appUpdater";
+import { notificationService } from "../engine/notificationService";
 import { t } from "../engine/i18n";
 import { solveGeometryConstruction } from "../engine/geometryEngine";
 import type {
@@ -62,6 +72,14 @@ export function MathFactoryPanel({
   onSelectCase,
   onUpdateVertex,
 }: MathFactoryPanelProps) {
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateDownloading, setUpdateDownloading] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<number>(0);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [needsInstallPermission, setNeedsInstallPermission] = useState(false);
+
   if (!open) return null;
 
   const lang: StudioLanguage = visualStyle.studioLanguage === "en" ? "en" : "ar";
@@ -69,6 +87,98 @@ export function MathFactoryPanel({
   const gc = activeSlide?.layout === "geometry_construction" ? activeSlide.visualData?.geometryConstruction : undefined;
   const geoSolution = gc ? solveGeometryConstruction(gc) : null;
   const teacher = visualStyle.teacherCharacter || { enabled: false, style: "engineer" as const, position: "bottom_left" as const };
+
+  const handleCheckUpdate = async () => {
+    setUpdateChecking(true);
+    setUpdateError(null);
+    setUpdateStatusMsg(null);
+    setNeedsInstallPermission(false);
+    try {
+      const res = await checkForAppUpdate();
+      setUpdateInfo(res);
+      if (res.message) {
+        setUpdateStatusMsg(res.message);
+      } else if (res.updateAvailable && res.latest) {
+        setUpdateStatusMsg(
+          lang === "en"
+            ? `New version available: ${res.latest.tagName}`
+            : `يتوفر إصدار جديد: ${res.latest.tagName} (النسخة المثبّتة: ${res.current.versionName})`
+        );
+        void notificationService.emitEvent("update_available", {
+          titleAr: `يتوفر تحديث جديد (${res.latest.tagName})`,
+          titleEn: `Update available (${res.latest.tagName})`,
+          bodyAr: `اضغط للتحميل مع التحقق من التوقيع الرسمي لـ io.mathcraft.studio.`,
+          bodyEn: `Tap to download with signature verification for io.mathcraft.studio.`,
+          channelId: "app_updates",
+          route: "updates",
+          dedupKey: `update_avail:${res.latest.tagName}`,
+        });
+      } else {
+        setUpdateStatusMsg(
+          lang === "en"
+            ? `You are on the latest version (${res.current.versionName}).`
+            : `أنت تستخدم أحدث إصدار متاح (${res.current.versionName}).`
+        );
+      }
+      if (res.isNative && res.updateAvailable && !res.canInstallPackages) {
+        setNeedsInstallPermission(true);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || "");
+      setUpdateError(
+        lang === "en"
+          ? `Update check failed: ${msg}`
+          : `تعذّر التحقق من التحديثات (${msg}).`
+      );
+    } finally {
+      setUpdateChecking(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!updateInfo?.latest) return;
+    setUpdateDownloading(true);
+    setUpdateProgress(0);
+    setUpdateError(null);
+    try {
+      const status = await downloadAndInstallAppUpdate(updateInfo.latest, (pct) => {
+        setUpdateProgress(pct);
+      });
+      if (status === "permission_required") {
+        setNeedsInstallPermission(true);
+        setUpdateStatusMsg(
+          lang === "en"
+            ? "Allow installing unknown apps for MathCraft Studio, then tap install again."
+            : "يرجى تفعيل إذن تثبيت التطبيقات من هذا المصدر لاستوديو ماث كرافت ثم اضغط تثبيت مجدداً."
+        );
+      } else {
+        setNeedsInstallPermission(false);
+        setUpdateStatusMsg(
+          lang === "en"
+            ? "Verified APK signature matched. Android installer opened — your projects remain saved."
+            : "تم التحقق من مطابقة توقيع التحديث وفتح مثبّت أندرويد — جميع مشاريعك وبياناتك محفوظة."
+        );
+        void notificationService.emitEvent("update_downloaded", {
+          titleAr: `تم تنزيل التحديث (${updateInfo.latest.tagName})`,
+          titleEn: `Update downloaded (${updateInfo.latest.tagName})`,
+          bodyAr: "تم التحقق من سلامة وتوقيع ملف APK وجاهز للتثبيت.",
+          bodyEn: "APK signature verified and ready to install.",
+          channelId: "app_updates",
+          route: "updates",
+          dedupKey: `update_done:${updateInfo.latest.tagName}`,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || "");
+      setUpdateError(
+        lang === "en"
+          ? `Update failed: ${msg}`
+          : `تعذّر تحميل أو التحقق من التحديث: ${msg}`
+      );
+    } finally {
+      setUpdateDownloading(false);
+    }
+  };
 
   return (
     <div
@@ -401,6 +511,87 @@ export function MathFactoryPanel({
                 </div>
               ))}
             </div>
+          )}
+        </section>
+
+        {/* Android In-App Updates (GitHub Releases + Signature Verification) */}
+        <section className="mb-3 rounded-2xl border border-sky-200 bg-sky-50/60 p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-900">
+              <RefreshCw className={`h-4 w-4 text-sky-600 ${updateChecking ? "animate-spin" : ""}`} />
+              <span>{lang === "en" ? "App Updates (GitHub Releases)" : "تحديثات التطبيق (GitHub Releases)"}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCheckUpdate}
+              disabled={updateChecking || updateDownloading}
+              className="min-h-[36px] rounded-lg bg-sky-600 px-3 text-[11px] font-bold text-white hover:bg-sky-700 disabled:opacity-60"
+            >
+              {updateChecking
+                ? lang === "en" ? "Checking..." : "جارٍ التحقق..."
+                : lang === "en" ? "Check for Updates" : "تحقق من وجود تحديث"}
+            </button>
+          </div>
+          {updateInfo && (
+            <div className="mb-1.5 text-[11px] font-bold text-slate-700">
+              {lang === "en" ? "Installed" : "المثبّت"}: {updateInfo.current.versionName} (code {updateInfo.current.versionCode})
+              {updateInfo.latest ? ` • ${lang === "en" ? "Latest" : "الأحدث"}: ${updateInfo.latest.tagName}` : ""}
+            </div>
+          )}
+          {updateStatusMsg && (
+            <div className="mb-1.5 rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-800">
+              {updateStatusMsg}
+            </div>
+          )}
+          {updateError && (
+            <div className="mb-1.5 rounded-lg bg-rose-100 px-2.5 py-1.5 text-[11px] font-bold text-rose-900">
+              {updateError}
+            </div>
+          )}
+          {updateDownloading && (
+            <div className="mb-2 h-2 w-full overflow-hidden rounded-full bg-sky-100">
+              <div
+                className="h-full bg-sky-600 transition-all"
+                style={{ width: `${updateProgress}%` }}
+              />
+            </div>
+          )}
+          {updateInfo?.isNative && updateInfo.updateAvailable && updateInfo.latest && (
+            <div className="flex flex-wrap items-center gap-2">
+              {needsInstallPermission && (
+                <button
+                  type="button"
+                  onClick={() => openInstallPermissionSettings()}
+                  className="min-h-[36px] rounded-lg border border-amber-300 bg-amber-50 px-3 text-[11px] font-bold text-amber-900"
+                >
+                  {lang === "en" ? "Allow Install Permission" : "منح إذن تثبيت التحديثات"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleInstallUpdate}
+                disabled={updateDownloading}
+                className="flex min-h-[36px] items-center gap-1 rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>
+                  {updateDownloading
+                    ? `${lang === "en" ? "Downloading" : "جارٍ التحميل"} ${updateProgress}%`
+                    : lang === "en" ? "Download & Install" : "تحميل وتثبيت التحديث"}
+                </span>
+              </button>
+            </div>
+          )}
+          {!updateInfo?.isNative && updateInfo?.updateAvailable && updateInfo.latest && (
+            <a
+              href={updateInfo.latest.htmlUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-emerald-600 px-3 text-[11px] font-bold text-white hover:bg-emerald-700"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{lang === "en" ? "Open Release Page" : "فتح صفحة الإصدار الجديد"}</span>
+            </a>
           )}
         </section>
 

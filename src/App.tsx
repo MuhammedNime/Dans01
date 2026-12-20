@@ -3,6 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import {
   Activity,
+  Bell,
   Camera,
   CheckCircle2,
   ChevronDown,
@@ -151,6 +152,10 @@ import {
   createFractionsDemoProject,
 } from "./engine/circumcenterDemo";
 import { MathFactoryPanel, type DemoProjectId } from "./components/MathFactoryPanel";
+import { JobsCenterModal } from "./components/JobsCenterModal";
+import { jobManager } from "./engine/jobManager";
+import { notificationService } from "./engine/notificationService";
+import { backgroundBridge } from "./engine/backgroundBridge";
 import { MultiTrackTimeline } from "./components/MultiTrackTimeline";
 import { EXTRA_PRESETS, FORMAT_STYLE_OPTIONS, INITIAL_PROJECT, PRESET_TOPICS } from "./presets";
 import type {
@@ -217,6 +222,10 @@ export default function App() {
     text: string;
   } | null>(null);
   const [isExtendingLesson, setIsExtendingLesson] = useState(false);
+  const [showJobsModal, setShowJobsModal] = useState(false);
+  const [jobsModalTab, setJobsModalTab] = useState<"jobs" | "notifications" | "settings">("jobs");
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [activeJobCount, setActiveJobCount] = useState(0);
 
   const cloudBootstrapUidRef = useRef<string | null>(null);
   const lastCloudDraftHashRef = useRef<string>("");
@@ -233,6 +242,78 @@ export default function App() {
   useEffect(() => {
     latestSavedProjectsRef.current = savedProjects;
   }, [savedProjects]);
+
+  useEffect(() => {
+    let alive = true;
+    const syncCounts = () => {
+      if (!alive) return;
+      setUnreadNotifCount(jobManager.getUnreadCount());
+      const jobs = jobManager.getJobs();
+      setActiveJobCount(
+        jobs.filter((j) =>
+          j.status === "RUNNING" || j.status === "QUEUED" || j.status === "RETRYING" || j.status === "WAITING_NETWORK"
+        ).length
+      );
+    };
+
+    jobManager.setHooks({
+      onJobChanged: (job) => {
+        void notificationService.syncJobNotification(job);
+        void notificationService.syncJobToCloud(job);
+      },
+    });
+
+    const unsub = jobManager.subscribe(syncCounts);
+
+    void jobManager.init().then(async () => {
+      syncCounts();
+      const nativeJobs = await backgroundBridge.getNativeJobs();
+      if (nativeJobs.length > 0) {
+        await jobManager.mergeServerJobs(nativeJobs);
+      }
+      await notificationService.init({
+        onAction: (action, payload) => {
+          if (action === "pause" && payload.jobId) {
+            void jobManager.pauseJob(payload.jobId);
+          } else if (action === "resume" && payload.jobId) {
+            void jobManager.resumeJob(payload.jobId);
+          } else if (action === "cancel" && payload.jobId) {
+            if (exportAbortRef.current) exportAbortRef.current.abort();
+            void jobManager.cancelJob(payload.jobId);
+          } else if (action === "retry" && payload.jobId) {
+            void jobManager.resumeJob(payload.jobId);
+            setJobsModalTab("jobs");
+            setShowJobsModal(true);
+          } else if (action === "preview") {
+            setActiveScreen("export");
+          } else if (action === "open") {
+            if (payload.route === "updates") {
+              setShowFactoryPanel(true);
+            } else if (payload.projectId) {
+              const found = latestSavedProjectsRef.current.find((p) => p.id === payload.projectId);
+              if (found) {
+                setProject(found);
+                setActiveSlideIndex(0);
+              } else if (latestProjectRef.current.id === payload.projectId) {
+                setActiveScreen("editor");
+              } else {
+                setJobsModalTab("jobs");
+                setShowJobsModal(true);
+              }
+            } else {
+              setJobsModalTab("jobs");
+              setShowJobsModal(true);
+            }
+          }
+        },
+      });
+    });
+
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -687,6 +768,7 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setCloudUser(user);
       setAuthReady(true);
+      void notificationService.bindUser(user?.uid ?? null, Boolean(user?.emailVerified));
 
       if (!user) {
         cloudBootstrapUidRef.current = null;
@@ -879,6 +961,10 @@ export default function App() {
     try {
       const cred = await signInWithGoogleUnified();
       if (cred?.user) {
+        if (cloudUser?.uid && cloudUser.uid !== cred.user.uid) {
+          cloudBootstrapUidRef.current = null;
+          setLastSyncedAt(null);
+        }
         setCloudUser(cred.user);
         setAuthReady(true);
         const okMsg = cred.user.emailVerified
@@ -980,14 +1066,21 @@ export default function App() {
 
   const handleSignOutGoogle = async () => {
     try {
+      await notificationService.unbindCurrentUser();
       await signOutUnified();
       cloudBootstrapUidRef.current = null;
+      setCloudUser(null);
       setLastSyncedAt(null);
-      setNoticeMsg("تم تسجيل الخروج من الحساب السحابي.");
-      setAuthToast({ kind: "info", text: "تم تسجيل الخروج من الحساب السحابي." });
-    } catch {
-      setErrorMsg("تعذّر تسجيل الخروج.");
-      setAuthToast({ kind: "error", text: "تعذّر تسجيل الخروج." });
+      setNoticeMsg("تم تسجيل الخروج من الحساب السحابي مع حفظ جميع مشاريعك المحلية.");
+      setAuthToast({
+        kind: "info",
+        text: "تم تسجيل الخروج من الحساب السحابي مع حفظ جميع مشاريعك المحلية.",
+      });
+    } catch (err) {
+      const { code, message } = extractAuthErrorDetails(err);
+      const errText = `تعذّر تسجيل الخروج [${code}${message ? ` | ${message}` : ""}].`;
+      setErrorMsg(errText);
+      setAuthToast({ kind: "error", text: errText });
     }
   };
 
@@ -1019,6 +1112,15 @@ export default function App() {
       );
       setLastSyncedAt(new Date().toISOString());
       setNoticeMsg(`تم حفظ ومزامنة جميع المشاريع والهوية والمسودة بحسابك (${cloudUser.email}).`);
+      void notificationService.emitEvent("sync_completed", {
+        titleAr: "اكتملت المزامنة السحابية",
+        titleEn: "Cloud sync completed",
+        bodyAr: `تم حفظ جميع مشاريعك في حساب (${cloudUser.email}).`,
+        bodyEn: `All projects synced to (${cloudUser.email}).`,
+        channelId: "cloud_sync",
+        projectId: project.id,
+        route: "project",
+      });
     } catch {
       setErrorMsg("تعذّرت مزامنة بعض العناصر مع السحابة. حاول مجدداً.");
     } finally {
@@ -2673,17 +2775,57 @@ export default function App() {
     if (window.innerWidth < 1024) {
       setActiveScreen("export");
     }
+
+    const { job: exportJob } = await jobManager.createJob({
+      projectId: project.id,
+      projectTitle: project.title || "فيديو رياضيات",
+      userId: cloudUser?.uid ?? null,
+      jobType: "video_export",
+      totalScenes: project.slides.length,
+      initialStage: 11,
+      idempotencyKey: `export:${project.id}`,
+    });
+    await jobManager.updateJob(exportJob.jobId, {
+      status: "RUNNING",
+      currentStage: 11,
+      stageLabel: "تصيير وبناء الفيديو",
+      progress: 0,
+      completedScenes: 0,
+      totalScenes: project.slides.length,
+    });
+    void backgroundBridge.startForegroundJob(exportJob);
+
     try {
       const result = await exportProjectVideo(
         project,
         (pct, msg) => {
           setExportProgress(pct);
           setExportStatus(msg);
+          const safePct = Math.max(0, Math.min(97, Math.round(pct)));
+          const approxScenes =
+            project.slides.length > 0
+              ? Math.min(project.slides.length, Math.floor((safePct / 100) * project.slides.length))
+              : 0;
+          void jobManager.updateJob(exportJob.jobId, {
+            progress: safePct,
+            stageLabel: msg.slice(0, 120),
+            completedScenes: approxScenes,
+            totalScenes: project.slides.length,
+          });
         },
         { signal: controller.signal }
       );
       const safeName = (project.title || "math-short").replace(/[^\w\u0600-\u06FF-]+/g, "_").slice(0, 40);
       const filename = `${safeName}.${result.extension}`;
+
+      // Stage 13: Verify real file integrity before reporting success
+      if (!result.blob || result.blob.size < 1024) {
+        throw new Error("EXPORT_INTEGRITY_FAILED: ملف الفيديو الناتج فارغ أو تالف.");
+      }
+      await jobManager.saveCheckpoint(exportJob.jobId, 13, "integrity_check", {
+        bytes: result.blob.size,
+        extension: result.extension,
+      });
 
       setExportProgress(98);
       setExportStatus("جارٍ حفظ الفيديو على الجهاز...");
@@ -2703,6 +2845,16 @@ export default function App() {
       setExportedFilename(filename);
       setExportProgress(100);
       setExportStatus("اكتمل التصدير بنجاح!");
+      await jobManager.updateJob(exportJob.jobId, {
+        status: "COMPLETED",
+        currentStage: 14,
+        progress: 100,
+        completedScenes: project.slides.length,
+        totalScenes: project.slides.length,
+        outputPath: filename,
+        outputBytes: result.blob.size,
+        stageLabel: "اكتمل التصدير بنجاح",
+      });
       setNoticeMsg(
         mode === "native"
           ? "تم تجهيز الفيديو — اختر حفظ في الملفات أو المشاركة من القائمة."
@@ -2710,9 +2862,11 @@ export default function App() {
       );
     } catch (err) {
       if (err instanceof Error && err.message === "EXPORT_CANCELLED") {
+        await jobManager.cancelJob(exportJob.jobId);
         setNoticeMsg("تم إلغاء تصدير الفيديو.");
         setExportStatus("ملغي");
       } else {
+        await jobManager.recordStageFailure(exportJob.jobId, 11, err);
         setErrorMsg(err instanceof Error ? err.message : "فشل تصدير الفيديو.");
       }
     } finally {
@@ -3461,6 +3615,27 @@ export default function App() {
               {quotaStatus && (
                 <span className="font-mono-num text-[11px] text-slate-600">
                   {quotaStatus.pools.ai.readyKeys}/{quotaStatus.pools.ai.totalKeys}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setJobsModalTab(activeJobCount > 0 ? "jobs" : unreadNotifCount > 0 ? "notifications" : "jobs");
+                setShowJobsModal(true);
+              }}
+              title="مركز المهام والإشعارات"
+              aria-label="مركز المهام والإشعارات"
+              className="relative min-h-[40px] min-w-[40px] flex items-center justify-center px-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors shrink-0"
+            >
+              <Bell className={`w-4 h-4 ${activeJobCount > 0 ? "text-sky-600" : "text-slate-600"}`} />
+              {(unreadNotifCount > 0 || activeJobCount > 0) && (
+                <span
+                  className={`absolute -top-1 -left-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-extrabold text-white ${
+                    activeJobCount > 0 ? "bg-sky-600" : "bg-rose-600"
+                  }`}
+                >
+                  {activeJobCount > 0 ? activeJobCount : unreadNotifCount > 9 ? "9+" : unreadNotifCount}
                 </span>
               )}
             </button>
@@ -6530,6 +6705,31 @@ export default function App() {
         }}
         onSelectCase={handleSelectGeoCase}
         onUpdateVertex={handleUpdateGeoVertex}
+      />
+      <JobsCenterModal
+        open={showJobsModal}
+        initialTab={jobsModalTab}
+        userId={cloudUser?.uid ?? null}
+        onClose={() => setShowJobsModal(false)}
+        onOpenProject={(targetProjectId) => {
+          const found = latestSavedProjectsRef.current.find((p) => p.id === targetProjectId);
+          if (found) {
+            setProject(found);
+            setActiveSlideIndex(0);
+          } else if (latestProjectRef.current.id === targetProjectId) {
+            setActiveScreen("editor");
+          } else {
+            setNoticeMsg("المشروع المرتبط بهذه المهمة غير متاح محلياً حالياً.");
+          }
+        }}
+        onPreviewVideo={() => {
+          setActiveScreen("export");
+        }}
+        onCancelJob={() => {
+          if (exportAbortRef.current) {
+            exportAbortRef.current.abort();
+          }
+        }}
       />
     </div>
   );

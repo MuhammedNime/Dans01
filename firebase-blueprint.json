@@ -192,6 +192,69 @@
         }
       },
       "required": ["id", "ownerId", "kind", "payload", "createdAt", "updatedAt"]
+    },
+    "ProductionJob": {
+      "title": "ProductionJob",
+      "description": "Persistent background video production job state and checkpoint metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectTitle": { "type": "string", "maxLength": 300 },
+        "jobType": { "type": "string", "enum": ["lesson_production", "tts_generation", "video_export", "cloud_sync", "app_update"], "maxLength": 32 },
+        "currentStage": { "type": "number" },
+        "stageLabel": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["QUEUED", "RUNNING", "PAUSED", "WAITING_NETWORK", "RETRYING", "COMPLETED", "FAILED", "CANCELLED"], "maxLength": 24 },
+        "progress": { "type": "number" },
+        "completedScenes": { "type": "number" },
+        "totalScenes": { "type": "number" },
+        "retryCount": { "type": "number" },
+        "checkpoint": { "type": "object" },
+        "errorDetails": { "type": "string", "maxLength": 2000 },
+        "outputPath": { "type": "string", "maxLength": 512 },
+        "etaSec": { "type": "number" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "projectId", "projectTitle", "jobType", "currentStage", "status", "progress", "retryCount", "createdAt", "updatedAt"]
+    },
+    "UserDevice": {
+      "title": "UserDevice",
+      "description": "Registered FCM push device token bound strictly to the authenticated user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fcmToken": { "type": "string", "maxLength": 512 },
+        "platform": { "type": "string", "enum": ["android", "ios", "web"], "maxLength": 16 },
+        "appVersion": { "type": "string", "maxLength": 32 },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "fcmToken", "platform", "enabled", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Persistent user notification inbox record linked to a project or job",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "maxLength": 48 },
+        "channelId": { "type": "string", "enum": ["video_production", "video_export", "completed_jobs", "errors_and_retries", "cloud_sync", "app_updates", "system_alerts"], "maxLength": 32 },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 1000 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "jobId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "eventType", "channelId", "title", "body", "read", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -210,6 +273,18 @@
     "/users/{userId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/UserStudioSetting" },
       "description": "User's synced channel brand kit, studio preferences, and active workspace draft"
+    },
+    "/users/{userId}/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/ProductionJob" },
+      "description": "User's persistent background production job records and checkpoints"
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/UserDevice" },
+      "description": "User's registered FCM device tokens for multi-device push delivery"
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "User's persistent notification inbox history linked to projects and jobs"
     }
   }
 }

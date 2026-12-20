@@ -117,8 +117,88 @@ service cloud.firestore {
              data.ownerId == request.auth.uid &&
              data.kind is string &&
              data.kind.size() <= 32 &&
-             data.kind in ['brand_kit', 'active_draft', 'studio_prefs'] &&
+             data.kind in ['brand_kit', 'active_draft', 'studio_prefs', 'job_prefs'] &&
              data.payload is map &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidProductionJob(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'projectId', 'projectTitle', 'jobType', 'currentStage', 'status', 'progress', 'retryCount', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'ownerId', 'projectId', 'projectTitle', 'jobType', 'currentStage', 'stageLabel', 'status', 'progress', 'completedScenes', 'totalScenes', 'retryCount', 'checkpoint', 'errorDetails', 'outputPath', 'etaSec', 'startedAt', 'completedAt', 'createdAt', 'updatedAt']) &&
+             isValidId(data.id) &&
+             isValidId(data.ownerId) &&
+             isValidId(data.projectId) &&
+             data.ownerId == request.auth.uid &&
+             data.projectTitle is string &&
+             data.projectTitle.size() > 0 &&
+             data.projectTitle.size() <= 300 &&
+             data.jobType is string &&
+             data.jobType.size() <= 32 &&
+             data.jobType in ['lesson_production', 'tts_generation', 'video_export', 'cloud_sync', 'app_update'] &&
+             data.currentStage is number &&
+             data.currentStage >= 1 &&
+             data.currentStage <= 14 &&
+             (!('stageLabel' in data) || (data.stageLabel is string && data.stageLabel.size() <= 120)) &&
+             data.status is string &&
+             data.status.size() <= 24 &&
+             data.status in ['QUEUED', 'RUNNING', 'PAUSED', 'WAITING_NETWORK', 'RETRYING', 'COMPLETED', 'FAILED', 'CANCELLED'] &&
+             data.progress is number &&
+             data.progress >= 0 &&
+             data.progress <= 100 &&
+             (!('completedScenes' in data) || (data.completedScenes is number && data.completedScenes >= 0 && data.completedScenes <= 500)) &&
+             (!('totalScenes' in data) || (data.totalScenes is number && data.totalScenes >= 0 && data.totalScenes <= 500)) &&
+             data.retryCount is number &&
+             data.retryCount >= 0 &&
+             data.retryCount <= 50 &&
+             (!('checkpoint' in data) || data.checkpoint is map) &&
+             (!('errorDetails' in data) || (data.errorDetails is string && data.errorDetails.size() <= 2000)) &&
+             (!('outputPath' in data) || (data.outputPath is string && data.outputPath.size() <= 512)) &&
+             (!('etaSec' in data) || (data.etaSec is number && data.etaSec >= 0 && data.etaSec <= 86400)) &&
+             (!('startedAt' in data) || data.startedAt is string) &&
+             (!('completedAt' in data) || data.completedAt is string) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidUserDevice(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'fcmToken', 'platform', 'enabled', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'ownerId', 'fcmToken', 'platform', 'appVersion', 'enabled', 'createdAt', 'updatedAt']) &&
+             isValidId(data.id) &&
+             isValidId(data.ownerId) &&
+             data.ownerId == request.auth.uid &&
+             data.fcmToken is string &&
+             data.fcmToken.size() > 0 &&
+             data.fcmToken.size() <= 512 &&
+             data.platform is string &&
+             data.platform.size() <= 16 &&
+             data.platform in ['android', 'ios', 'web'] &&
+             (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 32)) &&
+             data.enabled is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidUserNotification(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'eventType', 'channelId', 'title', 'body', 'read', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'ownerId', 'eventType', 'channelId', 'title', 'body', 'projectId', 'jobId', 'read', 'createdAt', 'updatedAt']) &&
+             isValidId(data.id) &&
+             isValidId(data.ownerId) &&
+             data.ownerId == request.auth.uid &&
+             data.eventType is string &&
+             data.eventType.size() > 0 &&
+             data.eventType.size() <= 48 &&
+             data.channelId is string &&
+             data.channelId.size() <= 32 &&
+             data.channelId in ['video_production', 'video_export', 'completed_jobs', 'errors_and_retries', 'cloud_sync', 'app_updates', 'system_alerts'] &&
+             data.title is string &&
+             data.title.size() > 0 &&
+             data.title.size() <= 200 &&
+             data.body is string &&
+             data.body.size() <= 1000 &&
+             (!('projectId' in data) || (data.projectId is string && data.projectId.size() <= 128)) &&
+             (!('jobId' in data) || (data.jobId is string && data.jobId.size() <= 128)) &&
+             data.read is bool &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
     }
@@ -202,7 +282,7 @@ service cloud.firestore {
         allow create: if isVerifiedOwner(userId) &&
                          isValidId(settingId) &&
                          settingId.size() <= 64 &&
-                         settingId in ['brand_kit', 'active_draft', 'studio_prefs'] &&
+                         settingId in ['brand_kit', 'active_draft', 'studio_prefs', 'job_prefs'] &&
                          isValidUserStudioSetting(incoming()) &&
                          incoming().id == settingId &&
                          incoming().kind == settingId &&
@@ -212,7 +292,7 @@ service cloud.firestore {
         allow update: if isVerifiedOwner(userId) &&
                          isValidId(settingId) &&
                          settingId.size() <= 64 &&
-                         settingId in ['brand_kit', 'active_draft', 'studio_prefs'] &&
+                         settingId in ['brand_kit', 'active_draft', 'studio_prefs', 'job_prefs'] &&
                          isValidUserStudioSetting(incoming()) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) &&
                          incoming().id == existing().id &&
@@ -221,6 +301,72 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt == request.time;
         allow delete: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /jobs/{jobId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(jobId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+                         isValidId(jobId) &&
+                         isValidProductionJob(incoming()) &&
+                         incoming().id == jobId &&
+                         incoming().ownerId == userId &&
+                         incoming().createdAt == request.time &&
+                         incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+                         isValidId(jobId) &&
+                         isValidProductionJob(incoming()) &&
+                         !(existing().status == 'COMPLETED') &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['projectTitle', 'currentStage', 'stageLabel', 'status', 'progress', 'completedScenes', 'totalScenes', 'retryCount', 'checkpoint', 'errorDetails', 'outputPath', 'etaSec', 'startedAt', 'completedAt', 'updatedAt']) &&
+                         incoming().id == existing().id &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().jobType == existing().jobType &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt == request.time;
+        allow delete: if isVerifiedOwner(userId) && isValidId(jobId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /devices/{deviceId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(deviceId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+                         isValidId(deviceId) &&
+                         isValidUserDevice(incoming()) &&
+                         incoming().id == deviceId &&
+                         incoming().ownerId == userId &&
+                         incoming().createdAt == request.time &&
+                         incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+                         isValidId(deviceId) &&
+                         isValidUserDevice(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fcmToken', 'platform', 'appVersion', 'enabled', 'updatedAt']) &&
+                         incoming().id == existing().id &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt == request.time;
+        allow delete: if isVerifiedOwner(userId) && isValidId(deviceId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(notificationId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+                         isValidId(notificationId) &&
+                         isValidUserNotification(incoming()) &&
+                         incoming().id == notificationId &&
+                         incoming().ownerId == userId &&
+                         incoming().createdAt == request.time &&
+                         incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+                         isValidId(notificationId) &&
+                         isValidUserNotification(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']) &&
+                         incoming().id == existing().id &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt == request.time;
+        allow delete: if isVerifiedOwner(userId) && isValidId(notificationId) && existing().ownerId == request.auth.uid;
       }
     }
   }

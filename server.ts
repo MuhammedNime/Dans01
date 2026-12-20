@@ -4,6 +4,9 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { getFcmServerStatus, sendFcmHttpV1 } from "./serverFcm.ts";
+import { serverJobStore, verifyFirebaseBearerToken } from "./serverJobs.ts";
+import type { JobType, NotificationChannelId } from "./src/engine/jobTypes.ts";
 import {
   ALLOWED_VOICES,
   abHooksResponseSchema,
@@ -2049,6 +2052,84 @@ async function startServer() {
       return res.status(info.status).json({ error: info.message, ...(info.retryAfterSec ? { retryAfterSec: info.retryAfterSec } : {}) });
     }
   });
+
+  // --- Persistent Background Job Queue & Server-Only FCM HTTP v1 ---
+  app.get("/api/fcm/status", (_req, res) => {
+    res.json(getFcmServerStatus());
+  });
+
+  app.post("/api/fcm/send-test", async (req, res) => {
+    const uid = await verifyFirebaseBearerToken(req.headers.authorization);
+    if (!uid) {
+      return res.status(401).json({ error: "AUTH_REQUIRED" });
+    }
+    const token = String(req.body?.token || "").trim();
+    const title = String(req.body?.title || "استوديو ماث كرافت").slice(0, 120);
+    const body = String(req.body?.body || "اختبار إشعارات FCM").slice(0, 300);
+    const channelRaw = String(req.body?.channelId || "system_alerts");
+    const allowedChannels: NotificationChannelId[] = [
+      "video_production",
+      "video_export",
+      "completed_jobs",
+      "errors_and_retries",
+      "cloud_sync",
+      "app_updates",
+      "system_alerts",
+    ];
+    const channelId: NotificationChannelId = allowedChannels.includes(channelRaw as NotificationChannelId)
+      ? (channelRaw as NotificationChannelId)
+      : "system_alerts";
+    const result = await sendFcmHttpV1({
+      token,
+      title,
+      body,
+      channelId,
+      data: { route: "jobs", userId: uid },
+    });
+    return res.status(result.configured ? (result.sent ? 200 : 502) : 503).json(result);
+  });
+
+  app.get("/api/jobs", async (req, res) => {
+    const uid = await verifyFirebaseBearerToken(req.headers.authorization);
+    if (!uid) return res.status(401).json({ error: "AUTH_REQUIRED" });
+    return res.json({ jobs: serverJobStore.listForUser(uid) });
+  });
+
+  app.post("/api/jobs", async (req, res) => {
+    const uid = await verifyFirebaseBearerToken(req.headers.authorization);
+    if (!uid) return res.status(401).json({ error: "AUTH_REQUIRED" });
+    const allowedTypes: JobType[] = ["lesson_production", "tts_generation", "video_export", "cloud_sync", "app_update"];
+    const rawType = String(req.body?.jobType || "lesson_production");
+    const jobType: JobType = allowedTypes.includes(rawType as JobType) ? (rawType as JobType) : "lesson_production";
+    const created = serverJobStore.createJob({
+      userId: uid,
+      projectId: String(req.body?.projectId || "proj_unknown"),
+      projectTitle: String(req.body?.projectTitle || "مشروع رياضيات"),
+      jobType,
+      totalScenes: Number(req.body?.totalScenes) || 0,
+      idempotencyKey: typeof req.body?.idempotencyKey === "string" ? req.body.idempotencyKey : undefined,
+      checkpoint: req.body?.checkpoint && typeof req.body.checkpoint === "object" ? req.body.checkpoint : undefined,
+    });
+    return res.status(created.deduplicated ? 200 : 201).json(created);
+  });
+
+  app.get("/api/jobs/:jobId", async (req, res) => {
+    const uid = await verifyFirebaseBearerToken(req.headers.authorization);
+    if (!uid) return res.status(401).json({ error: "AUTH_REQUIRED" });
+    const job = serverJobStore.getForUser(uid, String(req.params.jobId || ""));
+    if (!job) return res.status(404).json({ error: "JOB_NOT_FOUND" });
+    return res.json({ job });
+  });
+
+  for (const action of ["pause", "resume", "cancel", "retry"] as const) {
+    app.post(`/api/jobs/:jobId/${action}`, async (req, res) => {
+      const uid = await verifyFirebaseBearerToken(req.headers.authorization);
+      if (!uid) return res.status(401).json({ error: "AUTH_REQUIRED" });
+      const job = serverJobStore.transitionForUser(uid, String(req.params.jobId || ""), action);
+      if (!job) return res.status(404).json({ error: "JOB_NOT_FOUND" });
+      return res.json({ job });
+    });
+  }
 
   const isProd = process.env.NODE_ENV === "production";
   if (!isProd) {

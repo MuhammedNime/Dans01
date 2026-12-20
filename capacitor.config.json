@@ -18,6 +18,13 @@
         "apple": false,
         "twitter": false
       }
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_mathcraft",
+      "iconColor": "#0284C7"
+    },
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
     }
   }
 }

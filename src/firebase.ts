@@ -134,6 +134,7 @@ export async function signInWithGoogleUnified(): Promise<UserCredential> {
         ],
         style: "standard",
         filterByAuthorizedAccounts: false,
+        forcePrompt: true,
       },
     });
   } catch (loginErr) {
