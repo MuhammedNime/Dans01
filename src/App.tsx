@@ -144,6 +144,7 @@ import {
 } from "./engine/scriptImporter";
 import { exportProjectVideo } from "./engine/videoExporter";
 import { validateProjectForExport } from "./engine/projectValidator";
+import { ProductionTelemetryTracker, ttsResultCache } from "./engine/productionTelemetry";
 import {
   create3DDemoProject,
   createAlgebraDemoProject,
@@ -1371,31 +1372,55 @@ export default function App() {
     ttsCancelRef.current = false;
     setTtsLoadingIdx("missing");
     setTtsBatchProgress({ done: 0, total: indices.length });
+    const ttsTracker = new ProductionTelemetryTracker(`tts_batch_${Date.now()}`);
+    const batchStartMs = Date.now();
     let cursor = 0;
     let completed = 0;
     let generatedCount = 0;
+    let cacheHits = 0;
+    let apiCalls = 0;
+    let retries = 0;
     let firstError: string | null = null;
-    const concurrency = Math.min(2, indices.length);
+    const readyTtsKeys = quotaStatus?.pools?.tts?.readyKeys ?? 1;
+    const concurrency = Math.min(readyTtsKeys >= 2 ? 3 : 2, indices.length);
 
     const worker = async (workerOffset: number) => {
       if (workerOffset > 0) {
-        await new Promise((r) => setTimeout(r, workerOffset * 260));
+        await new Promise((r) => setTimeout(r, workerOffset * 220));
       }
       while (!ttsCancelRef.current && !signal?.aborted && !firstError) {
         const pos = cursor++;
         if (pos >= indices.length) break;
         const slideIdx = indices[pos];
+        const slide = working[slideIdx];
+        const slideVoice = slide?.voiceOverride || voiceName;
+        const cacheKey = ttsResultCache.makeKey("tts", {
+          text: (slide?.narration || "").trim(),
+          voice: slideVoice,
+          speed: audioSettings.narrationSpeed || 1,
+        });
         try {
+          const cachedAudio = ttsResultCache.get(cacheKey);
+          if (cachedAudio && slide) {
+            working[slideIdx] = {
+              ...slide,
+              audioBase64: cachedAudio.audioBase64,
+              audioMimeType: cachedAudio.mimeType,
+              audioDurationSec: cachedAudio.durationSec,
+            };
+            cacheHits++;
+            generatedCount++;
+            continue;
+          }
+
           let updated: MathSlide | null = null;
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
-              updated = await generateTtsForSlide(
-                slideIdx,
-                working,
-                working[slideIdx]?.voiceOverride || voiceName
-              );
+              apiCalls++;
+              updated = await generateTtsForSlide(slideIdx, working, slideVoice);
               break;
             } catch (slideErr) {
+              retries++;
               const e = slideErr as Error & { status?: number; retryAfterSec?: number };
               const isRateLimit =
                 e?.status === 429 ||
@@ -1422,8 +1447,15 @@ export default function App() {
           if (updated) {
             working[slideIdx] = updated;
             generatedCount++;
+            if (updated.audioBase64 && updated.audioDurationSec) {
+              ttsResultCache.set(cacheKey, {
+                audioBase64: updated.audioBase64,
+                mimeType: updated.audioMimeType || "audio/wav",
+                durationSec: updated.audioDurationSec,
+              });
+            }
           }
-          await new Promise((r) => setTimeout(r, 160));
+          await new Promise((r) => setTimeout(r, 140));
         } catch (err) {
           firstError = err instanceof Error ? err.message : "توقف توليد الصوت التلقائي.";
           break;
@@ -1440,6 +1472,15 @@ export default function App() {
 
     try {
       await Promise.all(Array.from({ length: concurrency }, (_, idx) => worker(idx)));
+      ttsTracker.recordStage({
+        stage: "tts_batch",
+        durationMs: Date.now() - batchStartMs,
+        apiCalls,
+        cacheHits,
+        retries,
+        ok: !firstError,
+      });
+      console.info("[telemetry] tts_batch", ttsTracker.buildReport());
       const balanced = balanceLessonPacing(working, audioSettings);
       return {
         slides: balanced,
@@ -2795,6 +2836,7 @@ export default function App() {
     });
     void backgroundBridge.startForegroundJob(exportJob);
 
+    const exportStartMs = Date.now();
     try {
       const result = await exportProjectVideo(
         project,
@@ -2815,6 +2857,7 @@ export default function App() {
         },
         { signal: controller.signal }
       );
+      const exportDurationMs = Date.now() - exportStartMs;
       const safeName = (project.title || "math-short").replace(/[^\w\u0600-\u06FF-]+/g, "_").slice(0, 40);
       const filename = `${safeName}.${result.extension}`;
 
@@ -2822,9 +2865,16 @@ export default function App() {
       if (!result.blob || result.blob.size < 1024) {
         throw new Error("EXPORT_INTEGRITY_FAILED: ملف الفيديو الناتج فارغ أو تالف.");
       }
+      console.info("[telemetry] video_export", {
+        projectId: project.id,
+        slides: project.slides.length,
+        exportDurationMs,
+        bytes: result.blob.size,
+      });
       await jobManager.saveCheckpoint(exportJob.jobId, 13, "integrity_check", {
         bytes: result.blob.size,
         extension: result.extension,
+        exportDurationMs,
       });
 
       setExportProgress(98);

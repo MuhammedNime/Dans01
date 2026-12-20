@@ -1,4 +1,5 @@
-import type { ChannelBrand, GeometryConstructionData, MathProject } from "../types";
+import type { ChannelBrand, GeoInstrumentAction, GeometryConstructionData, GeoNode, MathProject } from "../types";
+import { autoFitGeometryBounds } from "./mathIntegrityEngine.ts";
 
 export const DEFAULT_CIRCUMCENTER_CASES = [
   {
@@ -60,7 +61,7 @@ export function buildCircumcenterConstructionData(
   const active =
     DEFAULT_CIRCUMCENTER_CASES.find((c) => c.id === caseId) || DEFAULT_CIRCUMCENTER_CASES[0];
 
-  return {
+  const raw: GeometryConstructionData = {
     xMin: -7.5,
     xMax: 7.5,
     yMin: -6.5,
@@ -139,6 +140,130 @@ export function buildCircumcenterConstructionData(
       { at: 0.82, textAr: "٨) نثبّت الفرجار في O ونفتح حتى A ونرسم الدائرة المحيطة!", textEn: "8) Pin compass at O with radius OA and draw circumcircle" },
     ],
   };
+
+  return autoFitGeometryBounds(raw, 0.22);
+}
+
+/**
+ * Builds an exact cumulative scene (steps 1..8) for the circumcenter construction.
+ * Every step locks the exact same vertices A, B, C and keeps all previously drawn
+ * elements immediately visible (`animStart: 0, animEnd: 0.01`) while animating only
+ * the newly introduced geometric construction step.
+ */
+export function buildCircumcenterProgressiveScene(
+  step: number,
+  caseId: "acute" | "right" | "obtuse" = "acute"
+): GeometryConstructionData {
+  const clampedStep = Math.max(1, Math.min(8, Math.round(step)));
+  const active =
+    DEFAULT_CIRCUMCENTER_CASES.find((c) => c.id === caseId) || DEFAULT_CIRCUMCENTER_CASES[0];
+
+  const vA = active.vertices.A;
+  const vB = active.vertices.B;
+  const vC = active.vertices.C;
+
+  // Groups of nodes introduced in each cumulative step (1..8)
+  const stepNodeGroups: GeoNode[][] = [
+    // Step 1: Triangle ABC
+    [
+      { id: "A", kind: "point", label: "A", x: vA.x, y: vA.y, color: "ink", draggable: true, showLabel: true, animStart: 0.02, animEnd: 0.14, easing: "easeOutBack" },
+      { id: "B", kind: "point", label: "B", x: vB.x, y: vB.y, color: "ink", draggable: true, showLabel: true, animStart: 0.10, animEnd: 0.22, easing: "easeOutBack" },
+      { id: "C", kind: "point", label: "C", x: vC.x, y: vC.y, color: "ink", draggable: true, showLabel: true, animStart: 0.18, animEnd: 0.30, easing: "easeOutBack" },
+      { id: "polyABC", kind: "region_fill", refs: ["A", "B", "C"], color: "secondary", fillOpacity: 0.08, animStart: 0.32, animEnd: 0.72 },
+      { id: "AB", kind: "segment", refs: ["A", "B"], color: "ink", strokeWidth: 4.5, animStart: 0.22, animEnd: 0.45 },
+      { id: "BC", kind: "segment", refs: ["B", "C"], color: "ink", strokeWidth: 4.5, animStart: 0.40, animEnd: 0.62 },
+      { id: "CA", kind: "segment", refs: ["C", "A"], color: "ink", strokeWidth: 4.5, animStart: 0.58, animEnd: 0.80 },
+    ],
+    // Step 2: Midpoint M of AB + equality ticks AM = MB
+    [
+      { id: "M", kind: "midpoint", label: "M", refs: ["A", "B"], color: "secondary", showLabel: true, animStart: 0.25, animEnd: 0.52, easing: "easeOutBack" },
+      { id: "tickAM", kind: "tick_mark", refs: ["A", "M"], param: 1, color: "secondary", animStart: 0.55, animEnd: 0.78 },
+      { id: "tickMB", kind: "tick_mark", refs: ["M", "B"], param: 1, color: "secondary", animStart: 0.62, animEnd: 0.85 },
+    ],
+    // Step 3: Perpendicular bisector d₁ of AB + exact 90° mark
+    [
+      { id: "perpAB", kind: "perp_bisector", label: "d₁", refs: ["A", "B"], color: "accent", dashed: true, strokeWidth: 3.4, animStart: 0.18, animEnd: 0.68 },
+      { id: "rightM", kind: "right_angle_mark", refs: ["AB", "perpAB"], color: "accent", animStart: 0.65, animEnd: 0.88 },
+    ],
+    // Step 4: Midpoint N of BC + double equality ticks BN = NC
+    [
+      { id: "N", kind: "midpoint", label: "N", refs: ["B", "C"], color: "secondary", showLabel: true, animStart: 0.25, animEnd: 0.52, easing: "easeOutBack" },
+      { id: "tickBN", kind: "tick_mark", refs: ["B", "N"], param: 2, color: "secondary", animStart: 0.55, animEnd: 0.78 },
+      { id: "tickNC", kind: "tick_mark", refs: ["N", "C"], param: 2, color: "secondary", animStart: 0.62, animEnd: 0.85 },
+    ],
+    // Step 5: Perpendicular bisector d₂ of BC + exact 90° mark
+    [
+      { id: "perpBC", kind: "perp_bisector", label: "d₂", refs: ["B", "C"], color: "accent", dashed: true, strokeWidth: 3.4, animStart: 0.18, animEnd: 0.68 },
+      { id: "rightN", kind: "right_angle_mark", refs: ["BC", "perpBC"], color: "accent", animStart: 0.65, animEnd: 0.88 },
+    ],
+    // Step 6: Intersection O = d₁ ∩ d₂
+    [
+      { id: "O", kind: "line_intersection", label: "O", refs: ["perpAB", "perpBC"], color: "success", showLabel: true, animStart: 0.20, animEnd: 0.65, easing: "spring" },
+    ],
+    // Step 7: Equal radii segments OA = OB = OC
+    [
+      { id: "OA", kind: "segment", label: "OA", refs: ["O", "A"], color: "success", dashed: true, strokeWidth: 3.2, showValue: true, animStart: 0.12, animEnd: 0.42 },
+      { id: "OB", kind: "segment", label: "OB", refs: ["O", "B"], color: "success", dashed: true, strokeWidth: 3.2, showValue: true, animStart: 0.36, animEnd: 0.64 },
+      { id: "OC", kind: "segment", label: "OC", refs: ["O", "C"], color: "success", dashed: true, strokeWidth: 3.2, showValue: true, animStart: 0.58, animEnd: 0.86 },
+    ],
+    // Step 8: Circumcircle centered at O passing through A, B, C
+    [
+      { id: "circumcircle", kind: "circumcircle", refs: ["A", "B", "C"], color: "primary", strokeWidth: 4.5, animStart: 0.15, animEnd: 0.88, easing: "easeInOutSine" },
+    ],
+  ];
+
+  const nodes: GeoNode[] = [];
+  for (let s = 0; s < clampedStep; s++) {
+    const isPrior = s < clampedStep - 1;
+    for (const node of stepNodeGroups[s]) {
+      nodes.push(
+        isPrior
+          ? { ...node, animStart: 0, animEnd: 0.01 }
+          : { ...node }
+      );
+    }
+  }
+
+  const instrumentsByStep: Record<number, GeoInstrumentAction[]> = {
+    1: [{ id: "inst_ruler_tri", instrument: "ruler", fromRef: "A", toRef: "B", animStart: 0.18, animEnd: 0.52, label: "AB" }],
+    2: [{ id: "inst_ruler_ab", instrument: "ruler", fromRef: "A", toRef: "B", animStart: 0.05, animEnd: 0.62, label: "AB" }],
+    3: [{ id: "inst_sq_ab", instrument: "set_square", centerRef: "M", toRef: "B", animStart: 0.06, animEnd: 0.72 }],
+    4: [{ id: "inst_ruler_bc", instrument: "ruler", fromRef: "B", toRef: "C", animStart: 0.05, animEnd: 0.62, label: "BC" }],
+    5: [{ id: "inst_sq_bc", instrument: "set_square", centerRef: "N", toRef: "C", animStart: 0.06, animEnd: 0.72 }],
+    6: [{ id: "inst_ptr_o", instrument: "pointer", centerRef: "O", animStart: 0.28, animEnd: 0.88 }],
+    7: [{ id: "inst_ptr_r", instrument: "pointer", centerRef: "O", animStart: 0.15, animEnd: 0.80 }],
+    8: [{ id: "inst_compass", instrument: "compass", centerRef: "O", radiusRef: "A", animStart: 0.15, animEnd: 0.88, startAngleDeg: 0, endAngleDeg: 360, easing: "easeInOutSine" }],
+  };
+
+  const cueByStep: Record<number, { at: number; textAr: string; textEn: string; equation?: string }[]> = {
+    1: [{ at: 0.0, textAr: "١) نرسم المثلث ABC بثلاثة رؤوس محددة الإحداثيات", textEn: "1) Draw triangle ABC with fixed coordinates" }],
+    2: [{ at: 0.0, textAr: "٢) نحدد منتصف الضلع AB وهو النقطة M بحيث AM = MB", textEn: "2) Compute midpoint M of AB (AM = MB)", equation: "AM = MB" }],
+    3: [{ at: 0.0, textAr: "٣) نرسم العمود المنصف الأول d₁ للضلع AB بزاوية قائمة 90°", textEn: "3) Draw perpendicular bisector d₁ of AB (90°)", equation: "d_1 \\perp AB" }],
+    4: [{ at: 0.0, textAr: "٤) نحدد منتصف الضلع BC وهو النقطة N بحيث BN = NC", textEn: "4) Compute midpoint N of BC (BN = NC)", equation: "BN = NC" }],
+    5: [{ at: 0.0, textAr: "٥) نرسم العمود المنصف الثاني d₂ للضلع BC بزاوية قائمة 90°", textEn: "5) Draw perpendicular bisector d₂ of BC (90°)", equation: "d_2 \\perp BC" }],
+    6: [{ at: 0.0, textAr: "٦) نعين نقطة تقاطع العمودين المنصفين O", textEn: "6) Locate intersection O = d₁ ∩ d₂", equation: "O = d_1 \\cap d_2" }],
+    7: [{ at: 0.0, textAr: "٧) نرسم القطع OA و OB و OC ونتحقق من تساويها", textEn: "7) Draw OA, OB, OC and verify OA = OB = OC", equation: "OA = OB = OC = R" }],
+    8: [{ at: 0.0, textAr: "٨) نرسم الدائرة المحيطة مركزها O وتمر بالرؤوس A و B و C", textEn: "8) Draw circumcircle centered at O through A, B, C", equation: "R = OA = OB = OC" }],
+  };
+
+  const raw: GeometryConstructionData = {
+    xMin: -7.5,
+    xMax: 7.5,
+    yMin: -6.5,
+    yMax: 6.5,
+    showGrid: true,
+    showAxes: false,
+    unitLabel: "cm",
+    verificationTarget: clampedStep >= 6 ? "circumcenter" : "custom",
+    showVerificationHud: clampedStep >= 6,
+    activeCaseId: caseId,
+    cases: DEFAULT_CIRCUMCENTER_CASES,
+    nodes,
+    instruments: instrumentsByStep[clampedStep] || [],
+    stepCues: cueByStep[clampedStep] || [],
+  };
+
+  return autoFitGeometryBounds(raw, 0.22);
 }
 
 export function createCircumcenterDemoProject(baseBrand: ChannelBrand): MathProject {
@@ -150,13 +275,13 @@ export function createCircumcenterDemoProject(baseBrand: ChannelBrand): MathProj
     exportQuality: "1080p",
     hashtags: "#هندسة #رياضيات #الدائرة_المحيطة #تعليم",
     description:
-      "مشروع تطبيقي موثّق رياضياً يوضح بالمسطرة والمثلث القائم والفرجار الافتراضي كيفية إيجاد مركز الدائرة المحيطة بالمثلث في جميع حالاته (حاد، قائم، منفرج).",
+      "درس هندسي مترابط وموثّق حسابياً يبني مركز الدائرة المحيطة بالمثلث خطوة بخطوة فوق نفس الرسم، ثم يعرض ثلاث حالات مستقلة (حاد، قائم، منفرج).",
     createdAt: new Date().toISOString(),
     questionAnalysis: {
       coreQuestion: "كيف نحدد مركز الدائرة المحيطة بالمثلث بدقة هندسية؟",
       mathDomain: "geometry_trig",
       foundationalRule: "مركز الدائرة المحيطة O هو نقطة تقاطع الأعمدة المنصفة لأضلاع المثلث ويبعد نفس البعد عن الرؤوس الثلاثة.",
-      solvedStepsCheck: "OA = OB = OC = R",
+      solvedStepsCheck: "O = d₁ ∩ d₂ ⇒ OA = OB = OC = R",
       exactFinalAnswer: "O = d₁ ∩ d₂",
       verificationBadges: { mathVerified: true, fromZeroVerified: true, examplesVerified: true },
     },
@@ -173,57 +298,170 @@ export function createCircumcenterDemoProject(baseBrand: ChannelBrand): MathProj
         id: "cc_slide_1",
         layout: "hero_hook",
         theme: "navy",
-        kicker: "هندسة حسابية • خطوة بخطوة",
+        kicker: "هندسة حسابية • بناء تراكمي",
         title: "مركز الدائرة المحيطة بالمثلث",
         mainExpression: "OA = OB = OC = R",
-        badgeText: "بالمسطرة والفرجار بدقة 100%",
+        badgeText: "بالمسطرة والمثلث القائم والفرجار",
         narration:
-          "في هذا الدرس سنتعلم كيف نجد مركز الدائرة التي تمر بجميع رؤوس المثلث الثلاثة بدقة هندسية كاملة باستخدام المسطرة والمثلث القائم والفرجار.",
-        durationSec: 4.5,
+          "في هذا الدرس نبني معاً مركز الدائرة التي تمر بالرؤوس A و B و C خطوة فوق خطوة باستخدام الأعمدة المنصفة للأضلاع، ثم نختبر الحالات الثلاث للمثلث: الحاد والقائم والمنفرج.",
+        durationSec: 5,
       },
       {
-        id: "cc_slide_2",
+        id: "cc_step_1_triangle",
         layout: "geometry_construction",
         theme: "light",
-        kicker: "الإنشاء الهندسي الكامل",
-        title: "رسم الأعمدة المنصفة والدائرة المحيطة",
-        mainExpression: "O = d_1 \\cap d_2",
-        badgeText: "OA = OB = OC",
+        kicker: "الخطوة 1 من 8",
+        title: "رسم المثلث ABC",
+        mainExpression: "\\triangle ABC",
+        badgeText: "نبدأ برؤوس ثابتة الإحداثيات",
         narration:
-          "نرسم المثلث ABC، ثم نطابق المسطرة على الضلع AB ونحدد المنتصف M بحيث AM يساوي MB. باستخدام المثلث القائم نرسم العمود المنصف بزاوية تسعين درجة دقيقة. نكرر نفس الخطوات للضلع BC عند المنتصف N. تتقاطع الأعمدة في المركز O. الآن نصل OA و OB و OC ونجدها متساوية تماماً. أخيراً نثبت الفرجار عند O ونفتحه حتى A ليرسم الدائرة المحيطة التي تمر بدقة بجميع الرؤوس.",
-        durationSec: 16,
-        visualData: {
-          geometryConstruction: buildCircumcenterConstructionData("acute"),
-        },
+          "نبدأ برسم المثلث حاد الزوايا ABC. ستبقى إحداثيات الرؤوس الثلاثة ثابتة تماماً طوال خطوات البناء التالية حتى نبني كل عنصر جديد فوق الرسم السابق مباشرة.",
+        durationSec: 4.5,
+        visualData: { geometryConstruction: buildCircumcenterProgressiveScene(1, "acute") },
       },
       {
-        id: "cc_slide_3",
+        id: "cc_step_2_midpoint_m",
+        layout: "geometry_construction",
+        theme: "light",
+        kicker: "الخطوة 2 من 8",
+        title: "منتصف الضلع AB",
+        mainExpression: "M = \\frac{A + B}{2}, \\; AM = MB",
+        badgeText: "علامتا التساوي على AB",
+        narration:
+          "نضع المسطرة على الضلع AB ونحدد النقطة M في منتصفه تماماً، ونضع علامتي تساوي لتأكيد أن الطول AM يساوي الطول MB.",
+        durationSec: 4.5,
+        visualData: { geometryConstruction: buildCircumcenterProgressiveScene(2, "acute") },
+      },
+      {
+        id: "cc_step_3_perp_d1",
+        layout: "geometry_construction",
+        theme: "light",
+        kicker: "الخطوة 3 من 8",
+        title: "العمود المنصف الأول d₁",
+        mainExpression: "d_1 \\perp AB \\;\\text{عند}\\; M",
+        badgeText: "زاوية قائمة 90° عند M",
+        narration:
+          "باستخدام المثلث القائم نرسم العمود المنصف الأول d₁ للضلع AB مروراً بالمنتصف M وبزاوية تسعين درجة دقيقة. لاحظ أنه عمود منصف للضلع وليس متوسطاً ولا ارتفاعاً.",
+        durationSec: 5.5,
+        visualData: { geometryConstruction: buildCircumcenterProgressiveScene(3, "acute") },
+      },
+      {
+        id: "cc_step_4_midpoint_n",
+        layout: "geometry_construction",
+        theme: "light",
+        kicker: "الخطوة 4 من 8",
+        title: "منتصف الضلع BC",
+        mainExpression: "N = \\frac{B + C}{2}, \\; BN = NC",
+        badgeText: "علامتا التساوي على BC",
+        narration:
+          "مع الحفاظ على كل ما رسمناه سابقاً، نقيس الضلع الثاني BC بالمسطرة ونحدد منتصفه N بحيث يكون الطول BN مساوياً للطول NC.",
+        durationSec: 4.5,
+        visualData: { geometryConstruction: buildCircumcenterProgressiveScene(4, "acute") },
+      },
+      {
+        id: "cc_step_5_perp_d2",
+        layout: "geometry_construction",
+        theme: "light",
+        kicker: "الخطوة 5 من 8",
+        title: "العمود المنصف الثاني d₂",
+        mainExpression: "d_2 \\perp BC \\;\\text{عند}\\; N",
+        badgeText: "زاوية قائمة 90° عند N",
+        narration:
+          "نرسم العمود المنصف الثاني d₂ للضلع BC مروراً بالمنتصف N وبزاوية قائمة تسعين درجة تماماً.",
+        durationSec: 4.5,
+        visualData: { geometryConstruction: buildCircumcenterProgressiveScene(5, "acute") },
+      },
+      {
+        id: "cc_step_6_intersection_o",
+        layout: "geometry_construction",
+        theme: "light",
+        kicker: "الخطوة 6 من 8",
+        title: "نقطة التقاطع O",
+        mainExpression: "O = d_1 \\cap d_2",
+        badgeText: "مركز الدائرة المحيطة",
+        narration:
+          "يلتقي العمودان المنصفان d₁ و d₂ في نقطة واحدة هي النقطة O، وهذه هي مركز الدائرة المحيطة بالمثلث ABC.",
+        durationSec: 4.5,
+        visualData: { geometryConstruction: buildCircumcenterProgressiveScene(6, "acute") },
+      },
+      {
+        id: "cc_step_7_radii",
+        layout: "geometry_construction",
+        theme: "light",
+        kicker: "الخطوة 7 من 8",
+        title: "التحقق من تساوي الأبعاد",
+        mainExpression: "OA = OB = OC = R",
+        badgeText: "ثلاثة أنصاف أقطار متساوية",
+        narration:
+          "نصل المركز O بالرؤوس الثلاثة A و B و C، فتتحقق الحسابات فوراً أن الأطوال OA و OB و OC متساوية تماماً وتمثل نصف القطر R.",
+        durationSec: 5,
+        visualData: { geometryConstruction: buildCircumcenterProgressiveScene(7, "acute") },
+      },
+      {
+        id: "cc_step_8_circumcircle",
+        layout: "geometry_construction",
+        theme: "light",
+        kicker: "الخطوة 8 من 8",
+        title: "رسم الدائرة المحيطة",
+        mainExpression: "R = OA = OB = OC",
+        badgeText: "تمر بدقة بجميع الرؤوس",
+        narration:
+          "نثبّت إبرة الفرجار في المركز O ونفتحه حتى الرأس A، ثم نديره دورة كاملة ليرسم الدائرة المحيطة التي تمر بدقة عبر A و B و C.",
+        durationSec: 6,
+        visualData: { geometryConstruction: buildCircumcenterProgressiveScene(8, "acute") },
+      },
+      {
+        id: "cc_case_acute",
         layout: "geometry_construction",
         theme: "paper",
-        kicker: "الحالة الثانية",
-        title: "المثلث قائم الزاوية",
-        mainExpression: "O = \\text{منتصف الوتر } BC",
-        badgeText: "المركز على الوتر",
+        kicker: "الحالة الأولى (مستقلة)",
+        title: "المثلث حاد الزوايا",
+        mainExpression: "O \\in \\text{داخل } \\triangle ABC",
+        badgeText: "المركز داخل المثلث",
         narration:
-          "عندما يكون المثلث قائم الزاوية، يقع مركز الدائرة المحيطة O على منتصف الوتر BC تماماً ويكون الوتر قطراً للدائرة المحيطة.",
-        durationSec: 8,
+          "في المثلث حاد الزوايا المستقل هذا، تتقاطع الأعمدة المنصفة داخل المثلث، ولذلك يقع المركز O داخل المثلث تماماً.",
+        durationSec: 6,
         visualData: {
-          geometryConstruction: buildCircumcenterConstructionData("right"),
+          geometryConstruction: {
+            ...buildCircumcenterConstructionData("acute"),
+            activeCaseId: "acute_case",
+          },
         },
       },
       {
-        id: "cc_slide_4",
+        id: "cc_case_right",
+        layout: "geometry_construction",
+        theme: "paper",
+        kicker: "الحالة الثانية (مستقلة)",
+        title: "المثلث قائم الزاوية عند A",
+        mainExpression: "O = \\text{منتصف الوتر } BC",
+        badgeText: "الوتر BC قطر الدائرة",
+        narration:
+          "في هذا المثلث القائم الزاوية عند الرأس A، يقع مركز الدائرة المحيطة O على منتصف الوتر BC تماماً ويكون الوتر BC قطراً للدائرة المحيطة.",
+        durationSec: 7,
+        visualData: {
+          geometryConstruction: {
+            ...buildCircumcenterConstructionData("right"),
+            activeCaseId: "right_case",
+          },
+        },
+      },
+      {
+        id: "cc_case_obtuse",
         layout: "geometry_construction",
         theme: "chalkboard",
-        kicker: "الحالة الثالثة",
+        kicker: "الحالة الثالثة (مستقلة)",
         title: "المثلث منفرج الزاوية",
         mainExpression: "O \\notin \\triangle ABC",
         badgeText: "المركز خارج المثلث",
         narration:
-          "أما في المثلث منفرج الزاوية، فتتقاطع الأعمدة المنصفة خارج المثلث، لذلك يقع المركز O خارج المثلث ومع ذلك يبقى OA يساوي OB يساوي OC بدقة تامة.",
-        durationSec: 8,
+          "أما في المثلث منفرج الزاوية، فتتقاطع الأعمدة المنصفة خارج المثلث، لذلك يقع المركز O خارج المثلث تماماً ومع ذلك يبقى OA يساوي OB يساوي OC.",
+        durationSec: 7,
         visualData: {
-          geometryConstruction: buildCircumcenterConstructionData("obtuse"),
+          geometryConstruction: {
+            ...buildCircumcenterConstructionData("obtuse"),
+            activeCaseId: "obtuse_case",
+          },
         },
       },
     ],

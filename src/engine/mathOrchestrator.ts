@@ -6,20 +6,35 @@ import type {
   SlideLayout,
 } from "../types.ts";
 import { sanitizeGeometryConstructionFromAI, validateGeometrySchemaIntegrity } from "./aiDirectorSchema.ts";
-import { buildCircumcenterConstructionData } from "./circumcenterDemo.ts";
+import {
+  buildCircumcenterConstructionData,
+  buildCircumcenterProgressiveScene,
+} from "./circumcenterDemo.ts";
 import { solveGeometryConstruction, verifyAdditionalGeometryRelationships } from "./geometryEngine.ts";
 import { normalizeSlidePayload } from "./lessonSchema.ts";
 import {
   diversifyConsecutiveLayouts,
   enforceLessonDomainGuardrails,
 } from "./mathDomains.ts";
+import {
+  auditFrameLayoutAndRtl,
+  auditTriangleLineRoles,
+  autoFitGeometryBounds,
+  detectLessonContradictions,
+  propagateProgressiveGeometry,
+} from "./mathIntegrityEngine.ts";
 import { autoFixAllSlides, validateSlide } from "./mathValidator.ts";
+import {
+  ProductionTelemetryTracker,
+  type ProductionTelemetryReport,
+} from "./productionTelemetry.ts";
 import { balanceLessonPacing, getEffectiveSlideDuration } from "./slideTiming.ts";
 
 export interface TopicStrategy {
   domain: MathDomain;
   preferredLayout: SlideLayout;
   constructionKind?: "circumcenter" | "angle_bisector" | "parallelogram" | "axial_symmetry" | "generic";
+  needsAiImageGeneration: boolean;
   reason: string;
 }
 
@@ -36,6 +51,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
       domain: "geometry_trig",
       preferredLayout: "geometry_construction",
       constructionKind: "circumcenter",
+      needsAiImageGeneration: false,
       reason: "إنشاء هندسي يعتمد على الأعمدة المنصفة ونقطة تقاطعها والفرجار.",
     };
   }
@@ -44,6 +60,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
       domain: "geometry_trig",
       preferredLayout: "geometry_construction",
       constructionKind: "angle_bisector",
+      needsAiImageGeneration: false,
       reason: "إنشاء هندسي بالفرجار لتنصيف الزاوية إلى زاويتين متساويتين تماماً.",
     };
   }
@@ -52,6 +69,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
       domain: "geometry_trig",
       preferredLayout: "geometry_construction",
       constructionKind: "parallelogram",
+      needsAiImageGeneration: false,
       reason: "برهان هندسي لخصائص متوازي الأضلاع والأضلاع المتقابلة المتوازية والقطرين.",
     };
   }
@@ -60,6 +78,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
       domain: "geometry_trig",
       preferredLayout: "geometry_construction",
       constructionKind: "axial_symmetry",
+      needsAiImageGeneration: false,
       reason: "تحويل هندسي (انعكاس) يحسب الصور بدقة عمودية ومتساوية البعد عن المحور.",
     };
   }
@@ -67,6 +86,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
     return {
       domain: "geometry_trig",
       preferredLayout: "visual_proof",
+      needsAiImageGeneration: false,
       reason: "برهان بصري لنظرية فيثاغورس بالمربعات على الأضلاع.",
     };
   }
@@ -74,6 +94,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
     return {
       domain: "geometry_trig",
       preferredLayout: "visual_3d_solid",
+      needsAiImageGeneration: false,
       reason: "تمثيل فراغي ثلاثي الأبعاد مع المقطع العرضي وقانون الحجم.",
     };
   }
@@ -81,6 +102,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
     return {
       domain: "division_long",
       preferredLayout: "long_division",
+      needsAiImageGeneration: false,
       reason: "خوارزمية الكرسي خطوة بخطوة للقسمة المطولة.",
     };
   }
@@ -88,6 +110,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
     return {
       domain: "fractions_ratios",
       preferredLayout: "fraction_circle",
+      needsAiImageGeneration: false,
       reason: "تمثيل بصري للكسور وتوحيد المقامات.",
     };
   }
@@ -95,6 +118,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
     return {
       domain: "functions_calculus",
       preferredLayout: "animated_diagram",
+      needsAiImageGeneration: false,
       reason: "رسم بياني تحليلي للدالة مع المماس والمشتقة/التكامل.",
     };
   }
@@ -102,6 +126,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
     return {
       domain: "algebra_equations",
       preferredLayout: "live_solve",
+      needsAiImageGeneration: false,
       reason: "حل جبري خطوة بخطوة مع تبرير كل انتقال.",
     };
   }
@@ -109,6 +134,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
     return {
       domain: "auto",
       preferredLayout: "stats_chart",
+      needsAiImageGeneration: false,
       reason: "مخطط إحصائي أو شجرة احتمالات دقيقة.",
     };
   }
@@ -117,6 +143,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
       domain: "geometry_trig",
       preferredLayout: "geometry_construction",
       constructionKind: "generic",
+      needsAiImageGeneration: false,
       reason: "إنشاء هندسي حسابي مترابط العناصر.",
     };
   }
@@ -124,6 +151,7 @@ export function selectOptimalMathStrategy(topic: string): TopicStrategy {
   return {
     domain: "auto",
     preferredLayout: "live_solve",
+    needsAiImageGeneration: false,
     reason: "عرض خطوات الحل المبرّرة بالتسلسل.",
   };
 }
@@ -313,16 +341,19 @@ export interface OrchestrationReport {
   verifiedCount: number;
   errorCount: number;
   warnings: string[];
+  continuityWarnings?: string[];
+  telemetry?: ProductionTelemetryReport;
 }
 
 /**
  * Central Unified Pipeline Orchestrator invoked identically by BOTH server.ts and geminiDirect.ts.
  * Runs:
- * 1. Strategy selection for the user's topic
+ * 1. Strategy selection for the user's topic (needsAiImageGeneration: false for vector math)
  * 2. Strict schema normalization (including sanitizeGeometryConstructionFromAI)
- * 3. Deterministic auto-fix & domain guardrails
- * 4. Layout diversification & narration-cue synchronization
- * 5. Real programmatic mathematical & geometric verification (never trusting preset flags)
+ * 3. Deterministic auto-fix, domain guardrails & progressive geometry continuity
+ * 4. Layout diversification, auto-fitted bounds & narration-cue synchronization
+ * 5. Real programmatic mathematical, line-role, contradiction, and RTL/clipping verification
+ * 6. Per-stage telemetry recording
  */
 export function orchestrateGeneratedSlides(params: {
   rawSlides: Record<string, unknown>[];
@@ -330,20 +361,68 @@ export function orchestrateGeneratedSlides(params: {
   mathDomain?: MathDomain;
   audioSettings?: Partial<AudioSettings>;
 }): OrchestrationReport {
+  const tracker = new ProductionTelemetryTracker(`orch_${Date.now()}`);
+  const tNormalize = Date.now();
   const strategy = selectOptimalMathStrategy(params.topic);
   const resolvedDomain: MathDomain =
     params.mathDomain && params.mathDomain !== "auto" ? params.mathDomain : strategy.domain;
 
-  const normalizedSlides = params.rawSlides
+  // Deterministic fallback BEFORE normalizeSlidePayload so missing geometry payloads
+  // never get downgraded into generic step_equation/animated_diagram slides.
+  const tGeoPre = Date.now();
+  let geoStepCursor = 0;
+  const preparedRawSlides = params.rawSlides.map((rawSlide) => {
+    const rawLayout = String(rawSlide.layout || "");
+    const rawVd =
+      rawSlide.visualData && typeof rawSlide.visualData === "object"
+        ? (rawSlide.visualData as Record<string, unknown>)
+        : {};
+    const rawGc =
+      rawVd.geometryConstruction && typeof rawVd.geometryConstruction === "object"
+        ? (rawVd.geometryConstruction as { nodes?: unknown[] })
+        : undefined;
+    const hasNodes = Array.isArray(rawGc?.nodes) && rawGc.nodes.length > 0;
+    if (rawLayout === "geometry_construction") {
+      geoStepCursor++;
+      if (!hasNodes && strategy.constructionKind) {
+        const fallbackGc =
+          strategy.constructionKind === "circumcenter"
+            ? buildCircumcenterProgressiveScene(Math.min(8, geoStepCursor), "acute")
+            : buildVerifiedConstructionTemplate(strategy.constructionKind);
+        return {
+          ...rawSlide,
+          visualData: { ...rawVd, geometryConstruction: fallbackGc },
+        };
+      }
+    }
+    return rawSlide;
+  });
+
+  const normalizedSlides = preparedRawSlides
     .map((s, idx) => normalizeSlidePayload(s, idx))
     .filter((s) => Boolean(s.title || s.mainExpression || s.narration || s.steps.length > 0)) as unknown as MathSlide[];
 
   const fixedSlides = autoFixAllSlides(normalizedSlides);
   const guardrailedSlides = enforceLessonDomainGuardrails(fixedSlides, resolvedDomain);
   let slides = diversifyConsecutiveLayouts(guardrailedSlides);
+  tracker.recordStage({
+    stage: "normalize_and_guardrail",
+    durationMs: Date.now() - tNormalize,
+    apiCalls: 0,
+    cacheHits: 0,
+    retries: 0,
+    ok: true,
+  });
 
-  // Sync geometry stepCues to actual narration & verify schema + math relationships
-  const warnings: string[] = [];
+  const tGeo = Math.min(tGeoPre, Date.now());
+
+  // Enforce cross-slide geometric state continuity (locks A, B, C & carries prior elements forward)
+  const continuity = propagateProgressiveGeometry(slides);
+  slides = continuity.slides;
+  const continuityWarnings = continuity.continuityWarnings;
+
+  // Sync geometry stepCues to actual narration & verify schema + math relationships + line roles
+  const warnings: string[] = [...continuityWarnings];
   let errorCount = 0;
   let verifiedCount = 0;
 
@@ -356,17 +435,22 @@ export function orchestrateGeneratedSlides(params: {
           errorCount += schemaChk.errors.length;
           warnings.push(...schemaChk.errors);
         }
-        const synced = syncGeometryStepCuesToNarration(
-          sanitized,
-          slide.narration,
-          slide,
-          params.audioSettings
+        const synced = autoFitGeometryBounds(
+          syncGeometryStepCuesToNarration(sanitized, slide.narration, slide, params.audioSettings),
+          0.22
         );
         const sol = solveGeometryConstruction(synced);
         const relErrors = verifyAdditionalGeometryRelationships(sol);
-        if (sol.errors.length > 0 || relErrors.length > 0) {
-          errorCount += sol.errors.length + relErrors.length;
-          warnings.push(...sol.errors, ...relErrors);
+        const roleIssues = auditTriangleLineRoles(synced, sol, slide.narration);
+        const roleErrors = roleIssues.filter((ri) => ri.severity === "error");
+
+        if (sol.errors.length > 0 || relErrors.length > 0 || roleErrors.length > 0) {
+          errorCount += sol.errors.length + relErrors.length + roleErrors.length;
+          warnings.push(
+            ...sol.errors,
+            ...relErrors,
+            ...roleErrors.map((re) => re.messageAr)
+          );
         } else {
           verifiedCount++;
         }
@@ -387,6 +471,50 @@ export function orchestrateGeneratedSlides(params: {
     return slide;
   });
 
+  tracker.recordStage({
+    stage: "geometry_continuity_and_verify",
+    durationMs: Date.now() - tGeo,
+    apiCalls: 0,
+    cacheHits: 0,
+    retries: 0,
+    ok: errorCount === 0,
+  });
+
+  // Cross-slide contradiction & RTL/bounds checks
+  const tAudit = Date.now();
+  const pseudoProject = {
+    id: "orchestrator_check",
+    title: params.topic,
+    category: "geometry" as const,
+    aspectRatio: "9:16" as const,
+    exportQuality: "1080p" as const,
+    hashtags: "",
+    description: "",
+    createdAt: new Date().toISOString(),
+    brand: { audioSettings: params.audioSettings } as unknown as never,
+    slides,
+  };
+  const contraIssues = detectLessonContradictions(pseudoProject);
+  const layoutIssues = auditFrameLayoutAndRtl(pseudoProject);
+  for (const issue of [...contraIssues, ...layoutIssues]) {
+    if (issue.severity === "error") {
+      if (!warnings.includes(issue.messageAr)) {
+        errorCount++;
+        warnings.push(issue.messageAr);
+      }
+    } else if (!warnings.includes(issue.messageAr)) {
+      warnings.push(issue.messageAr);
+    }
+  }
+  tracker.recordStage({
+    stage: "contradiction_and_layout_audit",
+    durationMs: Date.now() - tAudit,
+    apiCalls: 0,
+    cacheHits: 0,
+    retries: 0,
+    ok: errorCount === 0,
+  });
+
   // Ensure every slide has realistic pacing based on audio duration or narration weight
   slides = balanceLessonPacing(slides, params.audioSettings);
 
@@ -396,5 +524,7 @@ export function orchestrateGeneratedSlides(params: {
     verifiedCount,
     errorCount,
     warnings,
+    continuityWarnings,
+    telemetry: tracker.buildReport(),
   };
 }

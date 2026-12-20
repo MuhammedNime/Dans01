@@ -12,6 +12,9 @@ export type SemanticCueKey =
   | "denominator"
   | "midpoint"
   | "perpBisector"
+  | "altitude"
+  | "median"
+  | "angleBisector"
   | "ruler"
   | "compass"
   | "equality"
@@ -81,8 +84,8 @@ const CUE_DEFS: {
   },
   {
     key: "vector",
-    label: "المتجه / العمود",
-    pattern: /(?:سهم|متجه|شعاع|اتجاه|عمود|ارتفاع|عود)/,
+    label: "المتجه / الشعاع",
+    pattern: /(?:سهم|متجه|شعاع|اتجاه|vector|ray)/,
   },
   {
     key: "area",
@@ -107,12 +110,27 @@ const CUE_DEFS: {
   {
     key: "midpoint",
     label: "المنتصف",
-    pattern: /(?:منتصف|المنتصف|منصف|نصف|وسط|midpoint|bisect)/,
+    pattern: /(?:^|\s)(?:ال)?(?:منتصف|وسط|midpoint)(?:\s|$)|نقط[ةه]\s*(?:ال)?تنصيف|نصف\s*(?:ال)?ضلع/,
   },
   {
     key: "perpBisector",
-    label: "المحور / العمود المنصف",
-    pattern: /(?:محور|المحور|عمود\s*منصف|عمودي|متعامد|perpendicular|bisector)/,
+    label: "العمود المنصف",
+    pattern: /(?:محور|المحور|عمود\s*منصف|العمود\s*المنصف|اعمد[هة]\s*منصف[هة]|perpendicular\s*bisector|perp\s*bisector)/,
+  },
+  {
+    key: "altitude",
+    label: "الارتفاع",
+    pattern: /(?:ارتفاع|الارتفاع|ارتفاعات|الارتفاعات|عمود\s*من\s*الراس|altitude|orthocenter)/,
+  },
+  {
+    key: "median",
+    label: "المتوسط",
+    pattern: /(?:^|\s)(?:ال)?متوسط(?:ات)?(?:\s|$)|مركز\s*(?:ال)?ثقل|median|centroid/,
+  },
+  {
+    key: "angleBisector",
+    label: "منصف الزاوية",
+    pattern: /(?:منصف\s*(?:ال)?زاوي[هة]|منصفات\s*(?:ال)?زواي[ااه]|الدائر[هة]\s*(?:ال)?داخل[هة]|angle\s*bisector|incenter)/,
   },
   {
     key: "ruler",
@@ -285,6 +303,9 @@ export function computeNarrationCueState(
     denominator: 0,
     midpoint: 0,
     perpBisector: 0,
+    altitude: 0,
+    median: 0,
+    angleBisector: 0,
     ruler: 0,
     compass: 0,
     equality: 0,

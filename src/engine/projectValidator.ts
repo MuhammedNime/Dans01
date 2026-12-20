@@ -10,6 +10,7 @@ import {
   verifyAdditionalGeometryRelationships,
 } from "./geometryEngine";
 import { validateSlide } from "./mathValidator";
+import { auditFrameLayoutAndRtl, detectLessonContradictions } from "./mathIntegrityEngine";
 import { getEffectiveSlideDuration } from "./slideTiming";
 
 /**
@@ -165,16 +166,33 @@ export function validateProjectForExport(project: MathProject): ProjectValidatio
     }
   });
 
-  const errorCount = issues.filter((i) => i.severity === "error").length;
-  const warningCount = issues.filter((i) => i.severity === "warning").length;
-  const blocking = issues.some((i) => i.blockingExport);
+  // 5. Cross-slide contradiction checker (Question <-> Explanation <-> Final Answer <-> Geometry)
+  const contradictionIssues = detectLessonContradictions(project);
+  issues.push(...contradictionIssues);
+
+  // 6. Frame clipping, geometry bounds containment, and RTL/LaTeX leak audit
+  const layoutIssues = auditFrameLayoutAndRtl(project);
+  issues.push(...layoutIssues);
+
+  // Deduplicate by ID to keep validation reports crisp
+  const seenIds = new Set<string>();
+  const dedupedIssues: ProjectValidationIssue[] = [];
+  for (const item of issues) {
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    dedupedIssues.push(item);
+  }
+
+  const errorCount = dedupedIssues.filter((i) => i.severity === "error").length;
+  const warningCount = dedupedIssues.filter((i) => i.severity === "warning").length;
+  const blocking = dedupedIssues.some((i) => i.blockingExport);
 
   return {
     ok: errorCount === 0,
     canExport: !blocking,
     errorCount,
     warningCount,
-    issues,
+    issues: dedupedIssues,
     checkedAt: new Date().toISOString(),
   };
 }

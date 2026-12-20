@@ -61,6 +61,7 @@ import {
 } from "./src/engine/lessonSchema.ts";
 import { autoFixAllSlides, autoFixSlide, getSlideErrorMessages } from "./src/engine/mathValidator.ts";
 import { orchestrateGeneratedSlides } from "./src/engine/mathOrchestrator.ts";
+import { lessonStageCache } from "./src/engine/productionTelemetry.ts";
 import {
   diversifyConsecutiveLayouts,
   enforceLessonDomainGuardrails,
@@ -626,6 +627,36 @@ async function startServer() {
         };
       };
 
+      const lessonCacheKey = !hasImage
+        ? lessonStageCache.makeKey("generate_lesson", {
+            topic,
+            slideCount,
+            isAutoSlideCount,
+            aspectRatio,
+            styleMode,
+            formatStyle,
+            mathDomain: effectiveDomain,
+            gradeLevel,
+            accuracyMode,
+            includeVisualDiagrams,
+            includeChallengeOutro,
+            startFromZero,
+            approvedPlan,
+          })
+        : null;
+      if (lessonCacheKey) {
+        const cachedPayload = lessonStageCache.get(lessonCacheKey) as Record<string, unknown> | undefined;
+        if (cachedPayload) {
+          emitProgress(100, "تم استرجاع الدرس الموثّق من الذاكرة المؤقتة.");
+          console.info("[telemetry] generate-lesson cache HIT", { topic: topic.slice(0, 80) });
+          if (streamProgress) {
+            emitStream({ type: "result", data: cachedPayload });
+            return res.end();
+          }
+          return res.json(cachedPayload);
+        }
+      }
+
       let parsedMeta: Record<string, unknown> = {};
       let rawSlides: Record<string, unknown>[] = [];
       let rawQuestionAnalysis: Record<string, unknown> | undefined;
@@ -950,6 +981,19 @@ async function startServer() {
         visualDirection: normalizeVisualDirection(parsedMeta.visualDirection),
         questionAnalysis: sanitizeQuestionAnalysis(rawQuestionAnalysis),
       };
+
+      if (lessonCacheKey && orchestrated.errorCount === 0 && slides.length > 0) {
+        lessonStageCache.set(lessonCacheKey, finalPayload);
+      }
+      if (orchestrated.telemetry) {
+        console.info("[telemetry] generate-lesson", {
+          topic: topic.slice(0, 60),
+          slides: slides.length,
+          errorCount: orchestrated.errorCount,
+          needsAiImageGeneration: orchestrated.strategy.needsAiImageGeneration,
+          orchestratorMs: orchestrated.telemetry.totalDurationMs,
+        });
+      }
 
       if (streamProgress) {
         emitStream({ type: "result", data: finalPayload });
